@@ -88,7 +88,8 @@
              (fxtec-pro1x services sensors)
              (fxtec-pro1x services fingerprint)
              (fxtec-pro1x services waydroid)
-             ;; Add (fxtec-pro1x services usb-video) with its service below.
+             ;; Add (fxtec-pro1x services usb-video) or (fxtec-pro1x
+             ;; services fex) with its service below.
              (fxtec-pro1x services usb-network))
 
 ;; Keyboard slider in Phosh: landscape while the keyboard is out.  Phosh
@@ -683,6 +684,12 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
      ;; pro1x-usb-video start in the session.  Needs a kernel with
      ;; CONFIG_USB_CONFIGFS_F_UVC; not yet tested (2026-11-27).
      ;; (service pro1x-usb-video-service-type)
+     ;; x86 and x86-64 programs run through FEX as if native (binfmt_misc),
+     ;; with (fxtec-pro1x services fex).  fex-emu is in the author's private
+     ;; channel, not this one; each user then runs FEXRootFSFetcher once.
+     ;; (service pro1x-fex-binfmt-service-type
+     ;;          (pro1x-fex-binfmt-configuration
+     ;;           (fex (specification->package "fex-emu"))))
      (service pro1x-keyboard-service-type
               (pro1x-keyboard-configuration
                (xkb-layout "us")
