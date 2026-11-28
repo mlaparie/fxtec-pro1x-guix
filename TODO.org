@@ -10,6 +10,12 @@ requests; the author re-ranks.  Older dated notes are under History, newest firs
 TODO.md before 2026-11-11 is in git history.
 
 * State on the phone
+- 2026-11-28: generation 299 (=dev-next= 6644e1a, deployed from the PC), kernel 7.3.0 with
+  CONFIG_BINFMT_MISC (CI run 46159268403); generations 298 (same kernel, no FEX service) and
+  297 (previous kernel) the fallbacks.  FEX: fex-emu in the user's home (generation 15), the
+  pro1x-fex-binfmt service registers FEX-x86 and FEX-x86_64; a static x86-64 bash runs
+  directly (confirmed).  Dynamic x86 programs need an x86 root file system
+  (FEXRootFSFetcher), not set up yet.
 - 2026-11-20: generation 225 (=dev-next=, built from the PC with the owner's config.scm), kernel
   7.3.0 without the ath patch yet; generation 224 the fallback.  Waydroid runs (GAPPS, Tesla
   app 4.62.5) with waydroid-host-stack's Bluetooth bridge.  Encrypted btrfs root since
@@ -30,6 +36,14 @@ PC to router 7 ms.  Not power saving (off), not Bluetooth (scan off, then
 powered off: no change).  On its 5 GHz band (-92 dBm), 8 ms.  The phone's
 connection to it is now pinned to band a.  Not known yet: whether 2.4 GHz
 was this slow before generation 226 (ath country-IE patch), or elsewhere.
+2026-11-28 (generation 298, Bluetooth bridge running): this contradicts "not
+Bluetooth".  With BlueZ Discovering=yes (Waydroid bridge), router ping 287 ms
+average and a git clone at about 75 KB/s; rfkill block bluetooth: 4 ms and
+4.3 MB/s (A/B, confirmed).  Powering the adapter off from BlueZ on 11-21 may
+not have stopped the controller's scanning; rfkill did.  The band-a pin was
+gone: the phone sat on 2.4 GHz, and on 5 GHz read -80 dBm with downloads near
+3 KB/s.  Next: stop the bridge's endless discovery (only while the Tesla app
+is in front), then retest both bands.
 ** Fingerprint
 *** DONE [#A] Fingerprint reader: enrol, unlock gtklock (2026-11-12)
 Works on generation 29 (author: "works very well").  Touches must cover the whole sensor;
