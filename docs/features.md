@@ -121,6 +121,13 @@ suspend, deep sleep, charging (it goes above the charge limit).
   not ship.  Undo: all of it lived in Android's tmpfs and `/data/adb`,
   both cleaned; a Waydroid restart clears the remaining spoofed
   properties.  Details in TODO.org and `rag-notes/guix.json`.
+- x86 and x86-64 Linux programs through FEX (experimental): with fex-emu
+  in the home and config.scm's `pro1x-fex-binfmt-service-type`, the kernel
+  hands x86 programs to FEX, so `./program` runs as if native.  A static
+  x86-64 binary runs (2026-11-28).  Programs with libraries need an x86
+  root file system (`FEXRootFSFetcher`, once per user) or a runtime that
+  brings them, like an x86-64 Flatpak; Wine and games are untested.
+  fex-emu is in the author's private channel, not this one.
 - The camera app (pro1x-camera-app): photos in 16:9, 4:3 or 1:1, full or
   half size (48 MP with a later kernel), shown as such in the viewfinder;
   tap to focus and expose there, or manual focus with a slider; flash off,

@@ -6,6 +6,10 @@ Being tested on the phone; the next release will sum it up.
 
 ### New
 
+- x86 and x86-64 programs through FEX: the kernel's binfmt_misc
+  (CONFIG_BINFMT_MISC) and `pro1x-fex-binfmt-service-type`, which
+  registers FEX for both; fex-emu comes from the author's private channel.
+  Static x86-64 binaries run; Wine and games not yet tried.
 - Browser streams in quick actions' Stream: the screen with sound, touch
   and keys in a car's or a PC's browser (interactive) or to watch
   (read-only); screen modes host, client and multi-monitor; DIRECT mode

@@ -40,6 +40,7 @@ Screen dimming, blank, lock      Working    configurable
 Double tap to wake               Working
 Fingerprint reader               Working    unlocks the lock screen
 Android apps (Waydroid)          Working    with or without Google Play
+x86 programs (FEX)               Partial    static x86-64 runs directly; libraries, Wine untested
 Suspend                          Working    calls and SMS wake it
 GPS                              Working    Satellite app; not yet passed to Android apps
 Video encoding (Venus)           Working    hardware H.264 for screen streaming
