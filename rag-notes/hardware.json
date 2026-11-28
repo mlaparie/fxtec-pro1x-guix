@@ -717,6 +717,14 @@
     "confidence": "reported",
     "date": "2026-11-27",
     "source": "teslamotors/vehicle-command pkg/connector/ble/ble.go, pkg/protocol/protocol.md, cmd/tesla-control/README.md (read 2026-11-27); btmon 2026-11-23 for the advertising content"
+   },
+   {
+    "title": "BlueZ left in discovery mode starves 2.4 GHz Wi-Fi throughput",
+    "general": "On a single-chip combo radio, a Bluetooth controller kept in active scanning/discovery time-shares the 2.4 GHz antenna and collapses co-located 2.4 GHz Wi-Fi throughput, even with Wi-Fi power-save off.",
+    "instance": "Pro1x on a 2.4 GHz AP (ch 6). A git clone over Wi-Fi ran at ~75 KB/s with BlueZ Discovering=yes; router ping avg ~290 ms, max >1800 ms. rfkill block bluetooth -> ~4.3 MB/s (~57x), ping avg ~24 ms. The discovery was driven by the Waydroid Bluetooth bridge (Tesla app scanning). Phone was also on a 5 GHz BSS of the same SSID but associated to the 2.4 GHz one.",
+    "confidence": "confirmed",
+    "date": "2026-11-28",
+    "source": "rfkill on/off A/B test over ssh; iw dev wlan0 link; bluetoothctl show"
    }
   ],
   "nfc": [
