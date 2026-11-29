@@ -1346,8 +1346,10 @@ screen, for entering the password without a hardware keyboard.")
 ;;; memcheck) on a headless sway on the PC; a json_tokener_parse +
 ;;; json_object_put loop went from 992 MB to 21 MB with the patch
 ;;; (2026-10-31).  Fixed upstream after the 0.19 release (json-c commit
-;;; f291fa81c6, with two related fixes for the same code, Issue #934);
-;;; Guix master still has plain 0.19.  Drop these once json-c 0.20 is in.
+;;; f291fa81c6, with two related fixes for the same code, Issue #934).
+;;; Guix since November 2026 carries f291fa81c6 itself
+;;; (json-c-free-objects-outside-assert.patch), the same change as our first
+;;; patch, so its copy is left out here.  Drop these once json-c 0.20 is in.
 ;;; ---------------------------------------------------------------------------
 (define-public json-c/pro1x
   (package
@@ -1369,7 +1371,12 @@ screen, for entering the password without a hardware keyboard.")
                 ;; Ours: one C numeric locale per process, not one per
                 ;; parse (each newlocale() leaked in Guix's glibc).
                 "json-c-0.19-tokener-one-c-locale.patch"))
-         (origin-patches (package-source json-c))))))))
+         ;; Guix's patches, without its copy of f291fa81c6.
+         (filter (lambda (patch)
+                   (not (and (string? patch)
+                             (string-contains
+                              patch "json-c-free-objects-outside-assert"))))
+                 (origin-patches (package-source json-c)))))))))
 
 (define with-json-c/pro1x
   (package-input-rewriting `((,json-c . ,json-c/pro1x)) #:deep? #f))
