@@ -16,7 +16,7 @@
   (name 'guix)
   (url "https://codeberg.org/guix/guix.git")
   (branch "master")
-  (commit "8b96d76752be5bfe4ce87e32a53afa919d365fd0")
+  (commit "49eebc7fecbefe5f10f65438f2c3e0edbd1fda93")
   (introduction
    (make-channel-introduction
     "9edb3f66fd807b096b48283debdcddccfea34bad"
@@ -27,7 +27,7 @@
   (name 'nonguix)
   (url "https://gitlab.com/nonguix/nonguix")
   (branch "master")
-  (commit "c241d19ff840dc75556f722b231760d119b6adea")
+  (commit "6b8897cd6f3223b158c070cdc9cc638279f8c337")
   (introduction
    (make-channel-introduction
     "897c1a470da759236cc11798f4e0a5f7d4d59fbc"
