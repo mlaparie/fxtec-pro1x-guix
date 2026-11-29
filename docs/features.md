@@ -121,13 +121,17 @@ suspend, deep sleep, charging (it goes above the charge limit).
   not ship.  Undo: all of it lived in Android's tmpfs and `/data/adb`,
   both cleaned; a Waydroid restart clears the remaining spoofed
   properties.  Details in TODO.org and `rag-notes/guix.json`.
-- x86 and x86-64 Linux programs through FEX (experimental): with fex-emu
-  in the home and config.scm's `pro1x-fex-binfmt-service-type`, the kernel
-  hands x86 programs to FEX, so `./program` runs as if native.  A static
-  x86-64 binary runs (2026-11-28).  Programs with libraries need an x86
-  root file system (`FEXRootFSFetcher`, once per user) or a runtime that
-  brings them, like an x86-64 Flatpak; Wine and games are untested.
-  fex-emu is in the author's private channel, not this one.
+- x86 and x86-64 Linux programs through FEX (experimental): with
+  config.scm's `pro1x-fex-binfmt-service-type`, the kernel hands x86
+  programs to FEX, so `./program` runs as if native.  Programs with
+  libraries need an x86 root file system (`FEXRootFSFetcher`, once per
+  user) or a runtime that brings them; x86-64 Electron and Chromium
+  programs run (2026-11-29).
+- x86 Windows programs through Hangover (experimental): Wine for AArch64
+  with FEX or Box64 for the x86 code, `pro1x-hangover-service-type`
+  (backend `'fex` or `'box64`).  A 32-bit Direct3D 9 game runs with OpenGL
+  on the Adreno (2026-11-29); DXVK does not, turnip offering no Vulkan 1.3
+  on the Adreno 610.
 - The camera app (pro1x-camera-app): photos in 16:9, 4:3 or 1:1, full or
   half size (48 MP with a later kernel), shown as such in the viewfinder;
   tap to focus and expose there, or manual focus with a slider; flash off,

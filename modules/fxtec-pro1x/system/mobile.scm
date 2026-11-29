@@ -88,8 +88,9 @@
              (fxtec-pro1x services sensors)
              (fxtec-pro1x services fingerprint)
              (fxtec-pro1x services waydroid)
-             ;; Add (fxtec-pro1x services usb-video) or (fxtec-pro1x
-             ;; services fex) with its service below.
+             ;; Add (fxtec-pro1x services usb-video), (fxtec-pro1x services
+             ;; fex) or (fxtec-pro1x services hangover) with its service
+             ;; below.
              (fxtec-pro1x services usb-network))
 
 ;; Keyboard slider in Phosh: landscape while the keyboard is out.  Phosh
@@ -684,12 +685,16 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
      ;; pro1x-usb-video start in the session.  Needs a kernel with
      ;; CONFIG_USB_CONFIGFS_F_UVC; not yet tested (2026-11-27).
      ;; (service pro1x-usb-video-service-type)
-     ;; x86 and x86-64 programs run through FEX as if native (binfmt_misc),
-     ;; with (fxtec-pro1x services fex).  fex-emu is in the author's private
-     ;; channel, not this one; each user then runs FEXRootFSFetcher once.
-     ;; (service pro1x-fex-binfmt-service-type
-     ;;          (pro1x-fex-binfmt-configuration
-     ;;           (fex (specification->package "fex-emu"))))
+     ;; x86 and x86-64 Linux programs run through FEX as if native
+     ;; (binfmt_misc).  Each user runs FEXRootFSFetcher once for the x86
+     ;; libraries.
+     ;; (service pro1x-fex-binfmt-service-type)
+     ;; x86 Windows programs run in Hangover, an ARM64 Wine with its own
+     ;; emulator for x86 code: FEX, or Box64 (often faster for 32-bit
+     ;; games).  Independent of the FEX service above; a Linux launcher
+     ;; that starts Windows games needs both.
+     ;; (service pro1x-hangover-service-type
+     ;;          (pro1x-hangover-configuration (backend 'box64)))
      (service pro1x-keyboard-service-type
               (pro1x-keyboard-configuration
                (xkb-layout "us")

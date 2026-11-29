@@ -7,12 +7,11 @@
 ;;; interpreter at registration, so it works in containers and namespaces).
 ;;; Modelled on Guix's qemu-binfmt-service-type.
 ;;;
-;;; The fex field has no default: fex-emu is not in this channel (the
-;;; author's private channel packages it), so config.scm passes it, e.g.
-;;; (specification->package "fex-emu").  Each user still needs an x86
-;;; root file system for the libraries (FEXRootFSFetcher, as the user).
-;;; The kernel needs CONFIG_BINFMT_MISC (device/kernel/config.aarch64).
-;;; State: written 2026-11-28, not yet run on the phone.
+;;; It also puts fex-emu (packages/fex.scm) in the system profile, for
+;;; FEXRootFSFetcher and FEXConfig.  Each user still needs an x86 root file
+;;; system for the libraries (FEXRootFSFetcher, as the user).  The kernel
+;;; needs CONFIG_BINFMT_MISC (device/kernel/config.aarch64).
+;;; State (2026-11-29, Pro¹x): runs x86-64 Electron and Chromium programs.
 
 (define-module (fxtec-pro1x services fex)
   #:use-module (gnu services)
@@ -21,6 +20,7 @@
   #:use-module (gnu system file-systems)
   #:use-module (guix gexp)
   #:use-module (guix records)
+  #:use-module (fxtec-pro1x packages fex)
   #:export (pro1x-fex-binfmt-configuration
             pro1x-fex-binfmt-configuration?
             pro1x-fex-binfmt-fex
@@ -30,7 +30,7 @@
   pro1x-fex-binfmt-configuration make-pro1x-fex-binfmt-configuration
   pro1x-fex-binfmt-configuration?
   ;; The fex-emu package; its bin/FEX is the interpreter.
-  (fex pro1x-fex-binfmt-fex))
+  (fex pro1x-fex-binfmt-fex (default fex-emu)))
 
 (define %binfmt-mount-point
   (file-system-mount-point %binary-format-file-system))
@@ -95,5 +95,6 @@
      (service-extension profile-service-type
                         (lambda (config)
                           (list (pro1x-fex-binfmt-fex config))))))
+   (default-value (pro1x-fex-binfmt-configuration))
    (description "Register FEX as the binfmt_misc handler for x86 and x86-64
 ELF programs, so they run on the AArch64 phone as if native.")))
