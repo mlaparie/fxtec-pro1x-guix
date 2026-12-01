@@ -25,6 +25,25 @@ for i in \"$GUIX_EXTRA_PROFILES\"/*; do
 done
 "))
 
+;; The Blackthorn flatpak with this phone's settings, as its own desktop ID
+;; in ~/.local/share/applications, so it replaces the flatpak's entry:
+;;   TU_DEBUG=noconform  turnip on the Adreno 610 offers Vulkan 1.3 (multiview
+;;                       emulated), so the flatpak uses DXVK: 14.4 fps in the
+;;                       world, about 6 with wined3d (2026-12-01)
+;;   --box64-fast        Box64's faster translation; it can hang the game
+;;                       while it loads.  Releases before it ignore it.
+(define blackthorn-desktop
+  (plain-file "blackthorn.desktop" "\
+[Desktop Entry]
+Name=Blackthorn Launcher
+Comment=Launcher for the Blackthorn Dark Age of Camelot server
+Exec=/run/current-system/profile/bin/flatpak run --branch=master --arch=aarch64 --env=TU_DEBUG=noconform --command=blackthorn-launcher com.blackthorn.daoc.Launcher --box64-fast
+Icon=com.blackthorn.daoc.Launcher
+Type=Application
+Categories=Game;
+StartupWMClass=blackthorn-launcher
+"))
+
 ;; Guix Home for user: fish (config.fish is Guix Home's; your own settings
 ;; are in ~/.config/fish/config.local.fish, which it sources, and conf.d/,
 ;; functions/ as usual), and the extra profiles above.
@@ -52,6 +71,9 @@ and source ~/.config/fish/config.local.fish
          ;; The author's scripts (passfzf, remint).
          (simple-service 'scripts-path home-environment-variables-service-type
                          '(("PATH" . "$HOME/.local/bin/scripts:$PATH")))
+         (simple-service 'blackthorn home-xdg-data-files-service-type
+                         `(("applications/com.blackthorn.daoc.Launcher.desktop"
+                            ,blackthorn-desktop)))
          (simple-service 'extra-profiles home-shell-profile-service-type
                          (list extra-profiles)))))
 

@@ -1,0 +1,38 @@
+#!/bin/sh
+# pro1x-bt-autoconnect — put a Bluetooth LE device on the kernel's
+# auto-connect list, or take it off, as root: sudo without a password
+# (system/mobile.scm), for pro1x-waydroid-wake.
+#
+# On the list, the controller watches for the device in the background
+# (BlueZ's ScanIntervalAutoConnect and ScanWindowAutoConnect, 30 ms every
+# 1.28 s here, system/mobile.scm) and connects when it advertises; BlueZ
+# then shows it Connected.  Nothing on the CPU until then.  BlueZ's D-Bus
+# interface does this only for bonded devices, hence btmgmt (mgmt Add
+# Device, action 2: auto-connect).  waydroid-bt-host uses the same list for
+# its passive connects and may take a device off it when one ends, so
+# pro1x-waydroid-wake adds it again on each check.
+#
+#   pro1x-bt-autoconnect add ADDRESS      on the list (LE public or random,
+#                                         from BlueZ's AddressType)
+#   pro1x-bt-autoconnect remove ADDRESS   off it
+#
+# State: add tested on the phone (2026-12-01, a made-up address).
+set -u
+PATH=/run/current-system/profile/bin:$PATH
+
+usage() { echo "Usage: pro1x-bt-autoconnect add|remove ADDRESS" >&2; exit 1; }
+[ $# = 2 ] || usage
+case "$2" in
+    [0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]) ;;
+    *) usage ;;
+esac
+# btmgmt's address types: 1 LE public, 2 LE random.
+case "$(bluetoothctl info "$2" 2>/dev/null | sed -n 's/^\tAddressType: //p')" in
+    random) type=2 ;;
+    *) type=1 ;;
+esac
+case "$1" in
+    add) btmgmt --index 0 add-device -a 2 -t "$type" "$2" >/dev/null ;;
+    remove) btmgmt --index 0 del-device -t "$type" "$2" >/dev/null ;;
+    *) usage ;;
+esac

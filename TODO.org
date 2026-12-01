@@ -10,6 +10,18 @@ requests; the author re-ranks.  Older dated notes are under History, newest firs
 TODO.md before 2026-11-11 is in git history.
 
 * State on the phone
+- 2026-12-01: generation 301 (=main= ca1c134, deployed from the PC over Tailscale), same
+  kernel as 300; userspace only (quick actions show the Wi-Fi band).  The home connection had
+  a hand-set 2.4 GHz band lock (=bg=), removed; the 5 GHz BSS of the same network reads
+  about -86 dBm where the phone sits.  =author-home= CI: run 46321667403 failed on stale
+  author-config/ paths, fixed in the branch; rerun pending.
+- 2026-11-29: still generation 299.  x86 tests (trial, outside the port, listed in the
+  author's ~/fex-adreno-trial.txt): an x86-64 Electron game launcher and its CEF in-game UI
+  run under FEX (binfmt) with an x86 root built from its Flatpak runtime; its 32-bit
+  Direct3D 9 Windows game runs in Hangover with OpenGL on the Adreno (Box64 faster than
+  FEX).  Port (=main= 1f4d698): fex-emu in the channel, FEX service default, Hangover package
+  and service; the author's config.scm uses both services, home.scm no longer has fex-emu;
+  not deployed yet.  Branch =author-home=: CI builds the author's phone configuration.
 - 2026-11-28: generation 299 (=dev-next= 6644e1a, deployed from the PC), kernel 7.3.0 with
   CONFIG_BINFMT_MISC (CI run 46159268403); generations 298 (same kernel, no FEX service) and
   297 (previous kernel) the fallbacks.  FEX: fex-emu in the user's home (generation 15), the
@@ -44,6 +56,13 @@ not have stopped the controller's scanning; rfkill did.  The band-a pin was
 gone: the phone sat on 2.4 GHz, and on 5 GHz read -80 dBm with downloads near
 3 KB/s.  Next: stop the bridge's endless discovery (only while the Tesla app
 is in front), then retest both bands.
+2026-12-01: the bridge kept a guest pair scan (dual discovery) running for six
+hours after Waydroid froze mid-scan: router ping 420 ms, a download at 280 KiB/s;
+after restarting the bridge, 3.1 MB/s.  Fix: the bridge pauses guest scans while
+the container is frozen (waydroid-host-stack-pause-scans-while-frozen.patch).
+Next: a lower LE duty for discovery (BlueZ ScanIntervalDiscovery and
+ScanWindowDiscovery), and Inquiry only while Android pairs, if the guest's
+requests tell that apart.
 ** Fingerprint
 *** DONE [#A] Fingerprint reader: enrol, unlock gtklock (2026-11-12)
 Works on generation 29 (author: "works very well").  Touches must cover the whole sensor;
@@ -62,6 +81,10 @@ probe, watch GPIO 97 again.
 *** TODO [#C] Match rate (moWerk: about one touch in three)
 ** Waydroid
 *** TODO [#A] Bluetooth in Waydroid (the Tesla app's phone key)
+2026-12-01: Test 4 of 2026-11-30 shows the flow up to the add-key message: scan, connection,
+whitelist query and session info all work; the 285-byte add-key write was lost in the guest HAL
+(ACL fragments not reassembled), so the car never asked for the key card.  Fixed in 39a26b0
+(patched prebuilt HAL); needs a deploy, Waydroid restarted, and a new try at the car with Test 4.
 2026-11-19 at the car (author): the Tesla app's phone key reached the bridge, which found the
 car's LE address after a scan, but every LE connection timed out (5 tries, 25 s each, 18:11-18:18;
 the car's classic hands-free link to the phone was up meanwhile).  Not yet known: the car
@@ -571,7 +594,20 @@ looks rare: Qualcomm Venus phones (postmarketOS), the Raspberry Pi's bcm2835 enc
 own project: find the encoder by capability instead of the first /dev/video that takes NV12,
 the output by option (DSI-1 default), ext-image-copy-capture beside wlr-screencopy, a plain
 H.264 output beside the PXSC framing, a Meson build.  Repository and name: the author's call.
+** x86 programs and Steam
+*** TODO [#C] Steam: compare with chadmed/steam-aarch64
+The author asked (2026-12-01) to check https://github.com/chadmed/steam-aarch64
+for what could make Steam smoother here, and whether our packages
+(packages/steam.scm: steam-pro1x on nonguix's steam-for, mesa-freedreno,
+steam-hangover) already do the same in a more Guix way.
+*** NEXT [#B] Steam: test the Hangover compatibility tool with a Windows game
+steam-hangover is deployed (605a559); not yet run with a game.
 ** Sway session
+*** TODO [#C] Sway: windows on other workspaces sometimes not drawn while a heavy app runs
+The author (2026-12-01): with a heavy program running (Legcord, the game),
+footclient windows on other workspaces are often not visible until set
+fullscreen.  Not Sway's fullscreen stacking (other workspaces); maybe SwayFX
+or its animations.  Low priority.
 2026-11-21: started as wl-cast (author's name), ../wl-cast, commit 1e65621, not pushed:
 capture, server, virtual screen, certificate and DNS hooks renamed from the port's, the panel
 the first output or WL_CAST_PANEL, a wl-cast front end, a Makefile, the car example.  Capture

@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# pro1x-waydroid-wake — resume a frozen Waydroid when a trigger holds: the
+# phone is on a chosen Wi-Fi network, a chosen Bluetooth device is in range,
+# or a charger is plugged in.  So an app that must answer a device nearby
+# (the Tesla app's phone key, at the car) works although Android sleeps when
+# unused (persist.waydroid.suspend, pro1x-waydroid).
+#
+# The triggers are lines of ~/.config/pro1x/waydroid-wake, set from
+# pro1x-waydroid's "Wake when…" list:
+#   wifi<TAB>CONNECTION      a NetworkManager Wi-Fi connection is active
+#   bt<TAB>ADDRESS<TAB>NAME  the device is connected
+#   charger                  a charger or USB power is plugged in
+# Started at login (desktop.conf); with no trigger set it only waits.  It
+# checks every 15 s; while a trigger holds it resumes Android again when its
+# sleep timer freezes it.  It never starts a stopped Android, and never
+# resumes one frozen by hand (Freeze or Sleep in pro1x-waydroid, which
+# leave $XDG_RUNTIME_DIR/pro1x-waydroid-hold; cleared here once Android
+# runs again, however it was resumed).
+#
+# Bluetooth, without scanning: while Android is frozen, the chosen devices
+# are on the kernel's LE auto-connect list (pro1x-bt-autoconnect, by sudo),
+# so the controller connects when one advertises in range, in its
+# low-duty background scan; that connection is the trigger, and an app that
+# wanted the device (the Tesla app) finds the link up.  Classic devices
+# (headsets, a car's audio) connect to the phone by themselves when they
+# come on, if paired.  A device taken off the trigger list is taken off the
+# auto-connect list too.
+#   pro1x-waydroid-wake            the daemon (one per session)
+#   pro1x-waydroid-wake --check    which trigger holds now, if any
+#
+# State: not yet run on the phone.
+
+rt="${XDG_RUNTIME_DIR:-/tmp}"
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake"
+log="$rt/pro1x-waydroid.log"
+lock="$rt/pro1x-waydroid-wake.lock"
+hold="$rt/pro1x-waydroid-hold"
+
+frozen() { [ "$(cat /sys/fs/cgroup/lxc.payload.waydroid/cgroup.freeze 2>/dev/null)" = 1 ]; }
+
+unfreeze() {
+    gdbus call --system --dest id.waydro.Container \
+        --object-path /ContainerManager \
+        --method id.waydro.ContainerManager.Unfreeze >/dev/null 2>&1
+}
+
+charger() {
+    local d
+    for d in /sys/class/power_supply/*; do
+        case "$(cat "$d/type" 2>/dev/null)" in
+            USB|Mains) [ "$(cat "$d/online" 2>/dev/null)" = 1 ] && return 0 ;;
+        esac
+    done
+    return 1
+}
+
+wifi_on() {                     # wifi_on CONNECTION
+    nmcli -t -f NAME,TYPE connection show --active 2>/dev/null |
+        grep -qxF "$1:802-11-wireless"
+}
+
+bt_powered() { bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; }
+
+bt_connected() { bluetoothctl info "$1" 2>/dev/null | grep -q 'Connected: yes'; }
+
+autoconnect() { sudo -n /run/current-system/profile/bin/pro1x-bt-autoconnect "$@"; }
+
+bt_addrs() { awk -F'\t' '$1 == "bt" { print $2 }' "$conf" 2>/dev/null; }
+
+# The devices this session put on the auto-connect list.
+listed="$rt/pro1x-waydroid-wake.listed"
+
+# While frozen: the chosen devices on the list, when Android freezes and
+# again every 2 min (waydroid-bt-host may have taken one off).  Always:
+# those no longer chosen off it.
+last_add=0
+autoconnect_sync() {
+    local a want now
+    want=$(bt_addrs)
+    for a in $(cat "$listed" 2>/dev/null); do
+        printf '%s\n' "$want" | grep -qixF "$a" || autoconnect remove "$a"
+    done
+    if frozen && [ ! -e "$hold" ] && [ -n "$want" ] && bt_powered; then
+        now=$(date +%s)
+        if [ "$want" != "$(cat "$listed" 2>/dev/null)" ] || [ $((now - last_add)) -ge 120 ]; then
+            for a in $want; do autoconnect add "$a"; done
+            last_add=$now
+        fi
+        printf '%s\n' "$want" > "$listed"
+    else
+        last_add=0
+        printf '%s\n' "$want" | grep -ixFf - "$listed" > "$listed.new" 2>/dev/null
+        mv -f "$listed.new" "$listed" 2>/dev/null
+    fi
+}
+
+# The trigger that holds, as a short text, or nothing.
+holds() {
+    local kind a b
+    [ -r "$conf" ] || return 1
+    while IFS=$'\t' read -r kind a b; do
+        case "$kind" in
+            charger) charger && { echo "charger"; return 0; } ;;
+            wifi) wifi_on "$a" && { echo "Wi-Fi ${a}"; return 0; } ;;
+            bt) bt_connected "$a" && { echo "Bluetooth ${b:-$a} connected"; return 0; } ;;
+        esac
+    done < "$conf"
+    return 1
+}
+
+if [ "${1:-}" = --check ]; then
+    why=$(holds) && echo "$why" || echo none
+    exit
+fi
+
+# One per session: flock on a file in the runtime directory.
+exec 9>"$lock"
+flock -n 9 || exit 0
+
+while :; do
+    frozen || rm -f "$hold"
+    autoconnect_sync
+    if frozen && [ ! -e "$hold" ] && why=$(holds); then
+        echo "[$(date +%T)] wake: $why, resuming Android" >>"$log"
+        unfreeze
+    fi
+    sleep 15
+done

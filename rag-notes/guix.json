@@ -105,6 +105,14 @@
         "confidence": "confirmed (builds); untested on the phone",
         "date": "2026-11-27",
         "source": "branch usb-video; device/usb-video/README"
+      },
+      {
+        "title": "guix-daemon 5ceffb6 fails every build when given more than one --chroot-directory",
+        "general": "guix-daemon.cc calls settings.get(\"build-extra-chroot-dirs\", \"\"); the \"\" literal converts to bool before std::string, so the bool overload runs. One --chroot-directory passes, the second makes every build fail with \"configuration option `build-extra-chroot-dirs' should be either `true' or `false'\", and clients see \"fport_read: Connection reset by peer\". A guix-extension with chroot-directories whose closure has more than one store item (anything dynamically linked) triggers it. Recovery: herd stop guix-daemon, start guix-daemon by hand without the option, roll back or deploy, then herd start.",
+        "instance": "Pro1x, Guix 1.5.0-7.5ceffb6, FEX service extended guix-service-type with fex-emu (closure about 200 items) to run x86 builders under FEX in the chroot; generation 303 broke all builds (2026-12-01 06:00), reverted in 1608d6a.",
+        "confidence": "confirmed (daemon log, source read)",
+        "date": "2026-12-01",
+        "source": "nix/nix-daemon/guix-daemon.cc:207, nix/libstore/globals.cc:148, /var/log/guix-daemon.log"
       }
     ],
     "packaging": [

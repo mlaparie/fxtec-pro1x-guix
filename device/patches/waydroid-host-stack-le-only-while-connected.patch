@@ -1,0 +1,304 @@
+waydroid-host-stack: discovery LE only while the guest connects or is linked over LE.
+
+The guest asks for one kind of scan for both LE scans and classic
+Inquiry, so the host runs BlueZ's dual discovery for every guest scan.
+Its BR/EDR Inquiry, restarted every 10.24 s, takes most of the radio
+time.  With the Tesla app scanning while it connects, the car's
+connectable advertisements were heard 3 times in about 70 s: no LE
+Create Connection for a minute, four connects timed out, "Pairing failed
+with reason cannot_communicate".  Once linked, the key's link dropped 18
+times in 20 minutes, every 30 to 80 s, with reason 0x08 (Connection
+Timeout; 15 ms interval, 420 ms supervision timeout), each drop during
+an Inquiry (Pro1x and a Tesla, 2026-12-01).  The scan policy now counts
+LE connects in progress and the LE links guest clients own; while either
+is non-zero, discovery runs LE only, and it restarts when that changes.
+Pairing classic devices from Android Settings still gets dual discovery
+when no LE link is up or pending; the Tesla app's passive connect waits
+(up to 600 s each, repeated while the car is away) count as pending, so
+meanwhile Settings finds no classic devices.  Ours (fxtec-pro1x-guix, 2026-12-01), on d9a316e
+(MIT), after waydroid-host-stack-scan-refresh.patch.
+
+diff --git a/host/src/bluez/mod.rs b/host/src/bluez/mod.rs
+index a6bf52b..43b13e7 100644
+--- a/host/src/bluez/mod.rs
++++ b/host/src/bluez/mod.rs
+@@ -213,14 +213,15 @@ impl BlueZ {
+ 
+     pub async fn open_discovery_stream(
+         &self,
++        transport_name: DiscoveryTransportName,
+     ) -> Result<impl futures::Stream<Item = AdapterEvent> + Unpin> {
+         let adapter = self.adapter().await?;
+         if !adapter.is_powered().await.unwrap_or(false) {
+             return Err(anyhow!("adapter not powered"));
+         }
+         // Dual (auto): BR/EDR inquiry + LE so guest Settings Inquiry can see
+-        // classic devices (e.g. Xbox) while LE (Hue) still works.
+-        let transport_name = guest_pair_discovery_transport();
++        // classic devices (e.g. Xbox) while LE (Hue) still works; LE only
++        // while the guest connects to or uses an LE device.
+         // DuplicateData: without it BlueZ reports a device again only when
+         // its RSSI moved by 8 dBm or its data changed, so a steady
+         // advertiser seen once (a parked car) never reaches a guest scan
+@@ -1035,7 +1036,10 @@ pub async fn discovery_loop(
+             }
+         }
+ 
+-        let stream = match bluez.open_discovery_stream().await {
++        let mut le_busy = scan_policy.subscribe_le_busy();
++        let busy = *le_busy.borrow_and_update();
++        let transport_name = guest_pair_discovery_transport(busy);
++        let stream = match bluez.open_discovery_stream(transport_name).await {
+             Ok(s) => s,
+             Err(e) => {
+                 warn!(error = %e, "failed to start discovery; retrying");
+@@ -1044,10 +1048,9 @@ pub async fn discovery_loop(
+             }
+         };
+         pin_mut!(stream);
+-        let transport_name = guest_pair_discovery_transport();
+         info!(
+             transport = transport_name.as_bluez_str(),
+-            "dual discovery started (guest pair scan)"
++            "discovery started (guest pair scan)"
+         );
+ 
+         // Seed already-known BlueZ devices (no DeviceAdded on re-scan). Critical for
+@@ -1077,7 +1080,7 @@ pub async fn discovery_loop(
+ 
+         loop {
+             if scan_policy.is_empty() || *stop.borrow() {
+-                info!("dual discovery stopping (no sessions or stop)");
++                info!("discovery stopping (no sessions or stop)");
+                 break;
+             }
+             tokio::select! {
+@@ -1086,6 +1089,12 @@ pub async fn discovery_loop(
+                         break;
+                     }
+                 }
++                Ok(()) = le_busy.changed() => {
++                    if *le_busy.borrow_and_update() != busy {
++                        info!(le_busy = !busy, "LE use changed: discovery restarts");
++                        break;
++                    }
++                }
+                 _ = refresh.tick() => {
+                     if !emit_heard_devices(&bluez, &tx, &scan_policy).await {
+                         return;
+diff --git a/host/src/discovery.rs b/host/src/discovery.rs
+index 935247b..2bb28dc 100644
+--- a/host/src/discovery.rs
++++ b/host/src/discovery.rs
+@@ -2,7 +2,9 @@
+ //!
+ //! Guest Settings "Pair new device" issues classic HCI Inquiry as well as LE
+ //! scan. Host BlueZ must therefore use dual (auto) transport — not LE-only —
+-//! so BR/EDR devices (Xbox controllers, classic headsets, etc.) can appear.
++//! so BR/EDR devices (Xbox controllers, classic headsets, etc.) can appear;
++//! except while the guest connects to or uses an LE device, when Inquiry
++//! would starve its connection (see `ScanPolicy::le_busy`).
+ 
+ /// BlueZ `org.bluez.Adapter1.SetDiscoveryFilter` Transport values we support.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -40,9 +42,14 @@ impl DiscoveryTransportName {
+ 
+ /// Transport used when the guest starts discovery (StartLeScan / Inquiry bridge).
+ ///
+-/// Always dual so Soft HCI Inquiry+EIR and LE Adv reports both get RF traffic.
+-pub fn guest_pair_discovery_transport() -> DiscoveryTransportName {
+-    DiscoveryTransportName::Auto
++/// Dual so Soft HCI Inquiry+EIR and LE Adv reports both get RF traffic; LE
++/// only while an LE connect is in progress or an LE link is up.
++pub fn guest_pair_discovery_transport(le_busy: bool) -> DiscoveryTransportName {
++    if le_busy {
++        DiscoveryTransportName::Le
++    } else {
++        DiscoveryTransportName::Auto
++    }
+ }
+ 
+ /// Parse a transport name (for tests and config). Accepts "dual" as alias of "auto".
+@@ -233,13 +240,20 @@ mod tests {
+ 
+     #[test]
+     fn guest_pair_uses_dual_not_le_only() {
+-        let t = guest_pair_discovery_transport();
++        let t = guest_pair_discovery_transport(false);
+         assert_eq!(t, DiscoveryTransportName::Auto);
+         assert_eq!(t.as_bluez_str(), "auto");
+         assert!(t.includes_classic(), "classic path must not be LE-only");
+         assert!(t.includes_le(), "LE path must still work");
+     }
+ 
++    #[test]
++    fn le_only_while_an_le_link_is_busy() {
++        let t = guest_pair_discovery_transport(true);
++        assert_eq!(t, DiscoveryTransportName::Le);
++        assert!(!t.includes_classic());
++    }
++
+     #[test]
+     fn parse_aliases_and_reject_unknown() {
+         assert_eq!(
+diff --git a/host/src/policy/mod.rs b/host/src/policy/mod.rs
+index f104193..d865b24 100644
+--- a/host/src/policy/mod.rs
++++ b/host/src/policy/mod.rs
+@@ -49,11 +49,37 @@ impl PowerPolicy {
+ }
+ 
+ /// Refcounted LE scan sessions.
+-#[derive(Debug, Default)]
++#[derive(Debug)]
+ pub struct ScanPolicy {
+     next_id: AtomicU32,
+     /// session_id -> active
+     sessions: std::sync::Mutex<HashMap<u32, ScanSession>>,
++    /// LE connects in progress and LE links the guest owns.  While either
++    /// is non-zero, discovery runs LE only: the BR/EDR Inquiry of dual
++    /// discovery took most of the radio time, so a car's connectable
++    /// advertisements were heard about once in 20 s (no Create Connection
++    /// for a minute) and its link dropped with supervision timeouts every
++    /// 30 to 80 s, each drop during an Inquiry (Pro1x and a Tesla,
++    /// 2026-12-01).
++    le_pending: AtomicU32,
++    le_links: AtomicU32,
++    le_busy: tokio::sync::watch::Sender<bool>,
++}
++
++impl Default for ScanPolicy {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
++/// Counts an LE connect as in progress until dropped.
++pub struct LeConnectGuard<'a>(&'a ScanPolicy);
++
++impl Drop for LeConnectGuard<'_> {
++    fn drop(&mut self) {
++        self.0.le_pending.fetch_sub(1, Ordering::SeqCst);
++        self.0.update_le_busy();
++    }
+ }
+ 
+ #[derive(Debug, Clone)]
+@@ -69,9 +95,45 @@ impl ScanPolicy {
+         Self {
+             next_id: AtomicU32::new(1),
+             sessions: std::sync::Mutex::new(HashMap::new()),
++            le_pending: AtomicU32::new(0),
++            le_links: AtomicU32::new(0),
++            le_busy: tokio::sync::watch::channel(false).0,
+         }
+     }
+ 
++    /// An LE connect starts; it counts until the guard is dropped.
++    pub fn le_connect_started(&self) -> LeConnectGuard<'_> {
++        self.le_pending.fetch_add(1, Ordering::SeqCst);
++        self.update_le_busy();
++        LeConnectGuard(self)
++    }
++
++    /// How many LE links the guest owns now.
++    pub fn set_le_links(&self, n: usize) {
++        self.le_links.store(n as u32, Ordering::SeqCst);
++        self.update_le_busy();
++    }
++
++    /// Whether an LE connect is in progress or the guest owns an LE link.
++    #[cfg_attr(not(test), allow(dead_code))]
++    pub fn le_busy(&self) -> bool {
++        *self.le_busy.borrow()
++    }
++
++    pub fn subscribe_le_busy(&self) -> tokio::sync::watch::Receiver<bool> {
++        self.le_busy.subscribe()
++    }
++
++    fn update_le_busy(&self) {
++        let busy = self.le_pending.load(Ordering::SeqCst) > 0
++            || self.le_links.load(Ordering::SeqCst) > 0;
++        self.le_busy.send_if_modified(|b| {
++            let changed = *b != busy;
++            *b = busy;
++            changed
++        });
++    }
++
+     pub fn start(&self, session: ScanSession) -> u32 {
+         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+         let mut map = self.sessions.lock().expect("scan lock");
+@@ -174,6 +236,26 @@ mod tests {
+         assert!(!p.guest_soft_disabled());
+     }
+ 
++    #[test]
++    fn le_busy_while_connecting_or_linked() {
++        let s = ScanPolicy::new();
++        let rx = s.subscribe_le_busy();
++        assert!(!s.le_busy());
++        {
++            let _g = s.le_connect_started();
++            assert!(s.le_busy());
++            assert!(*rx.borrow());
++        }
++        assert!(!s.le_busy());
++        s.set_le_links(1);
++        assert!(s.le_busy());
++        let g = s.le_connect_started();
++        s.set_le_links(0);
++        assert!(s.le_busy(), "still connecting");
++        drop(g);
++        assert!(!s.le_busy());
++    }
++
+     #[test]
+     fn force_host_returns_power() {
+         let p = PowerPolicy::new();
+diff --git a/host/src/service.rs b/host/src/service.rs
+index 0c32eba..4614388 100644
+--- a/host/src/service.rs
++++ b/host/src/service.rs
+@@ -222,11 +222,15 @@ impl BridgeService {
+         match kind {
+             RequestKind::ConnectLe => {
+                 if let Some(dev) = resp.as_ref().and_then(connect_le_device_id) {
+-                    self.owned_links.lock().await.entry(dev).or_default().insert(client);
++                    let mut owned = self.owned_links.lock().await;
++                    owned.entry(dev).or_default().insert(client);
++                    self.scan.set_le_links(owned.len());
+                 }
+             }
+             RequestKind::Disconnect(dev) => {
+-                self.owned_links.lock().await.remove(&dev.to_ascii_uppercase());
++                let mut owned = self.owned_links.lock().await;
++                owned.remove(&dev.to_ascii_uppercase());
++                self.scan.set_le_links(owned.len());
+             }
+             _ => {}
+         }
+@@ -236,7 +240,12 @@ impl BridgeService {
+     /// Client socket closed: drop the LE links it still owned (it can no
+     /// longer drive them). Best effort, never fails the bridge.
+     pub async fn release_client_links(&self, client: u64) {
+-        let devs = release_owner(&mut *self.owned_links.lock().await, client);
++        let devs = {
++            let mut owned = self.owned_links.lock().await;
++            let devs = release_owner(&mut owned, client);
++            self.scan.set_le_links(owned.len());
++            devs
++        };
+         for dev in devs {
+             {
+                 let mut tasks = self.notify_tasks.lock().await;
+@@ -457,6 +466,8 @@ impl BridgeService {
+                     }
+                 };
+                 let address_msg = req.address.clone();
++                // Discovery runs LE only meanwhile (ScanPolicy::le_busy).
++                let _connecting = self.scan.le_connect_started();
+                 let result = if req.wait_passive {
+                     let proto_type = req.address.as_ref().map(|a| a.address_type).unwrap_or(0);
+                     match self

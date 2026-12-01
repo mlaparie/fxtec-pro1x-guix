@@ -11,6 +11,7 @@
 ;;;
 ;;;   waydroid-host-stack   the host programs, built here from its sources
 ;;;   waydroid-bt-overlay   the files for Waydroid's overlay (see below)
+;;;   bluez-btmgmt          BlueZ's btmgmt, which Guix's bluez does not install
 ;;;
 ;;; services/waydroid.scm installs and runs them (bluetooth? in
 ;;; waydroid-configuration).
@@ -33,6 +34,7 @@
   #:use-module (guix gexp)
   #:use-module (guix git-download)
   #:use-module (guix packages)
+  #:use-module (guix utils)
   #:use-module ((guix licenses) #:prefix license:))
 
 (define waydroid-host-stack-commit "d9a316e97e720dfdb112b17643ba2d4d117a91c1")
@@ -65,6 +67,12 @@
     ;;                        (the parked car never reached the app's scans)
     ;;   scan-refresh         devices heard in the discovery go to guest scans
     ;;                        every second (the car reached them once in 34 s)
+    ;;   le-only-while-connected
+    ;;                        no BR/EDR Inquiry while the guest connects or is
+    ;;                        linked over LE (the car was heard 3 times in
+    ;;                        70 s, and its link dropped every 30 to 80 s)
+    ;; Not applied here: device/patches/waydroid-host-stack-acl-reassembly.patch
+    ;; changes only the guest HAL, which is prebuilt (device/waydroid/bluetooth).
     (source
      (origin
        (inherit waydroid-host-stack-source)
@@ -76,7 +84,9 @@
              '("waydroid-host-stack-shared-link-owners.patch"
                "waydroid-host-stack-gatt-write-parts.patch"
                "waydroid-host-stack-scan-duplicate-data.patch"
-               "waydroid-host-stack-scan-refresh.patch")))))
+               "waydroid-host-stack-scan-refresh.patch"
+               "waydroid-host-stack-le-only-while-connected.patch"
+               "waydroid-host-stack-pause-scans-while-frozen.patch")))))
     (build-system cargo-build-system)
     (arguments
      (list
@@ -179,3 +189,30 @@ LineageOS 20's Bluetooth app and patched JNI library, and waydroid-host-stack's
 soft HCI HAL, which talks to waydroid-bt-host on the host.")
     ;; The app and library: Apache 2.0 (AOSP, LineageOS); the HAL: MIT.
     (license (list license:asl2.0 license:expat))))
+
+;; BlueZ builds btmgmt but does not install it.  pro1x-bt-autoconnect needs
+;; it to put a device on the kernel's LE auto-connect list (mgmt Add
+;; Device), which BlueZ's D-Bus interface offers only for bonded devices.
+(define-public bluez-btmgmt
+  (package
+    (inherit bluez)
+    (name "bluez-btmgmt")
+    (arguments
+     (substitute-keyword-arguments (package-arguments bluez)
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (replace 'build
+              (lambda* (#:key parallel-build? #:allow-other-keys)
+                (invoke "make" "tools/btmgmt"
+                        (format #f "-j~a"
+                                (if parallel-build? (parallel-job-count) 1)))))
+            (delete 'skip-wonky-test)
+            (delete 'check)
+            (replace 'install
+              (lambda _
+                (install-file "tools/btmgmt"
+                              (string-append #$output "/bin"))))
+            (delete 'post-install)))))
+    (synopsis "BlueZ's btmgmt, the kernel's Bluetooth management tool")
+    (description "btmgmt sends commands to the kernel's Bluetooth management
+interface, such as adding a device to the LE auto-connect list.")))

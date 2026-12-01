@@ -35,6 +35,15 @@
 # Notifications: on, or muted (kept across reboots in
 # ~/.local/state/pro1x/waydroid-muted): mako hides Waydroid's apps
 # (pro1x-mako) and pro1x-notify dismisses them unseen, so nothing wakes.
+# Wake when: Wi-Fi networks, Bluetooth devices and the charger that resume
+# a frozen Android (pro1x-waydroid-wake, ~/.config/pro1x/waydroid-wake).
+# Freeze here holds Android frozen: the wake triggers leave it alone until
+# it is resumed (by Resume, Show, an app, or a restart; $rt's
+# pro1x-waydroid-hold).  Sleep also moves Android's memory to swap
+# (pro1x-waydroid-admin reclaim: about 900 MB on 2026-12-01), freed for the
+# phone; resuming brings it back as Android touches it, slower for the
+# first seconds.  Only Android's own sleep timer (Sleep when unused) leaves
+# it to the triggers.
 #
 # State: not yet run on the phone.
 
@@ -266,6 +275,101 @@ limits_menu() {
     done
 }
 
+wake_conf="${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake"
+hold="$rt/pro1x-waydroid-hold"
+
+freeze_held() {                 # freeze_held [sleep]
+    frozen || container Freeze
+    : > "$hold"
+    if [ "${1:-}" = sleep ]; then
+        clear_screen; echo "Moving Android's memory to swap…"
+        if mb=$(sudo -n "$admin" reclaim 2>&1); then
+            set -- $mb
+            echo "Android now holds $2 MB of RAM (was $1 MB)."
+        else echo "$mb"; fi
+        sleep 2
+    fi
+}
+
+resume() { rm -f "$hold"; container Unfreeze; }
+
+# Android's memory in RAM, in MB.
+sleep_mb() { echo $(( $(cat /sys/fs/cgroup/lxc.payload.waydroid/memory.current 2>/dev/null || echo 0) / 1048576 )); }
+
+wake_line() {
+    local n
+    n=$(grep -c . "$wake_conf" 2>/dev/null)
+    printf 'wake\tWake when…: %s\n' "$( [ "${n:-0}" -gt 0 ] && echo "$n set" || echo none)"
+}
+
+# A trigger's key: charger, wifi<TAB>CONNECTION or bt<TAB>ADDRESS; its line
+# in the file may go on with a tab and more (a device's name).
+wake_has() {
+    awk -v k="$1" '$0 == k || index($0, k "\t") == 1 { f = 1 } END { exit !f }' \
+        "$wake_conf" 2>/dev/null
+}
+
+wake_toggle() {                 # wake_toggle KEY [LINE]: removed, or LINE added
+    mkdir -p "${wake_conf%/*}"
+    if wake_has "$1"; then
+        awk -v k="$1" '!($0 == k || index($0, k "\t") == 1)' "$wake_conf" > "$wake_conf.new"
+        mv "$wake_conf.new" "$wake_conf"
+    else printf '%s\n' "${2:-$1}" >> "$wake_conf"; fi
+}
+
+mark() { wake_has "$1" && echo "●" || echo " "; }
+
+# Saved Wi-Fi connections and Bluetooth devices BlueZ knows (paired, or seen
+# recently; a car the Tesla app reached is among them), each on or off; the
+# ones on first, shown at once from the file (author, 2026-12-01); the
+# header says the others are coming (NetworkManager and BlueZ take a second
+# or two).  Tab
+# marks several lines; Enter turns each marked one on or off, or the current
+# one when none is marked.
+wake_lines() {
+    # The ones on, at once, from the file (its lines carry the names).
+    [ -r "$wake_conf" ] && awk -F'\t' '
+        $1 == "charger" { print "charger\t\t● Charger plugged in" }
+        $1 == "wifi"    { print "wifi\t" $2 "\t● Wi-Fi: " $2 }
+        $1 == "bt"      { print "bt\t" $2 "\t● Bluetooth: " ($3 != "" ? $3 : $2) }' "$wake_conf"
+    # Then the others, as NetworkManager and BlueZ answer.
+    wake_has charger || printf 'charger\t\t  Charger plugged in\n'
+    nmcli -t -f NAME,TYPE connection show 2>/dev/null |
+        sed -n 's/:802-11-wireless$//p' | sed 's/\\:/:/g' |
+        while IFS= read -r c; do
+            wake_has "wifi	$c" || printf 'wifi\t%s\t  Wi-Fi: %s\n' "$c" "$c"
+        done
+    bluetoothctl devices 2>/dev/null | sed -n 's/^Device //p' |
+        while read -r a n; do
+            wake_has "bt	$a" || printf 'bt\t%s\t  Bluetooth: %s\n' "$a" "$n"
+        done
+}
+
+wake_menu() {
+    while :; do
+        choices=$({ printf 'back\t\t← back\n'; wake_lines; } |
+            fzf --listen="$sock" --bind='left:abort' --bind='right:accept' \
+                --multi --bind='tab:toggle+down' \
+                --header='Assembling the list…' \
+                --bind='load:pos(2)+change-header(Tab marks several, Enter turns them on or off)' \
+                --delimiter='\t' --with-nth=3 --prompt="Wake a frozen Android when > " \
+                --layout=reverse-list --no-info --cycle --margin=1,2 \
+                --color=16,gutter:-1 \
+                --preview="printf '%s\n' 'Android, frozen when unused, is resumed while one of these holds: the phone is on that Wi-Fi network, the Bluetooth device is connected (while Android is frozen, the phone connects to it by itself when it comes in range, without scanning), or a charger is plugged in.' '' 'A stopped Android is not started.  Checked every 15 s.' | fmt -w 50" \
+                --preview-window=right,50%,wrap,border-left)
+        [ -n "$choices" ] || return
+        printf '%s\n' "$choices" | grep -q '^back	' && return
+        printf '%s\n' "$choices" | while IFS=$'\t' read -r kind arg _; do
+            case "$kind" in
+                charger) wake_toggle charger ;;
+                wifi) wake_toggle "wifi	$arg" ;;
+                bt) wake_toggle "bt	$arg" \
+                        "bt	$arg	$(bluetoothctl info "$arg" 2>/dev/null | sed -n 's/^\tName: //p')" ;;
+            esac
+        done
+    done
+}
+
 notif_line() { printf 'notif\tNotifications: %s\n' "$( [ -e "$muted" ] && echo muted || echo on)"; }
 
 toggle_notif() {
@@ -303,7 +407,8 @@ while :; do
                 back "← back" \
                 resume "Resume" \
                 show "Show Android" \
-                stop "Stop Android" | { cat; notif_line; limits_line; } |
+                sleep "Sleep: its memory ($(sleep_mb) MB) to swap, wake triggers leave it frozen" \
+                stop "Stop Android" | { cat; wake_line; notif_line; limits_line; } |
                      menu "Waydroid: frozen") ;;
         running)
             # Two Android properties to read first, a second or two.
@@ -315,10 +420,12 @@ while :; do
                 printf 'show\tShow Android\n'
                 printf 'apps\tApps…\n'
                 printf 'install\tInstall an APK…\n'
-                printf 'freeze\tFreeze\n'
+                printf 'freeze\tFreeze   (wake triggers leave it frozen)\n'
+                printf 'sleep\tSleep: freeze, and its memory (%s MB) to swap\n' "$(sleep_mb)"
                 printf 'stop\tStop Android\n'
                 printf 'multi\tOne window per app (opened from Apps…): %s   (restarts Android)\n' "$(onoff "$multi")"
                 printf 'idle\tSleep when unused: %s   (restarts Android)\n' "$(onoff "$idle")"
+                wake_line
                 notif_line
                 limits_line
                 gapps && printf 'google\tGoogle registration ID…\n'
@@ -326,17 +433,19 @@ while :; do
             } | menu "Waydroid: running") ;;
     esac
     case "$choice" in
-        show) hide_menu; swaymsg exec "waydroid show-full-ui >>'$log' 2>&1" >/dev/null; break ;;
+        show) rm -f "$hold"; hide_menu; swaymsg exec "waydroid show-full-ui >>'$log' 2>&1" >/dev/null; break ;;
         start) clear_screen; echo "Starting Android…"; start ;;
         stop) clear_screen; echo "Stopping Android…"; stop ;;
         restart) clear_screen; echo "Stopping Android…"; stop; start ;;
-        freeze) container Freeze ;;
-        resume) container Unfreeze ;;
+        freeze) freeze_held ;;
+        sleep) freeze_held sleep ;;
+        resume) resume ;;
         apps) apps_menu ;;
         install) install_apk ;;
         multi) toggle_prop persist.waydroid.multi_windows ;;
         idle) toggle_prop persist.waydroid.suspend ;;
         notif) toggle_notif ;;
+        wake) wake_menu ;;
         limits) limits_menu ;;
         google) google_id ;;
         update)

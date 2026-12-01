@@ -1,0 +1,184 @@
+waydroid-host-stack: pause the guest's scans while the container is frozen.
+
+A frozen Android never stops a scan it started, so the host kept the
+guest's pair scan running: dual discovery, BR/EDR Inquiry and a full-duty
+LE scan.  Left for six hours after Waydroid froze mid-scan, it took the
+radio that Wi-Fi shares on 2.4 GHz: router ping 420 ms on average, a
+download at 280 KiB/s; with discovery stopped, 70 ms and 3.1 MB/s
+(Pro1x, WCN3990, 2026-12-01).  The host now reads the container's cgroup
+(v2) cgroup.events every 2 s, --guest-cgroup, by default
+/sys/fs/cgroup/lxc.payload.waydroid, and the discovery loop stops while
+it reads "frozen 1", resuming when the container thaws.  A missing cgroup
+counts as not frozen.
+
+---
+ host/src/bluez/mod.rs    | 10 ++++++++-
+ host/src/guest_freeze.rs | 48 ++++++++++++++++++++++++++++++++++++++++
+ host/src/main.rs         | 12 ++++++++++
+ host/src/policy/mod.rs   | 19 ++++++++++++++++
+ 4 files changed, 88 insertions(+), 1 deletion(-)
+ create mode 100644 host/src/guest_freeze.rs
+
+diff --git a/host/src/bluez/mod.rs b/host/src/bluez/mod.rs
+index 43b13e7..c1c8abc 100644
+--- a/host/src/bluez/mod.rs
++++ b/host/src/bluez/mod.rs
+@@ -1029,9 +1029,11 @@ pub async fn discovery_loop(
+         if *stop.borrow() {
+             break;
+         }
+-        if scan_policy.is_empty() {
++        let mut frozen = scan_policy.subscribe_guest_frozen();
++        if scan_policy.is_empty() || *frozen.borrow_and_update() {
+             tokio::select! {
+                 _ = stop.changed() => continue,
++                _ = frozen.changed() => continue,
+                 _ = tokio::time::sleep(Duration::from_millis(200)) => continue,
+             }
+         }
+@@ -1089,6 +1091,12 @@ pub async fn discovery_loop(
+                         break;
+                     }
+                 }
++                Ok(()) = frozen.changed() => {
++                    if *frozen.borrow_and_update() {
++                        info!("guest frozen: discovery paused");
++                        break;
++                    }
++                }
+                 Ok(()) = le_busy.changed() => {
+                     if *le_busy.borrow_and_update() != busy {
+                         info!(le_busy = !busy, "LE use changed: discovery restarts");
+diff --git a/host/src/guest_freeze.rs b/host/src/guest_freeze.rs
+new file mode 100644
+index 0000000..ae907ca
+--- /dev/null
++++ b/host/src/guest_freeze.rs
+@@ -0,0 +1,48 @@
++//! Whether the Waydroid container is frozen, from its cgroup (v2).
++
++use std::path::PathBuf;
++use std::sync::Arc;
++use std::time::Duration;
++
++use tracing::info;
++
++use crate::policy::ScanPolicy;
++
++/// `frozen 1` in the cgroup's cgroup.events; a missing cgroup is not frozen.
++fn frozen(cgroup: &PathBuf) -> bool {
++    std::fs::read_to_string(cgroup.join("cgroup.events"))
++        .map(|s| s.lines().any(|l| l.trim() == "frozen 1"))
++        .unwrap_or(false)
++}
++
++/// Report the container's frozen state to the scan policy, checked every
++/// 2 s.
++pub async fn watch(cgroup: PathBuf, scan: Arc<ScanPolicy>) {
++    let mut last = false;
++    loop {
++        let now = frozen(&cgroup);
++        if now != last {
++            info!(frozen = now, "guest container freeze state changed");
++            last = now;
++        }
++        scan.set_guest_frozen(now);
++        tokio::time::sleep(Duration::from_secs(2)).await;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn reads_cgroup_events() {
++        let dir = std::env::temp_dir().join(format!("wbh-freeze-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        assert!(!frozen(&dir), "no cgroup.events");
++        std::fs::write(dir.join("cgroup.events"), "populated 1\nfrozen 0\n").unwrap();
++        assert!(!frozen(&dir));
++        std::fs::write(dir.join("cgroup.events"), "populated 1\nfrozen 1\n").unwrap();
++        assert!(frozen(&dir));
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++}
+diff --git a/host/src/main.rs b/host/src/main.rs
+index 6fdb788..78fc671 100644
+--- a/host/src/main.rs
++++ b/host/src/main.rs
+@@ -2,6 +2,7 @@
+ 
+ mod bluez;
+ mod discovery;
++mod guest_freeze;
+ mod ipc;
+ mod policy;
+ mod service;
+@@ -40,6 +41,15 @@ struct Args {
+     /// only switched on while Android is actively bonding a device.
+     #[arg(long, env = "WAYDROID_BT_KEEP_HOST_PAIRABLE", default_value_t = false)]
+     keep_host_pairable: bool,
++
++    /// The Waydroid container's cgroup (v2).  While it is frozen, the
++    /// guest's scans pause.
++    #[arg(
++        long,
++        env = "WAYDROID_BT_GUEST_CGROUP",
++        default_value = "/sys/fs/cgroup/lxc.payload.waydroid"
++    )]
++    guest_cgroup: PathBuf,
+ }
+ 
+ #[tokio::main]
+@@ -80,6 +90,8 @@ async fn main() -> Result<()> {
+         version,
+     ));
+ 
++    tokio::spawn(guest_freeze::watch(args.guest_cgroup.clone(), Arc::clone(&scan)));
++
+     // Discovery worker
+     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+     let (adv_tx, mut adv_rx) = tokio::sync::mpsc::channel(256);
+diff --git a/host/src/policy/mod.rs b/host/src/policy/mod.rs
+index d865b24..e3d1562 100644
+--- a/host/src/policy/mod.rs
++++ b/host/src/policy/mod.rs
+@@ -64,6 +64,12 @@ pub struct ScanPolicy {
+     le_pending: AtomicU32,
+     le_links: AtomicU32,
+     le_busy: tokio::sync::watch::Sender<bool>,
++    /// The Waydroid container is frozen (suspended).  Its scans then pause:
++    /// a frozen guest never stops them, and a guest pair scan left running
++    /// for hours, dual discovery at full duty, took the shared 2.4 GHz
++    /// radio from Wi-Fi (router ping 420 ms, downloads at 280 KiB/s; 70 ms
++    /// and 3.1 MB/s with discovery stopped; Pro1x, 2026-12-01).
++    guest_frozen: tokio::sync::watch::Sender<bool>,
+ }
+ 
+ impl Default for ScanPolicy {
+@@ -98,9 +104,22 @@ impl ScanPolicy {
+             le_pending: AtomicU32::new(0),
+             le_links: AtomicU32::new(0),
+             le_busy: tokio::sync::watch::channel(false).0,
++            guest_frozen: tokio::sync::watch::channel(false).0,
+         }
+     }
+ 
++    pub fn set_guest_frozen(&self, frozen: bool) {
++        self.guest_frozen.send_if_modified(|f| {
++            let changed = *f != frozen;
++            *f = frozen;
++            changed
++        });
++    }
++
++    pub fn subscribe_guest_frozen(&self) -> tokio::sync::watch::Receiver<bool> {
++        self.guest_frozen.subscribe()
++    }
++
+     /// An LE connect starts; it counts until the guard is dropped.
+     pub fn le_connect_started(&self) -> LeConnectGuard<'_> {
+         self.le_pending.fetch_add(1, Ordering::SeqCst);
+-- 
+2.54.0

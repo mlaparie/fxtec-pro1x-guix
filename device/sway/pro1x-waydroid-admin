@@ -6,6 +6,9 @@
 #   upgrade              update it
 #   android-id           the ID Google asks for to register the device
 #                        (Android must run, and Google Play opened once)
+#   reclaim              move a frozen Android's memory to swap (the
+#                        container's cgroup memory.reclaim); prints the MB
+#                        in RAM before and after
 #
 # State: not yet run on the phone.
 
@@ -23,5 +26,12 @@ case "${1:-}" in
     android-id)
         "$waydroid" shell -- sh -c "sqlite3 /data/data/com.google.android.gsf/databases/gservices.db \
             \"select value from main where name = 'android_id';\"" ;;
-    *) echo "usage: pro1x-waydroid-admin init VANILLA|GAPPS, upgrade, or android-id" >&2; exit 2 ;;
+    reclaim)
+        cg=/sys/fs/cgroup/lxc.payload.waydroid
+        [ "$(cat "$cg/cgroup.freeze")" = 1 ] || { echo "Android is not frozen" >&2; exit 1; }
+        before=$(cat "$cg/memory.current")
+        # It stops short (EAGAIN) when the rest cannot go; what went, went.
+        echo "$before" > "$cg/memory.reclaim" 2>/dev/null || true
+        echo "$((before / 1048576)) $(($(cat "$cg/memory.current") / 1048576))" ;;
+    *) echo "usage: pro1x-waydroid-admin init VANILLA|GAPPS, upgrade, android-id, or reclaim" >&2; exit 2 ;;
 esac

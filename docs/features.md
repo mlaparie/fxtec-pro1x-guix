@@ -126,7 +126,12 @@ suspend, deep sleep, charging (it goes above the charge limit).
   programs to FEX, so `./program` runs as if native.  Programs with
   libraries need an x86 root file system (`FEXRootFSFetcher`, once per
   user) or a runtime that brings them; x86-64 Electron and Chromium
-  programs run (2026-11-29).
+  programs run (2026-11-29).  Guix's own x86 packages need no root file
+  system, but FEX cannot build them on the phone: `sudo x86-emulator qemu`
+  (or quick actions' x86 emulator) switches to QEMU, slower, with which
+  Guix builds them (`guix install`, `guix shell`, `guix home` with
+  `--system=x86_64-linux`); `sudo x86-emulator fex` switches back to run
+  them fast.
 - x86 Windows programs through Hangover (experimental): Wine for AArch64
   with FEX or Box64 for the x86 code, `pro1x-hangover-service-type`
   (backend `'fex` or `'box64`).  A 32-bit Direct3D 9 game runs with OpenGL

@@ -203,6 +203,10 @@ jobs:
           TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
           $TM home build -L modules author-home/home.scm
 
+      - name: Logs of failed builds
+        if: failure()
+        run: bash .github/guix-failed-logs.sh
+
       # What this job built, with closures, signed (also on failure).
       - name: Export what was built
         id: export

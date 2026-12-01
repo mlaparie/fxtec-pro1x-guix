@@ -277,7 +277,13 @@ storage-view and shared-folders.")
    (extensions
     (list (service-extension dbus-root-service-type (const (list waydroid)))
           (service-extension polkit-service-type (const (list waydroid)))
-          (service-extension profile-service-type (const (list waydroid)))
+          ;; btmgmt: pro1x-bt-autoconnect (pro1x-waydroid-wake).
+          (service-extension profile-service-type
+                             (lambda (config)
+                               (cons waydroid
+                                     (if (waydroid-bluetooth? config)
+                                         (list bluez-btmgmt)
+                                         '()))))
           (service-extension etc-service-type waydroid-etc)
           (service-extension shepherd-root-service-type
                              waydroid-shepherd-services)))

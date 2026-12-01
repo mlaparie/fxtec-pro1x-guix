@@ -11,7 +11,8 @@
 # Performance (the CPU mode, and bpytop and the GPU monitor, nvtop, in
 # their own windows), Waydroid (running, frozen or
 # off; Enter or Right opens pro1x-waydroid), NFC (Enter or Right opens
-# the wallet, pro1x-nfc; Left turns it on or off).
+# the wallet, pro1x-nfc; Left turns it on or off), x86 emulator (FEX or
+# QEMU, with the FEX service; the preview says which does what).
 # Enter toggles an on/off line, or opens a line's choices (mobile data,
 # operator, feedback, CPU mode, charge limit, orientation, keyboard layout, audio output, word
 # completion (several at once), and for
@@ -19,7 +20,7 @@
 # Bluetooth on, off or their tool; author: a list, not stepping); Right
 # and Left step only brightness and volume, and Right opens Wi-Fi's and
 # Bluetooth's choices and the SIM and Notifications tools; Esc closes.  The header shows the battery level and charging state; the
-# Wi-Fi line the network and signal, the mobile line the access technology,
+# Wi-Fi line the network, signal and band, the mobile line the access technology,
 # signal and operator; the charge limit line what config.scm set
 # (pro1x-hardware-configuration charge-limit, charge-resume; read only).  One fzf stays open and reloads its lines after each action.
 #
@@ -501,6 +502,17 @@ choice_info() {                 # choice_info LIST CHOICE
                 "Off: steadier and quicker, more battery.  Streams turn it off while they run (the stream page's Wi-Fi setting), and back as it was after." \
                 "" \
                 "Now: $(iw dev wlan0 get power_save 2>/dev/null | awk '{ print $3 }')." ;;
+        x86:*)
+            printf '%s\n' \
+                "Which emulator runs x86 programs (32 and 64-bit), for the whole phone." \
+                "" \
+                "FEX: fast.  Runs x86 programs, but Guix cannot build x86 packages with it: guix install, guix shell, guix home or a system reconfigure with an x86 package (--system=x86_64-linux or i686-linux) fail when something has to be built on the phone." \
+                "" \
+                "QEMU: much slower to run, but Guix builds of x86 packages work." \
+                "" \
+                "Both: install or build with QEMU on, then switch to FEX to run.  What was built stays in the store, so the same packages need no build again, and run with FEX on." \
+                "" \
+                "Now: $(x86-emulator).  A reboot turns FEX back on." ;;
     esac
 }
 
@@ -685,6 +697,10 @@ choose() {
             pro1x-cpu-mode temporary || cur=default
             CPU_MODE=auto; . /etc/pro1x/cpu.conf 2>/dev/null
             opts=$(printf 'default\tconfig.scm: %s\nauto\tauto (battery when dark or low)\nbattery\tbattery (capped)\nbalanced\tbalanced (schedutil)\nperformance\tperformance (top speed)\nbpytop\topen bpytop in a new window\nnvtop\topen GPU monitor in a new window\n' "$CPU_MODE") ;;
+        x86)
+            title="x86 emulator"
+            cur=$(x86-emulator)
+            opts=$(printf 'fex\tFEX (fast)\nqemu\tQEMU (slow, builds x86 packages)\n') ;;
         wifi|bluetooth)
             # Power, Right or Enter (author, 2026-11-02): on or off, or the
             # list of networks (pro1x-wifi) or devices (bluetuith).
@@ -753,6 +769,9 @@ choose() {
     if [ "$line" = wifi ]; then
         pvcmd="$self --choice-info $line {1}"
         pvfocus='transform:[ {1} = powersave ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview'
+    elif [ "$line" = x86 ]; then
+        pvcmd="$self --choice-info $line {1}"
+        pvfocus='transform:[ {1} = back ] && echo hide-preview || echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview"'
     fi
     # "back" first (author: back to the main menu); the cursor starts on
     # the current choice.
@@ -812,6 +831,7 @@ choose() {
             esac
             confirm charge "$shown" charge_set "$pick" ;;
         orient) confirm orient "$pick" orientation_to "$pick" ;;
+        x86) confirm x86 "$pick" sudo -n /run/current-system/profile/bin/x86-emulator "$pick" ;;
         layout) confirm layout "$pick" layout_to "$pick" ;;
         sim)
             case "$pick" in
@@ -1190,12 +1210,13 @@ charge_set() {                  # charge_set off|LIMIT
     sudo -n /run/current-system/profile/bin/pro1x-charge-limit "$1"
 }
 
-wifi_info() {                   # " · 75% SSID" for the connected network
-    nmcli -g ACTIVE,SIGNAL,SSID device wifi list ifname wlan0 --rescan no 2>/dev/null |
-        awk '/^yes:/ { sig = $0; sub(/^yes:/, "", sig); sub(/:.*/, "", sig)
-                       ssid = $0; sub(/^yes:[^:]*:/, "", ssid)
+wifi_info() {                   # " · 75% SSID 5 GHz" for the connected network
+    nmcli -g ACTIVE,SIGNAL,FREQ,SSID device wifi list ifname wlan0 --rescan no 2>/dev/null |
+        awk '/^yes:/ { split($0, f, ":"); sig = f[2]
+                       band = f[3] + 0 >= 5900 ? "6 GHz" : f[3] + 0 >= 4900 ? "5 GHz" : "2.4 GHz"
+                       ssid = $0; sub(/^yes:[^:]*:[^:]*:/, "", ssid)
                        gsub(/\\:/, ":", ssid)
-                       printf " · %s%% %s", sig, ssid; exit }'
+                       printf " · %s%% %s %s", sig, ssid, band; exit }'
 }
 
 gen() {                         # ModemManager access technology -> 2G/3G/4G/5G
@@ -1288,6 +1309,7 @@ line_value() {                  # line_value KEY
         layout) layout_now ;;
         cpu) cpu_mode ;;
         touchpad) touch_mode ;;
+        x86) x86-emulator ;;
         fingerprint) dim "$(fingerprint_state)" ;;
         timezone) timezone_now ;;
         charge) charge_limit ;;
@@ -1428,6 +1450,10 @@ lines() {
     vol=$(volume_shown "$(cat "$d/vol")")
     mobile="$(dim "$wwan")$(mobile_info "$kv")"
     flash=$(mobile_flash) && mobile="→ $flash"
+    # Only with the FEX service (x86-emulator in the system profile).
+    x86=
+    command -v x86-emulator >/dev/null &&
+        x86="x86         x86 emulator               $(x86-emulator)"
     # First line: the header (fzf --header-lines=1), battery state.
     printf '%s\n' \
         "battery     Battery $(battery_state)" \
@@ -1457,6 +1483,7 @@ lines() {
         "layout      On-screen keyboard layout  $(cat "$d/layout")" \
         "cpu         Performance                $(cpu_mode)" \
         "touchpad    Touch input mode           $(touch_mode)" \
+        ${x86:+"$x86"} \
         "fingerprint Fingerprint                $(dim "$(fingerprint_state)")" \
         "timezone    Timezone                   $(timezone_now)" \
         "charge      Charge limit               $(charge_limit)" \
@@ -2007,7 +2034,7 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
         --bind="resize:transform:$preview" \
         --bind="enter:transform:case {1} in
                   hotspot|timezone|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
-                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
+                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
                   sim) echo \"$sync_begin+execute($self --choose sim)+reload($self --lines)+$sync_end\" ;;
                   notif) echo \"$sync_begin+execute($self --notif)+reload($self --lines)+$sync_end\" ;;
                   power) echo \"execute($self --power)+reload($self --cached)\" ;;
@@ -2017,7 +2044,7 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
                   bright|volume) echo \"reload($self --step-cached {1} +)\" ;;
                   caffeine|torch|airplane|osk) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
                   hotspot|timezone|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
-                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
+                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
                   sim) echo \"$sync_begin+execute($self --choose sim)+reload($self --lines)+$sync_end\" ;;
                   notif) echo \"$sync_begin+execute($self --notif)+reload($self --lines)+$sync_end\" ;;
                   power) echo \"execute($self --power)+reload($self --cached)\" ;;

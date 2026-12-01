@@ -2010,6 +2010,7 @@ window opened by a sway key binding.")
           ("pro1x-nfc-emulate" "bin/")
           ("pro1x-fingerprint" "bin/")
           ("pro1x-waydroid" "bin/")
+          ("pro1x-waydroid-wake" "bin/")
           ("pro1x-waydroid-admin" "bin/")
           ("pro1x-waydroid-limits" "bin/")
           ("pro1x-blank-led" "bin/")
@@ -2032,6 +2033,7 @@ window opened by a sway key binding.")
           ("pro1x-osk" "bin/")
           ("pro1x-virtual-screen" "bin/")
           ("pro1x-bt-log" "bin/")
+          ("pro1x-bt-autoconnect" "bin/")
           ("pro1x-automations" "bin/")
           ("automations" "share/pro1x-sway/automations")
           ("pro1x-alarm-watch" "bin/")
@@ -2208,10 +2210,12 @@ window opened by a sway key binding.")
                    "pro1x-launcher"
                    "pro1x-power-button" "pro1x-camera-button" "pro1x-open"
                    "pro1x-osk" "pro1x-alarm-watch" "pro1x-waydroid"
-                   "pro1x-automations"))
+                   "pro1x-waydroid-wake" "pro1x-automations"))
                 ;; Run by sudo; it sets its own PATH (the system profile's
                 ;; waydroid, btmon, bluetoothctl).
                 (chmod (string-append #$output "/bin/pro1x-bt-log") #o755)
+                ;; Also by sudo, its own PATH (btmgmt, bluetoothctl).
+                (chmod (string-append #$output "/bin/pro1x-bt-autoconnect") #o755)
                 ;; wl-mirror: the panel shows the screen (client mode).
                 (let ((vs (string-append #$output "/bin/pro1x-virtual-screen")))
                   (chmod vs #o755)
@@ -2309,13 +2313,15 @@ window opened by a sway key binding.")
                     `("PATH" ":" prefix
                       (,(string-append #$output "/bin")
                        ,(string-append (assoc-ref inputs "coreutils") "/bin")))))
+                ;; Its wake: jq, pgrep, pro1x-dim and pro1x-power-key.
                 (let ((o (string-append #$output "/bin/pro1x-osk-slider")))
                   (chmod o #o755)
                   (wrap-program o
                     `("PATH" ":" prefix
-                      ,(map (lambda (p)
-                              (string-append (assoc-ref inputs p) "/bin"))
-                            '("coreutils" "evtest" "glib")))))
+                      (,(string-append #$output "/bin")
+                       ,@(map (lambda (p)
+                                (string-append (assoc-ref inputs p) "/bin"))
+                              '("coreutils" "evtest" "glib" "jq" "procps"))))))
                 (let ((n (string-append #$output "/bin/sway-notifications")))
                   (chmod n #o755)
                   (wrap-program n
