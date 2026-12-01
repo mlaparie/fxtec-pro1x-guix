@@ -56,6 +56,13 @@ not have stopped the controller's scanning; rfkill did.  The band-a pin was
 gone: the phone sat on 2.4 GHz, and on 5 GHz read -80 dBm with downloads near
 3 KB/s.  Next: stop the bridge's endless discovery (only while the Tesla app
 is in front), then retest both bands.
+2026-12-01: the bridge kept a guest pair scan (dual discovery) running for six
+hours after Waydroid froze mid-scan: router ping 420 ms, a download at 280 KiB/s;
+after restarting the bridge, 3.1 MB/s.  Fix: the bridge pauses guest scans while
+the container is frozen (waydroid-host-stack-pause-scans-while-frozen.patch).
+Next: a lower LE duty for discovery (BlueZ ScanIntervalDiscovery and
+ScanWindowDiscovery), and Inquiry only while Android pairs, if the guest's
+requests tell that apart.
 ** Fingerprint
 *** DONE [#A] Fingerprint reader: enrol, unlock gtklock (2026-11-12)
 Works on generation 29 (author: "works very well").  Touches must cover the whole sensor;
