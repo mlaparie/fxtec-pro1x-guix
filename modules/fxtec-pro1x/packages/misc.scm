@@ -2033,6 +2033,7 @@ window opened by a sway key binding.")
           ("pro1x-osk" "bin/")
           ("pro1x-virtual-screen" "bin/")
           ("pro1x-bt-log" "bin/")
+          ("pro1x-bt-autoconnect" "bin/")
           ("pro1x-automations" "bin/")
           ("automations" "share/pro1x-sway/automations")
           ("pro1x-alarm-watch" "bin/")
@@ -2213,6 +2214,8 @@ window opened by a sway key binding.")
                 ;; Run by sudo; it sets its own PATH (the system profile's
                 ;; waydroid, btmon, bluetoothctl).
                 (chmod (string-append #$output "/bin/pro1x-bt-log") #o755)
+                ;; Also by sudo, its own PATH (btmgmt, bluetoothctl).
+                (chmod (string-append #$output "/bin/pro1x-bt-autoconnect") #o755)
                 ;; wl-mirror: the panel shows the screen (client mode).
                 (let ((vs (string-append #$output "/bin/pro1x-virtual-screen")))
                   (chmod vs #o755)

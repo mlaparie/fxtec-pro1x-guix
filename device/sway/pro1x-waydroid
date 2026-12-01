@@ -314,7 +314,7 @@ wake_menu() {
                 --delimiter='\t' --with-nth=3 --prompt="Wake a frozen Android when > " \
                 --layout=reverse-list --no-info --cycle --margin=1,2 \
                 --color=16,gutter:-1 --bind='load:pos(2)' \
-                --preview="printf '%s\n' 'Android, frozen when unused, is resumed while one of these holds: the phone is on that Wi-Fi network, the Bluetooth device is connected or in range (an LE scan of 6 s a minute while Android is frozen), or a charger is plugged in.' '' 'A stopped Android is not started.  Checked every 15 s.' | fmt -w 50" \
+                --preview="printf '%s\n' 'Android, frozen when unused, is resumed while one of these holds: the phone is on that Wi-Fi network, the Bluetooth device is connected (while Android is frozen, the phone connects to it by itself when it comes in range, without scanning), or a charger is plugged in.' '' 'A stopped Android is not started.  Checked every 15 s.' | fmt -w 50" \
                 --preview-window=right,50%,wrap,border-left)
         kind=$(printf '%s' "$choice" | cut -f1)
         arg=$(printf '%s' "$choice" | cut -f2)
