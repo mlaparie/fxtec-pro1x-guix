@@ -147,10 +147,14 @@ jobs:
       - name: Import build cache
         run: bash .github/guix-cache.sh import /var/tmp/guix-cache
 
-      # As scripts/deploy.sh does: this port's channel from its GitHub mirror
-      # when sr.ht does not answer.
-      - name: Use the GitHub mirror when sr.ht does not answer
+      # Guix from Codeberg, as build.yml: git.guix.gnu.org refused this
+      # runner three times in a row ("SSL error: Resource temporarily
+      # unavailable", run 46563153776).  Same commits.  As scripts/deploy.sh
+      # does: this port's channel from its GitHub mirror when sr.ht does not
+      # answer.
+      - name: Use the mirrors
         run: |
+          sed -i 's|https://git.guix.gnu.org/guix.git|https://codeberg.org/guix/guix.git|' author-home/channels.scm
           srht=https://git.sr.ht/~mlaparie/fxtec-pro1x-guix
           if ! timeout 30 git ls-remote "$srht" HEAD >/dev/null 2>&1; then
             echo "sr.ht not answering: fetching the channel from GitHub."
