@@ -13,7 +13,9 @@ an Inquiry (Pro1x and a Tesla, 2026-12-01).  The scan policy now counts
 LE connects in progress and the LE links guest clients own; while either
 is non-zero, discovery runs LE only, and it restarts when that changes.
 Pairing classic devices from Android Settings still gets dual discovery
-when no LE link is up.  Ours (fxtec-pro1x-guix, 2026-12-01), on d9a316e
+when no LE link is up or pending; the Tesla app's passive connect waits
+(up to 600 s each, repeated while the car is away) count as pending, so
+meanwhile Settings finds no classic devices.  Ours (fxtec-pro1x-guix, 2026-12-01), on d9a316e
 (MIT), after waydroid-host-stack-scan-refresh.patch.
 
 diff --git a/host/src/bluez/mod.rs b/host/src/bluez/mod.rs
