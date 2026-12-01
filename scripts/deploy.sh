@@ -146,6 +146,24 @@ if grep -q "$srht" "$tmp$dir/channels.scm" &&
    ! timeout 20 git ls-remote "$srht" HEAD >/dev/null 2>&1; then
     echo "sr.ht not answering: fetching the channel from $mirror." >&2
     sed -i "s|$srht|$mirror|" "$tmp$dir/channels.scm"
+    # The other sr.ht channels have no mirror: this host's Guix cache, at
+    # the commit the phone's running system was built from (git.sr.ht was
+    # down for hours on 2026-12-01).
+    "${ssh_root[@]}" cat /run/current-system/channels.scm > "$tmp/running.scm"
+    for c in ~/.cache/guix/checkouts/*/; do
+        url=$(git -C "$c" config remote.origin.url 2>/dev/null) || continue
+        case $url in https://git.sr.ht/*) ;; *) continue ;; esac
+        grep -q "\"$url\"" "$tmp$dir/channels.scm" || continue
+        commit=$(grep -A3 "(url \"$url\")" "$tmp/running.scm" |
+                     sed -n 's/.*(commit "\([0-9a-f]*\)").*/\1/p')
+        if [[ -z "$commit" ]] || ! git -C "$c" cat-file -e "$commit" 2>/dev/null; then
+            echo "error: $url does not answer and its commit is not cached here" >&2
+            exit 1
+        fi
+        echo "sr.ht not answering: $url from this host's cache, at ${commit:0:7}." >&2
+        guile --no-auto-compile scripts/channel-from-cache.scm \
+            "$tmp$dir/channels.scm" "$url" "file://$c" "$commit"
+    done
 fi
 
 # What the author-home workflow built: download, authorize, import.
