@@ -16,7 +16,7 @@
 #                                         from BlueZ's AddressType)
 #   pro1x-bt-autoconnect remove ADDRESS   off it
 #
-# State: not yet run on the phone.
+# State: add tested on the phone (2026-12-01, a made-up address).
 set -u
 PATH=/run/current-system/profile/bin:$PATH
 
@@ -33,6 +33,6 @@ case "$(bluetoothctl info "$2" 2>/dev/null | sed -n 's/^\tAddressType: //p')" in
 esac
 case "$1" in
     add) btmgmt --index 0 add-device -a 2 -t "$type" "$2" >/dev/null ;;
-    remove) btmgmt --index 0 rm-device -t "$type" "$2" >/dev/null ;;
+    remove) btmgmt --index 0 del-device -t "$type" "$2" >/dev/null ;;
     *) usage ;;
 esac
