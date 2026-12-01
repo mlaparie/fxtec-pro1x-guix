@@ -506,11 +506,11 @@ choice_info() {                 # choice_info LIST CHOICE
             printf '%s\n' \
                 "Which emulator runs x86 programs (32 and 64-bit), for the whole phone." \
                 "" \
-                "FEX: fast.  Runs x86 programs, but Guix cannot build x86 packages with it: guix shell --system=x86_64-linux and guix install of an x86 package fail when something has to be built on the phone." \
+                "FEX: fast.  Runs x86 programs, but Guix cannot build x86 packages with it: guix install, guix shell, guix home or a system reconfigure with an x86 package (--system=x86_64-linux or i686-linux) fail when something has to be built on the phone." \
                 "" \
-                "QEMU: much slower to run, but Guix builds work, so guix shell --system=x86_64-linux works for anything." \
+                "QEMU: much slower to run, but Guix builds of x86 packages work." \
                 "" \
-                "Both: install or build with QEMU on, then switch to FEX to run.  What was built stays in the store; later guix shell runs of the same packages build nothing, and work with FEX on." \
+                "Both: install or build with QEMU on, then switch to FEX to run.  What was built stays in the store, so the same packages need no build again, and run with FEX on." \
                 "" \
                 "Now: $(x86-emulator).  A reboot turns FEX back on." ;;
     esac

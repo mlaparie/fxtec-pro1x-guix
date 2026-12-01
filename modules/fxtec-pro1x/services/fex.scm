@@ -17,8 +17,9 @@
 ;;; rag-notes/guix.json), so x86 packages cannot be built on the phone
 ;;; through it.  The service therefore also registers QEMU's static x86
 ;;; emulators, disabled.  'sudo x86-emulator qemu' (in the system profile,
-;;; and in quick actions) switches every x86 program to QEMU: 'guix shell
-;;; --system=x86_64-linux PACKAGE' then builds, and runs, slowly.
+;;; and in quick actions) switches every x86 program to QEMU: Guix then
+;;; builds x86 packages (guix install, shell or home, --system=x86_64-linux),
+;;; and they run, slowly.
 ;;; 'sudo x86-emulator fex' switches back for speed; 'x86-emulator' alone
 ;;; says which one is on.  A restart of the service turns FEX back on.
 ;;; State (2026-11-29, Pro¹x): runs x86-64 Electron and Chromium programs.
