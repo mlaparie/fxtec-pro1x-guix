@@ -65,6 +65,8 @@
     ;;                        (the parked car never reached the app's scans)
     ;;   scan-refresh         devices heard in the discovery go to guest scans
     ;;                        every second (the car reached them once in 34 s)
+;; Not applied here: device/patches/waydroid-host-stack-acl-reassembly.patch
+    ;; changes only the guest HAL, which is prebuilt (device/waydroid/bluetooth).
     (source
      (origin
        (inherit waydroid-host-stack-source)

@@ -1,0 +1,141 @@
+waydroid-host-stack: the guest HAL reassembles fragmented ACL packets.
+
+The HAL reports an LE ACL data length of 251.  At ATT MTU 250, Android
+writes a long value as Prepare Write PDUs of 250 bytes, 254 bytes of
+L2CAP, so Fluoride sends each as a start fragment and a 3-byte
+continuation.  SoftAttLink::on_acl_from_stack parsed every ACL packet as
+a whole L2CAP frame: it dropped the start (frame longer than the packet)
+and the continuation (shorter than an L2CAP header).  The Prepare Write
+got no response, the GATT write never completed, and the Tesla app's
+285-byte add-key message timed out (RESULT_TIMEOUT) without reaching the
+car.  Collect the fragments per link, then parse the frame.
+
+The new test sends the 285-byte value as fragmented Prepare Writes; it
+fails without the change at the first Prepare Write Response.
+
+diff --git a/guest/hal/soft_hci_att.cpp b/guest/hal/soft_hci_att.cpp
+index e27fd46..44ceb62 100644
+--- a/guest/hal/soft_hci_att.cpp
++++ b/guest/hal/soft_hci_att.cpp
+@@ -343,13 +343,27 @@ void SoftAttLink::on_acl_from_stack(const Packet& acl,
+   // Credit host for this ACL packet.
+   emit_hci_event(make_num_completed(1));
+ 
++  // An L2CAP frame longer than the LE ACL length we report (251) comes in
++  // fragments: a start (PB 00 or 10), then continuations (PB 01).  A 250-byte
++  // Prepare Write at ATT MTU 250 is 254 bytes of L2CAP, so the Tesla add-key
++  // message was split and its 3-byte tail dropped.  Reassemble first.
++  const uint8_t pb = (acl[1] >> 4) & 0x3;
+   const uint16_t dlen = rd16(acl.data() + 2);
+-  if (acl.size() < 4u + dlen || dlen < 4) return;
+-  const uint8_t* l2 = acl.data() + 4;
+-  const uint16_t l2_len = rd16(l2);
+-  const uint16_t cid = rd16(l2 + 2);
+-  if (cid != kAttCid || l2_len + 4 > dlen) return;
+-  handle_att(l2 + 4, l2_len, emit_acl);
++  if (acl.size() < 4u + dlen) return;
++  if (pb == 0x01) {
++    if (l2_rx_.empty()) return;  // a continuation without its start
++    l2_rx_.insert(l2_rx_.end(), acl.begin() + 4, acl.begin() + 4 + dlen);
++  } else {
++    l2_rx_.assign(acl.begin() + 4, acl.begin() + 4 + dlen);
++  }
++  if (l2_rx_.size() < 4) return;
++  const uint16_t l2_len = rd16(l2_rx_.data());
++  if (l2_rx_.size() < 4u + l2_len) return;  // more fragments to come
++  Packet l2;
++  l2.swap(l2_rx_);
++  const uint16_t cid = rd16(l2.data() + 2);
++  if (cid != kAttCid) return;
++  handle_att(l2.data() + 4, l2_len, emit_acl);
+ }
+ 
+ void SoftAttLink::handle_att(const uint8_t* pdu, size_t len,
+diff --git a/guest/hal/soft_hci_att.h b/guest/hal/soft_hci_att.h
+index c67e7c7..f32dd86 100644
+--- a/guest/hal/soft_hci_att.h
++++ b/guest/hal/soft_hci_att.h
+@@ -109,6 +109,8 @@ class SoftAttLink {
+     std::vector<uint8_t> value;
+   };
+   std::vector<PreparedWrite> prepared_;
++  // L2CAP frame being reassembled from ACL fragments.
++  Packet l2_rx_;
+   std::vector<Attr> attrs_;
+ };
+ 
+diff --git a/guest/hal/soft_hci_test.cpp b/guest/hal/soft_hci_test.cpp
+index 6e837d7..57a6273 100644
+--- a/guest/hal/soft_hci_test.cpp
++++ b/guest/hal/soft_hci_test.cpp
+@@ -1363,7 +1363,70 @@ static void test_prepared_long_write_reassembled() {
+   printf("ok prepared_long_write_reassembled len=%zu\n", written.size());
+ }
+ 
++// As Fluoride sends it: a 250-byte Prepare Write at MTU 250 is 254 bytes of
++// L2CAP, over the LE ACL length of 251, so it comes as a start fragment and a
++// continuation.  Both must reach the queue (the Tesla add-key message timed
++// out, 2026-11-30).
++static void test_fragmented_acl_reassembled() {
++  SoftAttLink link;
++  link.set_conn_handle(0x0040);
++  link.build_from_uuids(
++      {{"00000211-b2d1-43f0-9b88-960cebf8b91e",
++        {{"00000212-b2d1-43f0-9b88-960cebf8b91e", 0x0c}}}});
++  std::vector<uint8_t> written;
++  waydroid_bt::AttHostOps ops;
++  ops.write_char = [&](const std::string& cu, const std::string&, const std::vector<uint8_t>& v,
++                       bool) {
++    if (cu.find("0212") != std::string::npos) written = v;
++    return true;
++  };
++  link.set_host_ops(ops);
++  std::vector<Packet> out;
++  auto emit = [&](const Packet& p) { out.push_back(p); };
++  auto ev = [&](const Packet&) {};
++  std::vector<uint8_t> full(285);
++  for (size_t i = 0; i < full.size(); i++) full[i] = static_cast<uint8_t>(i * 7);
++  // Find the 0212 value handle: the one whose Execute reaches write_char.
++  uint16_t vh = 0;
++  for (uint16_t h = 1; h < 0x40 && !vh; h++) {
++    written.clear();
++    Packet probe = {0x40, 0x20, 10, 0, 6, 0, 0x04, 0x00, 0x16,
++                    static_cast<uint8_t>(h), static_cast<uint8_t>(h >> 8), 0, 0, 0xAA};
++    link.on_acl_from_stack(probe, emit, ev);
++    Packet exec = {0x40, 0x20, 6, 0, 2, 0, 0x04, 0x00, 0x18, 0x01};
++    link.on_acl_from_stack(exec, emit, ev);
++    if (!written.empty()) vh = h;
++  }
++  assert(vh != 0);
++  written.clear();
++  for (size_t off = 0; off < full.size(); off += 245) {
++    size_t n = std::min<size_t>(245, full.size() - off);
++    // L2CAP frame: length, ATT CID, Prepare Write (opcode, handle, offset, value).
++    Packet l2 = {0, 0, 0x04, 0x00, 0x16, static_cast<uint8_t>(vh), static_cast<uint8_t>(vh >> 8),
++                 static_cast<uint8_t>(off), static_cast<uint8_t>(off >> 8)};
++    l2.insert(l2.end(), full.begin() + off, full.begin() + off + n);
++    uint16_t ll = static_cast<uint16_t>(l2.size() - 4);
++    l2[0] = ll & 0xff; l2[1] = ll >> 8;
++    // ACL fragments of at most 251 bytes: PB 10 (start), then PB 01.
++    for (size_t pos = 0; pos < l2.size(); pos += 251) {
++      size_t m = std::min<size_t>(251, l2.size() - pos);
++      Packet acl = {0x40, static_cast<uint8_t>(pos == 0 ? 0x20 : 0x10),
++                    static_cast<uint8_t>(m), static_cast<uint8_t>(m >> 8)};
++      acl.insert(acl.end(), l2.begin() + pos, l2.begin() + pos + m);
++      out.clear();
++      link.on_acl_from_stack(acl, emit, ev);
++    }
++    assert(!out.empty() && out.back()[8] == 0x17);
++  }
++  Packet exec = {0x40, 0x20, 6, 0, 2, 0, 0x04, 0x00, 0x18, 0x01};
++  link.on_acl_from_stack(exec, emit, ev);
++  assert(out.back()[8] == 0x19);
++  assert(written == full);
++  printf("ok fragmented_acl_reassembled len=%zu\n", written.size());
++}
++
+ int main() {
++  test_fragmented_acl_reassembled();
+   test_prepared_long_write_reassembled();
+   test_notification_during_write_is_queued();
+   test_link_lost_event_parsed_and_taken_once();
