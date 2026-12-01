@@ -35,7 +35,8 @@
 ;;;
 ;;; State (2026-12-01, Pro¹x): Steam's client draws through freedreno on
 ;;; the Adreno (its processes load freedreno and open renderD128); x86
-;;; vulkaninfo under FEX finds turnip, Vulkan 1.3 with multiview emulated.
+;;; vulkaninfo under FEX finds turnip, Vulkan 1.3 with multiview emulated,
+;;; and Steam's own Vulkan check picks "Turnip Adreno (TM) 610".
 ;;; steam-hangover: not yet run with a game.
 
 (define-module (fxtec-pro1x packages steam)
