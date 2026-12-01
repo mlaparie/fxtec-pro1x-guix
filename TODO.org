@@ -603,6 +603,11 @@ steam-hangover) already do the same in a more Guix way.
 *** NEXT [#B] Steam: test the Hangover compatibility tool with a Windows game
 steam-hangover is deployed (605a559); not yet run with a game.
 ** Sway session
+*** TODO [#C] Sway: windows on other workspaces sometimes not drawn while a heavy app runs
+The author (2026-12-01): with a heavy program running (Legcord, the game),
+footclient windows on other workspaces are often not visible until set
+fullscreen.  Not Sway's fullscreen stacking (other workspaces); maybe SwayFX
+or its animations.  Low priority.
 2026-11-21: started as wl-cast (author's name), ../wl-cast, commit 1e65621, not pushed:
 capture, server, virtual screen, certificate and DNS hooks renamed from the port's, the panel
 the first output or WL_CAST_PANEL, a wl-cast front end, a Makefile, the car example.  Capture
