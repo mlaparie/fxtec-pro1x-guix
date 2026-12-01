@@ -294,37 +294,49 @@ wake_toggle() {                 # wake_toggle KEY [LINE]: removed, or LINE added
 mark() { wake_has "$1" && echo "●" || echo " "; }
 
 # Saved Wi-Fi connections and Bluetooth devices BlueZ knows (paired, or seen
-# recently; a car the Tesla app reached is among them), each on or off.
+# recently; a car the Tesla app reached is among them), each on or off; the
+# ones on first (author, 2026-12-01).  fzf opens at once and its header says
+# the list is coming (NetworkManager and BlueZ take a second or two).  Tab
+# marks several lines; Enter turns each marked one on or off, or the current
+# one when none is marked.
+wake_lines() {
+    {
+        printf 'charger\t\t%s Charger plugged in\n' "$(mark charger)"
+        nmcli -t -f NAME,TYPE connection show 2>/dev/null |
+            sed -n 's/:802-11-wireless$//p' | sed 's/\\:/:/g' |
+            while IFS= read -r c; do
+                printf 'wifi\t%s\t%s Wi-Fi: %s\n' "$c" "$(mark "wifi	$c")" "$c"
+            done
+        bluetoothctl devices 2>/dev/null | sed -n 's/^Device //p' |
+            while read -r a n; do
+                printf 'bt\t%s\t%s Bluetooth: %s\n' "$a" "$(mark "bt	$a")" "$n"
+            done
+    } | awk -F'\t' '{ if (index($3, "●") == 1) print; else rest = rest $0 "\n" }
+                    END { printf "%s", rest }'
+}
+
 wake_menu() {
     while :; do
-        choice=$({
-            printf 'back\t← back\n'
-            printf 'charger\t%s Charger plugged in\n' "$(mark charger)"
-            nmcli -t -f NAME,TYPE connection show 2>/dev/null |
-                sed -n 's/:802-11-wireless$//p' | sed 's/\\:/:/g' |
-                while IFS= read -r c; do
-                    printf 'wifi\t%s\t%s Wi-Fi: %s\n' "$c" "$(mark "wifi	$c")" "$c"
-                done
-            bluetoothctl devices 2>/dev/null | sed -n 's/^Device //p' |
-                while read -r a n; do
-                    printf 'bt\t%s\t%s Bluetooth: %s\n' "$a" "$(mark "bt	$a")" "$n"
-                done
-        } | awk -F'\t' 'NF == 2 { print $1 "\t\t" $2; next } { print }' |
+        choices=$({ printf 'back\t\t← back\n'; wake_lines; } |
             fzf --listen="$sock" --bind='left:abort' --bind='right:accept' \
+                --multi --bind='tab:toggle+down' \
+                --header='Assembling the list…' \
+                --bind='load:pos(2)+change-header(Tab marks several, Enter turns them on or off)' \
                 --delimiter='\t' --with-nth=3 --prompt="Wake a frozen Android when > " \
                 --layout=reverse-list --no-info --cycle --margin=1,2 \
-                --color=16,gutter:-1 --bind='load:pos(2)' \
+                --color=16,gutter:-1 \
                 --preview="printf '%s\n' 'Android, frozen when unused, is resumed while one of these holds: the phone is on that Wi-Fi network, the Bluetooth device is connected (while Android is frozen, the phone connects to it by itself when it comes in range, without scanning), or a charger is plugged in.' '' 'A stopped Android is not started.  Checked every 15 s.' | fmt -w 50" \
                 --preview-window=right,50%,wrap,border-left)
-        kind=$(printf '%s' "$choice" | cut -f1)
-        arg=$(printf '%s' "$choice" | cut -f2)
-        case "$kind" in
-            charger) wake_toggle charger ;;
-            wifi) wake_toggle "wifi	$arg" ;;
-            bt) wake_toggle "bt	$arg" \
-                    "bt	$arg	$(bluetoothctl info "$arg" 2>/dev/null | sed -n 's/^\tName: //p')" ;;
-            *) return ;;
-        esac
+        [ -n "$choices" ] || return
+        printf '%s\n' "$choices" | grep -q '^back	' && return
+        printf '%s\n' "$choices" | while IFS=$'\t' read -r kind arg _; do
+            case "$kind" in
+                charger) wake_toggle charger ;;
+                wifi) wake_toggle "wifi	$arg" ;;
+                bt) wake_toggle "bt	$arg" \
+                        "bt	$arg	$(bluetoothctl info "$arg" 2>/dev/null | sed -n 's/^\tName: //p')" ;;
+            esac
+        done
     done
 }
 
