@@ -725,6 +725,14 @@
     "confidence": "confirmed",
     "date": "2026-11-28",
     "source": "rfkill on/off A/B test over ssh; iw dev wlan0 link; bluetoothctl show"
+   },
+   {
+    "title": "A soft HCI HAL must reassemble ACL fragments: a 250-byte Prepare Write at MTU 250 does not fit a 251-byte LE ACL packet",
+    "general": "An HCI controller emulator (a soft HCI HAL in a container) receives what the guest stack sends cut to the LE ACL data length it advertised. At ATT MTU 250, Android writes long values as 250-byte Prepare Write PDUs, which are 254 bytes of L2CAP, so with an advertised length of 251 each one comes as a start fragment (PB 10) and a 3-byte continuation (PB 01). Parsing each ACL packet as a whole L2CAP frame drops both silently: no Prepare Write Response, the GATT permit is never released, and the app times out with nothing on air. Reassemble per handle before parsing, and test with fragmented packets, not only whole ones.",
+    "instance": "Pro1x, Waydroid LineageOS 20, waydroid-host-stack d9a316e guest HAL (SoftAttLink::on_acl_from_stack), Tesla app 4.62.5, Test 4 session 2026-11-30 17:51: scan, connection, GET_WHITELIST_INFO and a 114-byte SessionInfoRequest (written in parts by the host) all worked; the 285-byte add-key message (570 hex characters in the app's log) never reached the bridge, btmon or the car, and the app logged RESULT_TIMEOUT, then disconnected (reason 0x13). Fixed by device/patches/waydroid-host-stack-acl-reassembly.patch, rebuilt into the prebuilt HAL (commit 39a26b0).",
+    "confidence": "confirmed (mechanism read in the source, new unit test fails without the fix); inferred that the guest fragments these exact packets (no guest-side HCI log); not yet tested at the car",
+    "date": "2026-12-01",
+    "source": "/var/log/pro1x-bt-tests/session-20261130-175117 (bridge.txt, btmon.txt, logcat-bt.txt), guest/hal/soft_hci_att.cpp, soft_hci.cpp kOpLeReadBufferSize"
    }
   ],
   "nfc": [

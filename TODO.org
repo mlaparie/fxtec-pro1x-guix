@@ -74,6 +74,10 @@ probe, watch GPIO 97 again.
 *** TODO [#C] Match rate (moWerk: about one touch in three)
 ** Waydroid
 *** TODO [#A] Bluetooth in Waydroid (the Tesla app's phone key)
+2026-12-01: Test 4 of 2026-11-30 shows the flow up to the add-key message: scan, connection,
+whitelist query and session info all work; the 285-byte add-key write was lost in the guest HAL
+(ACL fragments not reassembled), so the car never asked for the key card.  Fixed in 39a26b0
+(patched prebuilt HAL); needs a deploy, Waydroid restarted, and a new try at the car with Test 4.
 2026-11-19 at the car (author): the Tesla app's phone key reached the bridge, which found the
 car's LE address after a scan, but every LE connection timed out (5 tries, 25 s each, 18:11-18:18;
 the car's classic hands-free link to the phone was up meanwhile).  Not yet known: the car
