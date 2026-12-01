@@ -2313,13 +2313,15 @@ window opened by a sway key binding.")
                     `("PATH" ":" prefix
                       (,(string-append #$output "/bin")
                        ,(string-append (assoc-ref inputs "coreutils") "/bin")))))
+                ;; Its wake: jq, pgrep, pro1x-dim and pro1x-power-key.
                 (let ((o (string-append #$output "/bin/pro1x-osk-slider")))
                   (chmod o #o755)
                   (wrap-program o
                     `("PATH" ":" prefix
-                      ,(map (lambda (p)
-                              (string-append (assoc-ref inputs p) "/bin"))
-                            '("coreutils" "evtest" "glib")))))
+                      (,(string-append #$output "/bin")
+                       ,@(map (lambda (p)
+                                (string-append (assoc-ref inputs p) "/bin"))
+                              '("coreutils" "evtest" "glib" "jq" "procps"))))))
                 (let ((n (string-append #$output "/bin/sway-notifications")))
                   (chmod n #o755)
                   (wrap-program n

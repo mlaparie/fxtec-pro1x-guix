@@ -10,8 +10,9 @@
 # the value, sets it false and hides stevia; slid in, it puts the value
 # back.  Orientation: slid out, landscape (transform 90, the keyboard
 # landscape); slid in, portrait, unless auto-rotation is on (sway-autorotate,
-# off by default), which then follows the sensor.  Started by the Sway
-# config; ends when Sway's IPC socket is gone.
+# off by default), which then follows the sensor.  Slid out also wakes the
+# screen as a key would (wake below).  Started by the Sway config; ends
+# when Sway's IPC socket is gone.
 #
 # State: written 2026-10-30, not yet run on the phone.
 
@@ -47,6 +48,31 @@ slid_in() {
     fi
 }
 
+# Sliding out wakes the screen, as pro1x-idle's resume does: libinput
+# knows no keypad-slide switch, so for Sway and swayidle a slide is no
+# input.  The panel lit by a notification (pro1x-notify) stayed in the
+# pro1x-blanked mode with every key bound to nothing (author, 2026-12-01).
+# A notification's wake ends (its swayidle and dim level), a stream's dim
+# ends (pro1x-power-key --undim), and swayidle starts again, so that its
+# timers count from now (it never saw the slide).
+wake() {
+    rt="${XDG_RUNTIME_DIR:-/tmp}"
+    date +%s%N > "$rt/pro1x-woke"
+    p=$(cat "$rt/pro1x-notify-wake.pid" 2>/dev/null) && kill "$p" 2>/dev/null
+    pro1x-dim restore 2>/dev/null
+    pro1x-power-key --undim
+    swaymsg -t get_outputs -r | jq -e 'any(.[]; .power == false)' >/dev/null &&
+        swaymsg 'output * power on' >/dev/null
+    swaymsg 'input 1046:9286:Goodix_Capacitive_TouchScreen events enabled' >/dev/null
+    swaymsg -t get_binding_state -r | jq -e '.name == "pro1x-blanked"' >/dev/null &&
+        swaymsg mode default >/dev/null
+    if pgrep -u "$(id -u)" -x swayidle >/dev/null &&
+       [ "$(cat "$rt/pro1x-caffeine" 2>/dev/null)" != on ]; then
+        for p in $(pgrep -u "$(id -u)" -x swayidle); do kill "$p"; done
+        swaymsg exec "pro1x-idle --sway" >/dev/null
+    fi
+}
+
 # The lock screen is redrawn on a slide, to add or drop its keyboard: not
 # only on the rotation a slide may cause (pro1x-bar watch), since the
 # keyboard slid in while the phone stays landscape turns nothing.  A
@@ -77,7 +103,7 @@ fi
 # "Event: time ..., type 5 (EV_SW), code 10 (SW_KEYPAD_SLIDE), value 1"
 while IFS= read -r line; do
     case "$line" in
-        *"(SW_KEYPAD_SLIDE), value 1"*) slid_out; lock_follow ;;
+        *"(SW_KEYPAD_SLIDE), value 1"*) wake; slid_out; lock_follow ;;
         *"(SW_KEYPAD_SLIDE), value 0"*) slid_in; lock_follow ;;
     esac
 done < "$events"
