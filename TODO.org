@@ -587,6 +587,14 @@ looks rare: Qualcomm Venus phones (postmarketOS), the Raspberry Pi's bcm2835 enc
 own project: find the encoder by capability instead of the first /dev/video that takes NV12,
 the output by option (DSI-1 default), ext-image-copy-capture beside wlr-screencopy, a plain
 H.264 output beside the PXSC framing, a Meson build.  Repository and name: the author's call.
+** x86 programs and Steam
+*** TODO [#C] Steam: compare with chadmed/steam-aarch64
+The author asked (2026-12-01) to check https://github.com/chadmed/steam-aarch64
+for what could make Steam smoother here, and whether our packages
+(packages/steam.scm: steam-pro1x on nonguix's steam-for, mesa-freedreno,
+steam-hangover) already do the same in a more Guix way.
+*** NEXT [#B] Steam: test the Hangover compatibility tool with a Windows game
+steam-hangover is deployed (605a559); not yet run with a game.
 ** Sway session
 2026-11-21: started as wl-cast (author's name), ../wl-cast, commit 1e65621, not pushed:
 capture, server, virtual screen, certificate and DNS hooks renamed from the port's, the panel
