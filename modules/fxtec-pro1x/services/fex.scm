@@ -22,6 +22,14 @@
 ;;; and they run, slowly.
 ;;; 'sudo x86-emulator fex' switches back for speed; 'x86-emulator' alone
 ;;; says which one is on.  A restart of the service turns FEX back on.
+;;;
+;;; In a container (guix shell --container, nonguix's Steam) FEX starts,
+;;; the F flag opened it, but its libraries are not there: "FEX: error
+;;; while loading shared libraries: libfmt.so.12".  The service sets
+;;; GUIX_SANDBOX_EXTRA_SHARES (/etc/profile.d), which nonguix's containers
+;;; share, to FEX's closure; and it makes /dev/bus/usb, which Steam's
+;;; container mounts and the phone, with no USB host bus, lacks.  With
+;;; both, Steam's client ran and updated itself (2026-12-01).
 ;;; State (2026-11-29, Pro¹x): runs x86-64 Electron and Chromium programs.
 
 (define-module (fxtec-pro1x services fex)
@@ -142,6 +150,37 @@ QEMU (slow, but it also works in guix-daemon's builds).~%")
 on, or back, so guix-daemon can build x86 packages.")
     (license license:agpl3+)))
 
+;; FEX's closure, colon-separated, for GUIX_SANDBOX_EXTRA_SHARES.
+(define (fex-closure-file config)
+  (computed-file
+   "fex-closure"
+   #~(begin
+       (use-modules (ice-9 rdelim) (srfi srfi-1))
+       ;; The references graph lists each item, its deriver and its
+       ;; references; the store file names among them are the closure.
+       (let ((items (call-with-input-file "closure"
+                      (lambda (port)
+                        (let loop ((acc '()))
+                          (let ((line (read-line port)))
+                            (if (eof-object? line)
+                                (delete-duplicates acc)
+                                (loop (if (string-prefix? "/gnu/store/" line)
+                                          (cons line acc)
+                                          acc)))))))))
+         (call-with-output-file #$output
+           (lambda (port)
+             (display (string-join (sort items string<?) ":") port)))))
+   #:options `(#:references-graphs (("closure" ,(pro1x-fex-binfmt-fex config))))))
+
+(define (fex-sandbox-profile config)
+  `(("profile.d/fex-sandbox.sh"
+     ,(mixed-text-file
+       "fex-sandbox.sh"
+       "# FEX's libraries in nonguix's containers (services/fex.scm).\n"
+       "GUIX_SANDBOX_EXTRA_SHARES=\"${GUIX_SANDBOX_EXTRA_SHARES:+$GUIX_SANDBOX_EXTRA_SHARES:}$(cat "
+       (fex-closure-file config) ")\"\n"
+       "export GUIX_SANDBOX_EXTRA_SHARES\n"))))
+
 (define (pro1x-fex-binfmt-shepherd-services config)
   (let ((entries (pro1x-fex-binfmt-entries config)))
     (list
@@ -151,6 +190,10 @@ on, or back, so guix-daemon can build x86 packages.")
                      file-system-/gnu/store))
       (documentation "Run x86 and x86-64 programs through FEX (binfmt_misc).")
       (start #~(lambda _
+                 ;; Steam's container mounts it (see above).
+                 (for-each (lambda (dir)
+                             (unless (file-exists? dir) (mkdir dir)))
+                           '("/dev/bus" "/dev/bus/usb"))
                  (for-each
                   (lambda (entry)
                     (let* ((name (list-ref entry 0))
@@ -190,6 +233,7 @@ on, or back, so guix-daemon can build x86 packages.")
    (name 'pro1x-fex-binfmt)
    (extensions
     (list
+     (service-extension etc-service-type fex-sandbox-profile)
      (service-extension file-system-service-type
                         (const (list %binary-format-file-system)))
      (service-extension shepherd-root-service-type
