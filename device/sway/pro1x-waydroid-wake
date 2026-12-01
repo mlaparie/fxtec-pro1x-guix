@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# pro1x-waydroid-wake — resume a frozen Waydroid when a trigger holds: the
+# phone is on a chosen Wi-Fi network, a chosen Bluetooth device is in range,
+# or a charger is plugged in.  So an app that must answer a device nearby
+# (the Tesla app's phone key, at the car) works although Android sleeps when
+# unused (persist.waydroid.suspend, pro1x-waydroid).
+#
+# The triggers are lines of ~/.config/pro1x/waydroid-wake, set from
+# pro1x-waydroid's "Wake when…" list:
+#   wifi<TAB>CONNECTION      a NetworkManager Wi-Fi connection is active
+#   bt<TAB>ADDRESS<TAB>NAME  the device is connected, or heard in a scan
+#   charger                  a charger or USB power is plugged in
+# Started at login (desktop.conf); with no trigger set it only waits.  It
+# checks every 15 s; while a trigger holds it resumes Android again when its
+# sleep timer freezes it.  It never starts a stopped Android.
+#
+# Bluetooth: while Android is frozen and a device is chosen, a 6 s LE scan
+# once a minute (BlueZ reports RSSI only for devices heard while it
+# discovers), or none when the device is already connected.  An LE scan of
+# 6 s a minute costs little; classic devices that do not advertise over LE
+# are found only once connected.
+#   pro1x-waydroid-wake            the daemon (one per session)
+#   pro1x-waydroid-wake --check    which trigger holds now, if any
+#
+# State: not yet run on the phone.
+
+rt="${XDG_RUNTIME_DIR:-/tmp}"
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake"
+log="$rt/pro1x-waydroid.log"
+lock="$rt/pro1x-waydroid-wake.lock"
+
+frozen() { [ "$(cat /sys/fs/cgroup/lxc.payload.waydroid/cgroup.freeze 2>/dev/null)" = 1 ]; }
+
+unfreeze() {
+    gdbus call --system --dest id.waydro.Container \
+        --object-path /ContainerManager \
+        --method id.waydro.ContainerManager.Unfreeze >/dev/null 2>&1
+}
+
+charger() {
+    local d
+    for d in /sys/class/power_supply/*; do
+        case "$(cat "$d/type" 2>/dev/null)" in
+            USB|Mains) [ "$(cat "$d/online" 2>/dev/null)" = 1 ] && return 0 ;;
+        esac
+    done
+    return 1
+}
+
+wifi_on() {                     # wifi_on CONNECTION
+    nmcli -t -f NAME,TYPE connection show --active 2>/dev/null |
+        grep -qxF "$1:802-11-wireless"
+}
+
+bt_powered() { bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; }
+
+bt_connected() { bluetoothctl info "$1" 2>/dev/null | grep -q 'Connected: yes'; }
+
+# bt_heard ADDRESS...: a 6 s LE scan; true if one of them shows an RSSI.
+bt_heard() {
+    local a i
+    bluetoothctl --timeout 7 scan le >/dev/null 2>&1 &
+    for i in 1 2 3 4 5 6; do
+        sleep 1
+        for a in "$@"; do
+            if bluetoothctl info "$a" 2>/dev/null | grep -q 'RSSI:'; then
+                echo "$a"; wait; return 0
+            fi
+        done
+    done
+    wait
+    return 1
+}
+
+last_scan=0
+# The trigger that holds, as a short text, or nothing.  $1 = scan: may
+# run a Bluetooth scan (only while frozen, once a minute).
+holds() {
+    local kind a b addrs=() now
+    [ -r "$conf" ] || return 1
+    while IFS=$'\t' read -r kind a b; do
+        case "$kind" in
+            charger) charger && { echo "charger"; return 0; } ;;
+            wifi) wifi_on "$a" && { echo "Wi-Fi ${a}"; return 0; } ;;
+            bt) addrs+=("$a") ;;
+        esac
+    done < "$conf"
+    [ ${#addrs[@]} -gt 0 ] && bt_powered || return 1
+    for a in "${addrs[@]}"; do
+        bt_connected "$a" && { echo "Bluetooth $a connected"; return 0; }
+    done
+    [ "${1:-}" = scan ] || return 1
+    now=$(date +%s)
+    [ $((now - last_scan)) -ge 60 ] || return 1
+    last_scan=$now
+    a=$(bt_heard "${addrs[@]}") && { echo "Bluetooth $a in range"; return 0; }
+    return 1
+}
+
+if [ "${1:-}" = --check ]; then
+    why=$(holds scan) && echo "$why" || echo none
+    exit
+fi
+
+# One per session: flock on a file in the runtime directory.
+exec 9>"$lock"
+flock -n 9 || exit 0
+
+while :; do
+    if frozen && why=$(holds scan); then
+        echo "[$(date +%T)] wake: $why, resuming Android" >>"$log"
+        unfreeze
+    fi
+    sleep 15
+done

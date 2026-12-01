@@ -35,6 +35,8 @@
 # Notifications: on, or muted (kept across reboots in
 # ~/.local/state/pro1x/waydroid-muted): mako hides Waydroid's apps
 # (pro1x-mako) and pro1x-notify dismisses them unseen, so nothing wakes.
+# Wake when: Wi-Fi networks, Bluetooth devices and the charger that resume
+# a frozen Android (pro1x-waydroid-wake, ~/.config/pro1x/waydroid-wake).
 #
 # State: not yet run on the phone.
 
@@ -266,6 +268,66 @@ limits_menu() {
     done
 }
 
+wake_conf="${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake"
+
+wake_line() {
+    local n
+    n=$(grep -c . "$wake_conf" 2>/dev/null)
+    printf 'wake\tWake when…: %s\n' "$( [ "${n:-0}" -gt 0 ] && echo "$n set" || echo none)"
+}
+
+# A trigger's key: charger, wifi<TAB>CONNECTION or bt<TAB>ADDRESS; its line
+# in the file may go on with a tab and more (a device's name).
+wake_has() {
+    awk -v k="$1" '$0 == k || index($0, k "\t") == 1 { f = 1 } END { exit !f }' \
+        "$wake_conf" 2>/dev/null
+}
+
+wake_toggle() {                 # wake_toggle KEY [LINE]: removed, or LINE added
+    mkdir -p "${wake_conf%/*}"
+    if wake_has "$1"; then
+        awk -v k="$1" '!($0 == k || index($0, k "\t") == 1)' "$wake_conf" > "$wake_conf.new"
+        mv "$wake_conf.new" "$wake_conf"
+    else printf '%s\n' "${2:-$1}" >> "$wake_conf"; fi
+}
+
+mark() { wake_has "$1" && echo "●" || echo " "; }
+
+# Saved Wi-Fi connections and Bluetooth devices BlueZ knows (paired, or seen
+# recently; a car the Tesla app reached is among them), each on or off.
+wake_menu() {
+    while :; do
+        choice=$({
+            printf 'back\t← back\n'
+            printf 'charger\t%s Charger plugged in\n' "$(mark charger)"
+            nmcli -t -f NAME,TYPE connection show 2>/dev/null |
+                sed -n 's/:802-11-wireless$//p' | sed 's/\\:/:/g' |
+                while IFS= read -r c; do
+                    printf 'wifi\t%s\t%s Wi-Fi: %s\n' "$c" "$(mark "wifi	$c")" "$c"
+                done
+            bluetoothctl devices 2>/dev/null | sed -n 's/^Device //p' |
+                while read -r a n; do
+                    printf 'bt\t%s\t%s Bluetooth: %s\n' "$a" "$(mark "bt	$a")" "$n"
+                done
+        } | awk -F'\t' 'NF == 2 { print $1 "\t\t" $2; next } { print }' |
+            fzf --listen="$sock" --bind='left:abort' --bind='right:accept' \
+                --delimiter='\t' --with-nth=3 --prompt="Wake a frozen Android when > " \
+                --layout=reverse-list --no-info --cycle --margin=1,2 \
+                --color=16,gutter:-1 --bind='load:pos(2)' \
+                --preview="printf '%s\n' 'Android, frozen when unused, is resumed while one of these holds: the phone is on that Wi-Fi network, the Bluetooth device is connected or in range (an LE scan of 6 s a minute while Android is frozen), or a charger is plugged in.' '' 'A stopped Android is not started.  Checked every 15 s.' | fmt -w 50" \
+                --preview-window=right,50%,wrap,border-left)
+        kind=$(printf '%s' "$choice" | cut -f1)
+        arg=$(printf '%s' "$choice" | cut -f2)
+        case "$kind" in
+            charger) wake_toggle charger ;;
+            wifi) wake_toggle "wifi	$arg" ;;
+            bt) wake_toggle "bt	$arg" \
+                    "bt	$arg	$(bluetoothctl info "$arg" 2>/dev/null | sed -n 's/^\tName: //p')" ;;
+            *) return ;;
+        esac
+    done
+}
+
 notif_line() { printf 'notif\tNotifications: %s\n' "$( [ -e "$muted" ] && echo muted || echo on)"; }
 
 toggle_notif() {
@@ -303,7 +365,7 @@ while :; do
                 back "← back" \
                 resume "Resume" \
                 show "Show Android" \
-                stop "Stop Android" | { cat; notif_line; limits_line; } |
+                stop "Stop Android" | { cat; wake_line; notif_line; limits_line; } |
                      menu "Waydroid: frozen") ;;
         running)
             # Two Android properties to read first, a second or two.
@@ -319,6 +381,7 @@ while :; do
                 printf 'stop\tStop Android\n'
                 printf 'multi\tOne window per app (opened from Apps…): %s   (restarts Android)\n' "$(onoff "$multi")"
                 printf 'idle\tSleep when unused: %s   (restarts Android)\n' "$(onoff "$idle")"
+                wake_line
                 notif_line
                 limits_line
                 gapps && printf 'google\tGoogle registration ID…\n'
@@ -337,6 +400,7 @@ while :; do
         multi) toggle_prop persist.waydroid.multi_windows ;;
         idle) toggle_prop persist.waydroid.suspend ;;
         notif) toggle_notif ;;
+        wake) wake_menu ;;
         limits) limits_menu ;;
         google) google_id ;;
         update)
