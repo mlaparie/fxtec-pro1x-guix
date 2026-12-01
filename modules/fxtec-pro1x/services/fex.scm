@@ -49,7 +49,8 @@
             pro1x-fex-binfmt-configuration?
             pro1x-fex-binfmt-fex
             pro1x-fex-binfmt-qemu
-            pro1x-fex-binfmt-service-type))
+            pro1x-fex-binfmt-service-type
+            closure-file))
 
 (define-record-type* <pro1x-fex-binfmt-configuration>
   pro1x-fex-binfmt-configuration make-pro1x-fex-binfmt-configuration
@@ -150,10 +151,10 @@ QEMU (slow, but it also works in guix-daemon's builds).~%")
 on, or back, so guix-daemon can build x86 packages.")
     (license license:agpl3+)))
 
-;; FEX's closure, colon-separated, for GUIX_SANDBOX_EXTRA_SHARES.
-(define (fex-closure-file config)
+;; ITEM's closure, colon-separated, for GUIX_SANDBOX_EXTRA_SHARES.
+(define (closure-file name item)
   (computed-file
-   "fex-closure"
+   name
    #~(begin
        (use-modules (ice-9 rdelim) (srfi srfi-1))
        ;; The references graph lists each item, its deriver and its
@@ -170,7 +171,7 @@ on, or back, so guix-daemon can build x86 packages.")
          (call-with-output-file #$output
            (lambda (port)
              (display (string-join (sort items string<?) ":") port)))))
-   #:options `(#:references-graphs (("closure" ,(pro1x-fex-binfmt-fex config))))))
+   #:options `(#:references-graphs (("closure" ,item)))))
 
 (define (fex-sandbox-profile config)
   `(("profile.d/fex-sandbox.sh"
@@ -178,7 +179,7 @@ on, or back, so guix-daemon can build x86 packages.")
        "fex-sandbox.sh"
        "# FEX's libraries in nonguix's containers (services/fex.scm).\n"
        "GUIX_SANDBOX_EXTRA_SHARES=\"${GUIX_SANDBOX_EXTRA_SHARES:+$GUIX_SANDBOX_EXTRA_SHARES:}$(cat "
-       (fex-closure-file config) ")\"\n"
+       (closure-file "fex-closure" (pro1x-fex-binfmt-fex config)) ")\"\n"
        "export GUIX_SANDBOX_EXTRA_SHARES\n"))))
 
 (define (pro1x-fex-binfmt-shepherd-services config)
