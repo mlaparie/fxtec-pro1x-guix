@@ -147,11 +147,27 @@ jobs:
       - name: Import build cache
         run: bash .github/guix-cache.sh import /var/tmp/guix-cache
 
+      # As scripts/deploy.sh does: this port's channel from its GitHub mirror
+      # when sr.ht does not answer.
+      - name: Use the GitHub mirror when sr.ht does not answer
+        run: |
+          srht=https://git.sr.ht/~mlaparie/fxtec-pro1x-guix
+          if ! timeout 30 git ls-remote "$srht" HEAD >/dev/null 2>&1; then
+            echo "sr.ht not answering: fetching the channel from GitHub."
+            sed -i "s|$srht|https://github.com/mlaparie/fxtec-pro1x-guix|" author-home/channels.scm
+          fi
+
       # As in build.yml: the first time-machine call can fail a graft once.
+      # Run 46560896846 also lost a channel fetch to a TLS error ("Resource
+      # temporarily unavailable"), so retry with a pause.
       - name: Build the phone's Guix
         run: |
           TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
-          $TM describe || { echo "==> first attempt failed; retrying"; $TM describe; }
+          for i in 1 2 3; do
+            $TM describe && exit 0
+            echo "==> attempt $i failed; retrying in 60 s"; sleep 60
+          done
+          exit 1
 
       - name: Build the system
         run: |
