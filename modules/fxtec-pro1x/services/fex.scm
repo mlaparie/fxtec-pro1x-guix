@@ -7,14 +7,6 @@
 ;;; interpreter at registration, so it works in containers and namespaces).
 ;;; Modelled on Guix's qemu-binfmt-service-type.
 ;;;
-;;; FEX and the libraries it links are also put in guix-daemon's build
-;;; chroot, so the daemon can build x86 derivations (--system=x86_64-linux or
-;;; i686-linux) when no substitute exists: without them, an x86 builder
-;;; failed with "executing guile: No such file or directory", since the F
-;;; flag opens FEX itself but not its dynamic libraries (2026-12-01, the
-;;; Steam container's profile).  Guix's qemu-binfmt needs none: its QEMU is
-;;; static.
-;;;
 ;;; It also puts fex-emu (packages/fex.scm) in the system profile, for
 ;;; FEXRootFSFetcher and FEXConfig.  Each user still needs an x86 root file
 ;;; system for the libraries (FEXRootFSFetcher, as the user).  The kernel
@@ -102,12 +94,7 @@
                         pro1x-fex-binfmt-shepherd-services)
      (service-extension profile-service-type
                         (lambda (config)
-                          (list (pro1x-fex-binfmt-fex config))))
-     (service-extension guix-service-type
-                        (lambda (config)
-                          (guix-extension
-                           (chroot-directories
-                            (list (pro1x-fex-binfmt-fex config))))))))
+                          (list (pro1x-fex-binfmt-fex config))))))
    (default-value (pro1x-fex-binfmt-configuration))
    (description "Register FEX as the binfmt_misc handler for x86 and x86-64
 ELF programs, so they run on the AArch64 phone as if native.")))
