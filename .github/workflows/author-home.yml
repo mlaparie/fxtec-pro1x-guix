@@ -161,6 +161,18 @@ jobs:
             sed -i "s|$srht|https://github.com/mlaparie/fxtec-pro1x-guix|" author-home/channels.scm
           fi
 
+      # Diagnostics: runs 46560896846, 46563153776 and 46564280841 failed
+      # before the first "Updating channel" line with "Git error: SSL error:
+      # syscall failure: Resource temporarily unavailable".  Which channel?
+      - name: Reach each channel
+        run: |
+          guix describe || true
+          grep -o 'https://[^"]*' author-home/channels.scm | sort -u | while read -r u; do
+            s=$(date +%s)
+            if timeout 120 git ls-remote "$u" HEAD >/dev/null 2>&1; then r=ok; else r="FAIL $?"; fi
+            echo "$r $(( $(date +%s) - s )) s  $u"
+          done
+
       # As in build.yml: the first time-machine call can fail a graft once.
       # Run 46560896846 also lost a channel fetch to a TLS error ("Resource
       # temporarily unavailable"), so retry with a pause.
