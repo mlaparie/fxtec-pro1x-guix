@@ -279,7 +279,7 @@ wake_conf="${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake"
 hold="$rt/pro1x-waydroid-hold"
 
 freeze_held() {                 # freeze_held [sleep]
-    container Freeze
+    frozen || container Freeze
     : > "$hold"
     if [ "${1:-}" = sleep ]; then
         clear_screen; echo "Moving Android's memory to swap…"
@@ -292,6 +292,9 @@ freeze_held() {                 # freeze_held [sleep]
 }
 
 resume() { rm -f "$hold"; container Unfreeze; }
+
+# Android's memory in RAM, in MB.
+sleep_mb() { echo $(( $(cat /sys/fs/cgroup/lxc.payload.waydroid/memory.current 2>/dev/null || echo 0) / 1048576 )); }
 
 wake_line() {
     local n
@@ -404,6 +407,7 @@ while :; do
                 back "← back" \
                 resume "Resume" \
                 show "Show Android" \
+                sleep "Sleep: its memory ($(sleep_mb) MB) to swap, wake triggers leave it frozen" \
                 stop "Stop Android" | { cat; wake_line; notif_line; limits_line; } |
                      menu "Waydroid: frozen") ;;
         running)
@@ -417,8 +421,7 @@ while :; do
                 printf 'apps\tApps…\n'
                 printf 'install\tInstall an APK…\n'
                 printf 'freeze\tFreeze   (wake triggers leave it frozen)\n'
-                printf 'sleep\tSleep: freeze, and its memory (%s MB) to swap\n' \
-                       "$(( $(cat /sys/fs/cgroup/lxc.payload.waydroid/memory.current 2>/dev/null || echo 0) / 1048576 ))"
+                printf 'sleep\tSleep: freeze, and its memory (%s MB) to swap\n' "$(sleep_mb)"
                 printf 'stop\tStop Android\n'
                 printf 'multi\tOne window per app (opened from Apps…): %s   (restarts Android)\n' "$(onoff "$multi")"
                 printf 'idle\tSleep when unused: %s   (restarts Android)\n' "$(onoff "$idle")"
