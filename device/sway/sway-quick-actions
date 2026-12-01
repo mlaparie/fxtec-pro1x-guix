@@ -19,7 +19,7 @@
 # Bluetooth on, off or their tool; author: a list, not stepping); Right
 # and Left step only brightness and volume, and Right opens Wi-Fi's and
 # Bluetooth's choices and the SIM and Notifications tools; Esc closes.  The header shows the battery level and charging state; the
-# Wi-Fi line the network and signal, the mobile line the access technology,
+# Wi-Fi line the network, signal and band, the mobile line the access technology,
 # signal and operator; the charge limit line what config.scm set
 # (pro1x-hardware-configuration charge-limit, charge-resume; read only).  One fzf stays open and reloads its lines after each action.
 #
@@ -1190,12 +1190,13 @@ charge_set() {                  # charge_set off|LIMIT
     sudo -n /run/current-system/profile/bin/pro1x-charge-limit "$1"
 }
 
-wifi_info() {                   # " · 75% SSID" for the connected network
-    nmcli -g ACTIVE,SIGNAL,SSID device wifi list ifname wlan0 --rescan no 2>/dev/null |
-        awk '/^yes:/ { sig = $0; sub(/^yes:/, "", sig); sub(/:.*/, "", sig)
-                       ssid = $0; sub(/^yes:[^:]*:/, "", ssid)
+wifi_info() {                   # " · 75% SSID 5 GHz" for the connected network
+    nmcli -g ACTIVE,SIGNAL,FREQ,SSID device wifi list ifname wlan0 --rescan no 2>/dev/null |
+        awk '/^yes:/ { split($0, f, ":"); sig = f[2]
+                       band = f[3] + 0 >= 5900 ? "6 GHz" : f[3] + 0 >= 4900 ? "5 GHz" : "2.4 GHz"
+                       ssid = $0; sub(/^yes:[^:]*:[^:]*:/, "", ssid)
                        gsub(/\\:/, ":", ssid)
-                       printf " · %s%% %s", sig, ssid; exit }'
+                       printf " · %s%% %s %s", sig, ssid, band; exit }'
 }
 
 gen() {                         # ModemManager access technology -> 2G/3G/4G/5G
