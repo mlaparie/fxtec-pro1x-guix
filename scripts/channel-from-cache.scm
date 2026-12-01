@@ -1,5 +1,6 @@
-;;; scripts/channel-from-cache.scm — point one channel of a channels file at a
-;;; local copy, pinned to COMMIT (scripts/deploy.sh, when git.sr.ht is down).
+;;; scripts/channel-from-cache.scm — pin one channel of a channels file to
+;;; COMMIT, at LOCAL-URL (scripts/deploy.sh, when git.sr.ht is down: same URL,
+;;; so that Guix takes the commit from its cache).
 ;;;
 ;;;   guile scripts/channel-from-cache.scm FILE URL LOCAL-URL COMMIT
 ;;;
