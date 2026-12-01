@@ -1,24 +1,24 @@
 name: Build the author's phone configuration
 
-# Builds the author's own phone system (author-config/config.scm) and home
-# (author-config/home.scm) with the phone's channels (author-config/
+# Builds the author's own phone system (author-home/config.scm) and home
+# (author-home/home.scm) with the phone's channels (author-home/
 # channels.scm) and this tree's modules in front of the fxtec-pro1x channel,
 # as scripts/deploy.sh does, so the derivations are the deploy's.  What no
 # substitute server has (outputs of the derivations this job built) is
 # uploaded as a signed archive, to import on the PC before deploying:
 #
-#   gh run download <run> -n author-config-built -D /tmp/acb
+#   gh run download <run> -n author-home-built -D /tmp/acb
 #   sudo guix archive --authorize < /tmp/acb/signing-key.pub
 #   zstd -dc /tmp/acb/items.nar.zst | guix archive --import
 #   bash scripts/deploy.sh --system --home <phone>
 #
 # Refresh the copies from the phone first:
-#   scp root@<phone>:/home/user/.config/guix/{config,home,channels}.scm author-config/
+#   scp root@<phone>:/home/user/.config/guix/{config,home,channels}.scm author-home/
 # They hold no secrets (checked 2026-11-29); check again before each push.
 
 on:
   push:
-    branches: [author-config]
+    branches: [author-home]
   workflow_dispatch:
 
 jobs:
@@ -141,8 +141,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /var/tmp/guix-cache
-          key: author-config-built-${{ github.run_id }}
-          restore-keys: author-config-built-
+          key: author-home-built-${{ github.run_id }}
+          restore-keys: author-home-built-
 
       - name: Import build cache
         run: bash .github/guix-cache.sh import /var/tmp/guix-cache
@@ -150,19 +150,19 @@ jobs:
       # As in build.yml: the first time-machine call can fail a graft once.
       - name: Build the phone's Guix
         run: |
-          TM="guix time-machine --disable-authentication -C author-config/channels.scm --"
+          TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
           $TM describe || { echo "==> first attempt failed; retrying"; $TM describe; }
 
       - name: Build the system
         run: |
-          TM="guix time-machine --disable-authentication -C author-config/channels.scm --"
-          $TM system build -L modules author-config/config.scm
+          TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
+          $TM system build -L modules author-home/config.scm
 
       - name: Build the home
         if: always()
         run: |
-          TM="guix time-machine --disable-authentication -C author-config/channels.scm --"
-          $TM home build -L modules author-config/home.scm
+          TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
+          $TM home build -L modules author-home/home.scm
 
       # What this job built, with closures, signed (also on failure).
       - name: Export what was built
@@ -175,13 +175,13 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /var/tmp/guix-cache
-          key: author-config-built-${{ github.run_id }}
+          key: author-home-built-${{ github.run_id }}
 
       - name: Upload what was built
         if: always() && steps.export.outputs.archive == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: author-config-built
+          name: author-home-built
           path: |
             /var/tmp/guix-cache/items.nar.zst
             /var/tmp/guix-cache/items.txt
