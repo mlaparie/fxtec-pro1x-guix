@@ -352,6 +352,10 @@ jobs:
           fi
 
       # ── Save Guix build cache (also after a failed build) ─────────────────
+      - name: Logs of failed builds
+        if: failure()
+        run: bash .github/guix-failed-logs.sh
+
       - name: Export Guix build cache
         id: export-cache
         if: always()
