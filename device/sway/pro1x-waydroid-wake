@@ -12,7 +12,10 @@
 #   charger                  a charger or USB power is plugged in
 # Started at login (desktop.conf); with no trigger set it only waits.  It
 # checks every 15 s; while a trigger holds it resumes Android again when its
-# sleep timer freezes it.  It never starts a stopped Android.
+# sleep timer freezes it.  It never starts a stopped Android, and never
+# resumes one frozen by hand (Freeze or Sleep in pro1x-waydroid, which
+# leave $XDG_RUNTIME_DIR/pro1x-waydroid-hold; cleared here once Android
+# runs again, however it was resumed).
 #
 # Bluetooth, without scanning: while Android is frozen, the chosen devices
 # are on the kernel's LE auto-connect list (pro1x-bt-autoconnect, by sudo),
@@ -31,6 +34,7 @@ rt="${XDG_RUNTIME_DIR:-/tmp}"
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake"
 log="$rt/pro1x-waydroid.log"
 lock="$rt/pro1x-waydroid-wake.lock"
+hold="$rt/pro1x-waydroid-hold"
 
 frozen() { [ "$(cat /sys/fs/cgroup/lxc.payload.waydroid/cgroup.freeze 2>/dev/null)" = 1 ]; }
 
@@ -76,7 +80,7 @@ autoconnect_sync() {
     for a in $(cat "$listed" 2>/dev/null); do
         printf '%s\n' "$want" | grep -qixF "$a" || autoconnect remove "$a"
     done
-    if frozen && [ -n "$want" ] && bt_powered; then
+    if frozen && [ ! -e "$hold" ] && [ -n "$want" ] && bt_powered; then
         now=$(date +%s)
         if [ "$want" != "$(cat "$listed" 2>/dev/null)" ] || [ $((now - last_add)) -ge 120 ]; then
             for a in $want; do autoconnect add "$a"; done
@@ -114,8 +118,9 @@ exec 9>"$lock"
 flock -n 9 || exit 0
 
 while :; do
+    frozen || rm -f "$hold"
     autoconnect_sync
-    if frozen && why=$(holds); then
+    if frozen && [ ! -e "$hold" ] && why=$(holds); then
         echo "[$(date +%T)] wake: $why, resuming Android" >>"$log"
         unfreeze
     fi
