@@ -161,16 +161,23 @@ jobs:
             sed -i "s|$srht|https://github.com/mlaparie/fxtec-pro1x-guix|" author-home/channels.scm
           fi
 
-      # Diagnostics: runs 46560896846, 46563153776 and 46564280841 failed
-      # before the first "Updating channel" line with "Git error: SSL error:
-      # syscall failure: Resource temporarily unavailable".  Which channel?
-      - name: Reach each channel
+      # sr.ht answers this runner slowly (git ls-remote: 39 and 43 s, other
+      # hosts 0-2 s, run 46566559665), and Guix's own fetch then fails with
+      # "SSL error: syscall failure: Resource temporarily unavailable".  Clone
+      # the channels still on sr.ht with git, which waits, and give Guix the
+      # local copies: same commits.
+      - name: Clone the sr.ht channels
         run: |
-          guix describe || true
-          grep -o 'https://[^"]*' author-home/channels.scm | sort -u | while read -r u; do
-            s=$(date +%s)
-            if timeout 120 git ls-remote "$u" HEAD >/dev/null 2>&1; then r=ok; else r="FAIL $?"; fi
-            echo "$r $(( $(date +%s) - s )) s  $u"
+          mkdir -p "$RUNNER_TEMP/srht"
+          grep -o 'https://git\.sr\.ht/[^"]*' author-home/channels.scm | sort -u | while read -r u; do
+            d="$RUNNER_TEMP/srht/$(echo "$u" | tr -c 'a-zA-Z0-9\n' _).git"
+            # sr.ht had outages from crawlers on 2026-12-01 (502, 504): wait up to 20 min.
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              git clone -q --mirror "$u" "$d" && break
+              rm -rf "$d"; echo "==> clone of $u failed ($i); retrying in 2 min"; sleep 120
+            done
+            [ -d "$d" ] || exit 1
+            sed -i "s|\"$u\"|\"file://$d\"|" author-home/channels.scm
           done
 
       # As in build.yml: the first time-machine call can fail a graft once.
