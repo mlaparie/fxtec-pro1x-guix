@@ -656,6 +656,8 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
                               ;; `wl-cast start' runs itself.
                               "/run/current-system/profile/bin/pro1x-stream-cert, "
                               "/run/current-system/profile/bin/wl-cast-cert, "
+                              ;; Quick actions' x86 emulator (FEX service).
+                              "/run/current-system/profile/bin/x86-emulator, "
                               ;; Quick actions' Waydroid: its image.
                               "/run/current-system/profile/bin/pro1x-waydroid-admin, "
                               ;; The stream menu's TESTS: Bluetooth logs.
