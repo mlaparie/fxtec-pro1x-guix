@@ -10,6 +10,11 @@ requests; the author re-ranks.  Older dated notes are under History, newest firs
 TODO.md before 2026-11-11 is in git history.
 
 * State on the phone
+- 2026-12-01: generation 301 (=main= ca1c134, deployed from the PC over Tailscale), same
+  kernel as 300; userspace only (quick actions show the Wi-Fi band).  The home connection had
+  a hand-set 2.4 GHz band lock (=bg=), removed; the 5 GHz BSS of the same network reads
+  about -86 dBm where the phone sits.  =author-home= CI: run 46321667403 failed on stale
+  author-config/ paths, fixed in the branch; rerun pending.
 - 2026-11-29: still generation 299.  x86 tests (trial, outside the port, listed in the
   author's ~/fex-adreno-trial.txt): an x86-64 Electron game launcher and its CEF in-game UI
   run under FEX (binfmt) with an x86 root built from its Flatpak runtime; its 32-bit
