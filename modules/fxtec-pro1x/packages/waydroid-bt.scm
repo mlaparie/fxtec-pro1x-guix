@@ -65,7 +65,11 @@
     ;;                        (the parked car never reached the app's scans)
     ;;   scan-refresh         devices heard in the discovery go to guest scans
     ;;                        every second (the car reached them once in 34 s)
-;; Not applied here: device/patches/waydroid-host-stack-acl-reassembly.patch
+    ;;   le-only-while-connected
+    ;;                        no BR/EDR Inquiry while the guest connects or is
+    ;;                        linked over LE (the car was heard 3 times in
+    ;;                        70 s, and its link dropped every 30 to 80 s)
+    ;; Not applied here: device/patches/waydroid-host-stack-acl-reassembly.patch
     ;; changes only the guest HAL, which is prebuilt (device/waydroid/bluetooth).
     (source
      (origin
@@ -78,7 +82,8 @@
              '("waydroid-host-stack-shared-link-owners.patch"
                "waydroid-host-stack-gatt-write-parts.patch"
                "waydroid-host-stack-scan-duplicate-data.patch"
-               "waydroid-host-stack-scan-refresh.patch")))))
+               "waydroid-host-stack-scan-refresh.patch"
+               "waydroid-host-stack-le-only-while-connected.patch")))))
     (build-system cargo-build-system)
     (arguments
      (list
