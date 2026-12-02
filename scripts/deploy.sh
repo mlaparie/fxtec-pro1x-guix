@@ -187,6 +187,9 @@ import_from_ci() {
     fi
     sha=$("${gh[@]}" run view "$ci_run" -R "$repo" --json headSha --jq .headSha)
     echo "CI: author-home run $ci_run (commit ${sha:0:7})"
+    # The password now, not after the download: sudo gives up after 5 min,
+    # and the archive is gone with it (twice, 2026-12-02).
+    sudo -v
 
     for f in config home channels; do
         [[ -f "$tmp$dir/$f.scm" ]] || continue
