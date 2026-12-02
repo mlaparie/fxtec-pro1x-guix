@@ -122,7 +122,14 @@ jobs:
           # Ensure git-minimal (used by git-fetch builders) can read gitconfig.
           sudo touch /etc/gitconfig && sudo chmod 644 /etc/gitconfig
           sudo mkdir -p /etc/systemd/system/guix-daemon.service.d
-          printf '[Service]\nExecStart=\nExecStart=%s --disable-chroot "--substitute-urls=%s"\nEnvironment="LANG=en_US.utf8"\nPrivateTmp=no\nOOMPolicy=continue\nTasksMax=8192\n' \
+          # As root: the installer's daemon runs as the unprivileged user
+          # guix-daemon, and without a chroot it builds straight into the
+          # store.  When a derivation has some outputs already valid
+          # (substituted) and others missing, the rebuild then writes into a
+          # read-only valid output: glib's graft failed with "Permission
+          # denied" on etc/ld.so.cache in every run since 2026-11-29.  Root
+          # can overwrite it, as on a PC.
+          printf '[Service]\nUser=root\nGroup=root\nExecStart=\nExecStart=%s --disable-chroot "--substitute-urls=%s"\nEnvironment="LANG=en_US.utf8"\nPrivateTmp=no\nOOMPolicy=continue\nTasksMax=8192\n' \
             "$DAEMON" "$SUBS" \
             | sudo tee /etc/systemd/system/guix-daemon.service.d/ci.conf
           sudo systemctl daemon-reload
