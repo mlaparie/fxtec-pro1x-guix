@@ -595,11 +595,16 @@ own project: find the encoder by capability instead of the first /dev/video that
 the output by option (DSI-1 default), ext-image-copy-capture beside wlr-screencopy, a plain
 H.264 output beside the PXSC framing, a Meson build.  Repository and name: the author's call.
 ** x86 programs and Steam
-*** TODO [#C] Steam: compare with chadmed/steam-aarch64
-The author asked (2026-12-01) to check https://github.com/chadmed/steam-aarch64
-for what could make Steam smoother here, and whether our packages
-(packages/steam.scm: steam-pro1x on nonguix's steam-for, mesa-freedreno,
-steam-hangover) already do the same in a more Guix way.
+*** DONE [#C] Steam: compare with chadmed/steam-aarch64 and Scrumpper/Steam-ARM
+chadmed's is a thin FEX launcher (its two FEX settings taken).  Steam-ARM
+runs Valve's ARM64 client, which needs Armv8.1 atomics: the SM6115 has none
+(Armv8.0), so x86 Steam under FEX stays the route.  Its client-window and
+per-game FEX techniques went into pro1x-steam (steam-pro1x-launcher, cab651d).
+*** NEXT [#B] Steam: pro1x-steam on the phone
+Check: Steam starts and stays signed in; the stand-in survives Steam's
+start (Steam verifies its files and may put its launch wrapper back);
+-cef-disable-gpu or not, by start time and the window's CPU use; a game's
+first runs logged (pro1x-steam --report).
 *** NEXT [#B] Steam: test the Hangover compatibility tool with a Windows game
 steam-hangover is deployed (605a559); not yet run with a game.
 ** Sway session

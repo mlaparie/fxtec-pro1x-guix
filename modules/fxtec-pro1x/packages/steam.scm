@@ -42,6 +42,8 @@
 ;;; vulkaninfo under FEX finds turnip, Vulkan 1.3 with multiview emulated,
 ;;; and Steam's own Vulkan check picks "Turnip Adreno (TM) 610".
 ;;; steam-hangover: not yet run with a game.
+;;; steam-pro1x-launcher: its scripts tested against fake files (2026-12-02);
+;;; on the phone, see TODO.org.
 
 (define-module (fxtec-pro1x packages steam)
   #:use-module (gnu packages backup)        ; libarchive
