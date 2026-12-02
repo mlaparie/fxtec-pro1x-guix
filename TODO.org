@@ -60,9 +60,13 @@ is in front), then retest both bands.
 hours after Waydroid froze mid-scan: router ping 420 ms, a download at 280 KiB/s;
 after restarting the bridge, 3.1 MB/s.  Fix: the bridge pauses guest scans while
 the container is frozen (waydroid-host-stack-pause-scans-while-frozen.patch).
-Next: a lower LE duty for discovery (BlueZ ScanIntervalDiscovery and
-ScanWindowDiscovery), and Inquiry only while Android pairs, if the guest's
-requests tell that apart.
+2026-12-02, phone to PC on 2.4 GHz (3 runs each): Bluetooth idle 37.6 Mbit/s,
+LE scan ~31, dual discovery ~14; a lower LE discovery duty (256/48) changed
+nothing, so it is not set.  The bridge now scans LE only; classic discovery
+for Android is an opt-in that turns itself off after 10 min (Waydroid menu
+and quick actions' Bluetooth list; waydroid-host-stack-classic-scan-opt-in
+.patch).  Tested: the flag file and its expiry on the phone (bridge log);
+LE vs dual transport by unit tests only (Android was frozen).
 ** Fingerprint
 *** DONE [#A] Fingerprint reader: enrol, unlock gtklock (2026-11-12)
 Works on generation 29 (author: "works very well").  Touches must cover the whole sensor;
