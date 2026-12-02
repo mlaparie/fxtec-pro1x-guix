@@ -107,6 +107,15 @@ EOF
     chmod 755 "$f"
 done
 
+# FEX's and Hangover's files in the container, and Steam's extra
+# compatibility tools (services/fex.scm, services/hangover.scm): read here,
+# not taken from the session, which may predate them.
+unset GUIX_SANDBOX_EXTRA_SHARES STEAM_EXTRA_COMPAT_TOOLS_PATHS
+for f in /etc/profile.d/fex-sandbox.sh /etc/profile.d/steam-hangover.sh; do
+    # shellcheck disable=SC1090
+    [ -r "$f" ] && . "$f"
+done
+
 flags=(-no-cef-sandbox -cef-disable-site-isolation)
 [ "${PRO1X_STEAM_CEF_GPU:-1}" = 0 ] && flags+=(-cef-disable-gpu -cef-disable-gpu-compositing)
 exec "$steam" "${flags[@]}" "$@"
