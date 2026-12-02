@@ -594,6 +594,40 @@ looks rare: Qualcomm Venus phones (postmarketOS), the Raspberry Pi's bcm2835 enc
 own project: find the encoder by capability instead of the first /dev/video that takes NV12,
 the output by option (DSI-1 default), ext-image-copy-capture beside wlr-screencopy, a plain
 H.264 output beside the PXSC framing, a Meson build.  Repository and name: the author's call.
+** TODO [#C] Clicks Communicator (MediaTek MT8883): port plan
+The author (2026-12-02) wants this port on the Clicks Communicator once it
+ships (deliveries from late January 2027), with the agent taking part in the
+mainlining.  Known from clicks.tech (2026-12-02): MediaTek Dimensity 8300
+sold as MT8883 ("5G IoT"), 12 GB RAM, 4.03" 1080x1200 AMOLED, Android 17.
+Not known: bootloader unlocking, GPU and modem details, any mainline device
+tree (none seen for mt8883; check a kernel checkout), any postmarketOS port.
+Plan, each step a gate for the next:
+1. Bootloader: unlockable?  Without it, stop.  Back up every partition
+   first (as backup-stock.sh does here; never write persist or modem ones).
+2. Hardware inventory from the stock Android: SoC revision, GPU (likely a
+   Mali-G615, Panthor), modem (integrated, CCCI: not QMI), audio codec, panel,
+   touch, keyboard controller, sensors, Wi-Fi/Bluetooth chip; dump the
+   vendor device tree (/sys/firmware/devicetree) and kernel config.
+3. Prior art: mainline arm64 dts/mediatek (mt8195/mt8188 Chromebooks, Genio
+   IoT boards: MediaTek's IoT line gets Collabora/BayLibre upstream work),
+   postmarketOS MediaTek ports, the vendor kernel source (GPL request if
+   not published).
+4. First boot: mainline kernel with a minimal device tree (UART or USB
+   gadget console, eMMC/UFS, simple framebuffer), Guix initrd; reuse
+   flash.sh/deploy.sh and the U-Boot/extlinux approach if a chainloader
+   exists for MediaTek's bootloader.
+5. Device tree and drivers in order: display and touch, USB gadget networking
+   (so deploy.sh works), keyboard, Wi-Fi/Bluetooth, GPU (Panthor/PanVK),
+   audio, battery and charging, sensors, camera, modem last.
+6. Userspace: reuse the port as is (Guix services, Sway and scripts, Waydroid,
+   the Bluetooth bridge, FEX/Hangover/Steam, deploy and CI); move what is
+   Pro1x-specific behind a device record (panel, keyboard map, audio UCM,
+   modem stack) so one channel serves both phones.
+7. Upstreaming: device tree and drivers to the kernel with the author's
+   review (Assisted-by tag, author signs off), as AGENTS.md says.
+Expected: a usable Linux phone without calls is feasible if step 1 passes;
+calls, SMS and mobile data depend on the CCCI modem, which nothing in
+mainline or ModemManager supports today (inferred, 2026-12-02).
 ** x86 programs and Steam
 *** DONE [#C] Steam: compare with chadmed/steam-aarch64 and Scrumpper/Steam-ARM
 chadmed's is a thin FEX launcher (its two FEX settings taken).  Steam-ARM
