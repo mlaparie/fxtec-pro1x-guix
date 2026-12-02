@@ -27,9 +27,25 @@
   #:use-module (gnu home services)
   #:use-module (gnu services)
   #:use-module (guix gexp)
+  #:use-module (guix packages)
+  #:use-module (guix utils)
   #:use-module (srfi srfi-1)
   #:export (pro1x-home
-            home-seeded-files-service-type))
+            home-seeded-files-service-type
+            foreign-package))
+
+;; PACKAGE built for SYSTEM, e.g. x86 programs that run through FEX:
+;; (foreign-package steam-pro1x "x86_64-linux").  A PC builds them natively
+;; at deploy; GitHub's ARM runners cannot, so author-home's home build failed
+;; on the first x86 package (2026-12-02).  With PRO1X_HOME_NATIVE_ONLY set (by
+;; that workflow), each one becomes an empty stand-in, so CI builds and caches
+;; the rest of the home.  Use it for every package of another architecture.
+(define (foreign-package package system)
+  (if (getenv "PRO1X_HOME_NATIVE_ONLY")
+      (computed-file (string-append (package-name package) "-" system
+                                    "-not-built")
+                     #~(mkdir #$output))
+      (with-parameters ((%current-system system)) package)))
 
 ;; VALUE: a list of (PATH FILE-LIKE), PATH relative to $HOME.  At each
 ;; activation, copy FILE-LIKE to PATH if nothing is there (not even a
