@@ -1,0 +1,137 @@
+#!/bin/sh
+# pro1x-steam-game — run by pro1x-steam's stand-in for Valve's launch
+# wrapper, inside Steam's container, before every game:
+#
+#   pro1x-steam-game REAL-WRAPPER [ARGS]
+#
+# Per-game FEX tuning, by itself (after Scrumpper's Steam-ARM, MIT, whose
+# automatic tuning changes one setting per start and keeps what works):
+# each start of a game tries the next setting in turn, through FEX_APP_CONFIG
+# (FEX 2611 reads it as a per-program override layer, inherited by the
+# game's processes):
+#   base       FEX's defaults
+#   tso        TSOEnabled 0: no x86 memory ordering (faster, can break
+#              multi-threaded games)
+#   x87        X87ReducedPrecision 1: 64-bit x87 floats (faster, can misdraw)
+#   diskcache  DiskCache 1: FEX keeps translated code between runs
+#   multiblock Multiblock 0, tried only when base crashed or hung
+# A start counts when the game ran at least 2 min, or crashed.  When every
+# setting has had its start, the one with the best median frame rate that
+# drew on the GPU is kept for good (base when frame rates are unknown, as
+# for Vulkan games).  pro1x-steam --reset-tuning ID starts over.
+#
+# Logged each start, in ~/.local/state/pro1x-steam/runs.log and the game's
+# games/ID/runs.log: the setting, run time, exit status, whether the game
+# opened the GPU's render node (/dev/dri/renderD*) within 5 min (else it
+# drew on the CPU, llvmpipe, or not at all), and the OpenGL frame rate
+# (median, 5th and 95th percentile of Mesa's Gallium HUD, dumped to files,
+# nothing shown).  PRO1X_STEAM_DIAG=0 turns the logging off, PRO1X_STEAM_TUNE=0
+# the tuning (the kept setting still applies).
+real=$1; shift
+
+id=${SteamAppId:-${STEAM_COMPAT_APP_ID:-}}
+case $id in ''|0) exec "$real" "$@" ;; esac
+
+top=$HOME/.local/state/pro1x-steam
+dir=$top/games/$id
+mkdir -p "$dir/trials" || exec "$real" "$@"
+
+fex_json() {                    # fex_json SETTING
+    case $1 in
+        tso) echo '{"Config": {"TSOEnabled": "0"}}' ;;
+        x87) echo '{"Config": {"X87ReducedPrecision": "1"}}' ;;
+        diskcache) echo '{"Config": {"DiskCache": "1"}}' ;;
+        multiblock) echo '{"Config": {"Multiblock": "0"}}' ;;
+        *) echo '{}' ;;
+    esac
+}
+
+verdict_of() { cut -d' ' -f1 "$dir/trials/$1" 2>/dev/null; }
+
+# The setting for this start.
+if [ -s "$dir/best" ]; then
+    setting=$(cat "$dir/best")
+elif [ "${PRO1X_STEAM_TUNE:-1}" = 0 ]; then
+    setting=base
+else
+    setting=
+    for s in base tso x87 diskcache multiblock; do
+        [ -e "$dir/trials/$s" ] && continue
+        if [ $s = multiblock ]; then
+            case $(verdict_of base) in crash|hang) ;; *) continue ;; esac
+        fi
+        setting=$s; break
+    done
+    if [ -z "$setting" ]; then
+        # Every setting tried: keep the best good one.
+        best=base bestfps=0
+        for f in "$dir"/trials/*; do
+            read -r v fps < "$f"; fps=${fps:-0}
+            [ "$v" = good ] || continue
+            if awk "BEGIN { exit !($fps > $bestfps) }"; then
+                best=$(basename "$f") bestfps=$fps
+            fi
+        done
+        [ "$(verdict_of "$best")" = good ] || best=base
+        echo "$best" > "$dir/best"
+        setting=$best
+    fi
+fi
+fex_json "$setting" > "$dir/fex.json"
+FEX_APP_CONFIG=$dir/fex.json
+export FEX_APP_CONFIG
+
+run=$id.$(date +%s)
+PRO1X_STEAM_RUN=$run
+export PRO1X_STEAM_RUN
+hud=$dir/hud.$run
+if [ "${PRO1X_STEAM_DIAG:-1}" != 0 ]; then
+    mkdir -p "$hud"
+    GALLIUM_HUD=fps GALLIUM_HUD_VISIBLE=false GALLIUM_HUD_DUMP_DIR=$hud GALLIUM_HUD_PERIOD=1
+    export GALLIUM_HUD GALLIUM_HUD_VISIBLE GALLIUM_HUD_DUMP_DIR GALLIUM_HUD_PERIOD
+fi
+
+start=$(date +%s)
+"$real" "$@" &
+game=$!
+
+# GPU check, in the background: a process of this run holding a render
+# node, checked every 10 s for 5 min.
+gpu=$dir/gpu.$run
+(
+    n=0
+    while [ $n -lt 30 ] && kill -0 $game 2>/dev/null; do
+        for e in $(grep -lz "PRO1X_STEAM_RUN=$run" /proc/[0-9]*/environ 2>/dev/null); do
+            p=${e%/environ}
+            if ls -l "$p/fd" 2>/dev/null | grep -q renderD; then
+                : > "$gpu"; exit 0
+            fi
+        done
+        n=$((n + 1)); sleep 10
+    done
+) &
+
+wait $game
+status=$?
+secs=$(( $(date +%s) - start ))
+
+if [ -e "$gpu" ]; then onGPU=yes; else onGPU=no; fi
+fps=$(cat "$hud"/* 2>/dev/null | awk '$1 + 0 > 0 { print $1 + 0 }' | sort -n |
+      awk '{ v[NR] = $1 } END { if (NR) printf "%.1f %.1f %.1f", v[int(NR/2) + 1], v[int(NR*0.05) + 1], v[int(NR*0.95) + 1] }')
+rm -rf "$hud" "$gpu"
+
+if [ $secs -lt 120 ] && [ $status -ne 0 ]; then verdict=crash
+elif [ $secs -lt 120 ]; then verdict=short
+elif [ $onGPU = no ]; then verdict=cpu
+else verdict=good; fi
+
+line="$(date '+%F %T') game $id setting=$setting verdict=$verdict time=${secs}s exit=$status gpu=$onGPU fps(median,p5,p95)=${fps:-unknown}"
+if [ "${PRO1X_STEAM_DIAG:-1}" != 0 ]; then
+    echo "$line" >> "$dir/runs.log"
+    echo "$line" >> "$top/runs.log"
+fi
+# A start that counts records its setting's result.
+if [ ! -s "$dir/best" ] && [ $verdict != short ]; then
+    echo "$verdict ${fps%% *}" > "$dir/trials/$setting"
+fi
+exit $status

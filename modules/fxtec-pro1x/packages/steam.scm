@@ -11,6 +11,10 @@
 ;;;   mesa-freedreno   Mesa with freedreno, turnip, and llvmpipe to fall back
 ;;;   steam-pro1x      nonguix's (steam-for DRIVER) with it, for its 64-bit
 ;;;                    and 32-bit libraries
+;;;   steam-pro1x-launcher
+;;;                    pro1x-steam: starts steam-pro1x with FEX and window
+;;;                    settings that lighten it, and tunes FEX per game by
+;;;                    itself (device/steam/pro1x-steam, -game)
 ;;;   steam-hangover   a Steam compatibility tool that runs Windows games in
 ;;;                    Hangover, the native ARM64 Wine, instead of Proton
 ;;;
@@ -45,12 +49,15 @@
   #:use-module (gnu packages bash)
   #:use-module (gnu packages gl)
   #:use-module (gnu packages lua)
+  #:use-module (gnu packages web)           ; jq
+  #:use-module (guix build-system copy)
   #:use-module (guix build-system trivial)
   #:use-module (guix gexp)
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (guix packages)
   #:use-module (guix utils)
   #:use-module (nongnu packages game-client)
+  #:use-module (fxtec-pro1x files)
   #:use-module (fxtec-pro1x packages hangover)
   #:export (steam-hangover-for))
 
@@ -85,6 +92,45 @@
   (package
     (inherit (steam-for mesa-freedreno))
     (name "steam-pro1x")))
+
+(define-public steam-pro1x-launcher
+  (package
+    (name "steam-pro1x-launcher")
+    (version "0.1")
+    (source (local-file (repository-file "device/steam") "pro1x-steam"
+                        #:recursive? #t))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      ;; pro1x-steam-game runs inside Steam's x86 container, with the
+      ;; container's /bin/sh (through FEX): its shebang is put back below.
+      #:install-plan #~'(("pro1x-steam" "bin/")
+                         ("pro1x-steam-game" "share/pro1x-steam/"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'patch-shebangs 'configure
+            (lambda _
+              (let ((bin (string-append #$output "/bin/pro1x-steam")))
+                (substitute* bin
+                  (("@GAME@")
+                   (string-append #$output
+                                  "/share/pro1x-steam/pro1x-steam-game")))
+                (substitute* (string-append
+                              #$output "/share/pro1x-steam/pro1x-steam-game")
+                  (("^#!/gnu/store/[^ ]*/bin/sh") "#!/bin/sh"))
+                (wrap-program bin
+                  `("PATH" ":" prefix
+                    ,(map (lambda (p) (string-append p "/bin"))
+                          (list #$coreutils #$grep #$sed #$jq))))))))))
+    (inputs (list bash-minimal coreutils grep jq sed))
+    (home-page #f)
+    (synopsis "Start Steam on the Pro¹x, with FEX tuned per game")
+    ;; Steam is given at run time (PRO1X_STEAM_CLIENT): referenced from here,
+    ;; an x86 package would stay ungrafted in this AArch64 one.
+    (description "pro1x-steam starts steam-pro1x with lighter FEX and client
+window settings, and runs each game through a launch-wrapper stand-in that
+tunes FEX for it and logs whether it draws on the GPU and its frame rate.")
+    (license license:agpl3+)))
 
 (define* (steam-hangover-for #:key (hangover hangover)
                              (hodll "libwow64fex.dll"))
