@@ -118,7 +118,7 @@ exec 9>"$lock"
 flock -n 9 || exit 0
 
 while :; do
-    frozen || rm -f "$hold"
+    frozen || rm -f "$hold" "$rt/pro1x-waydroid-asleep"
     autoconnect_sync
     if frozen && [ ! -e "$hold" ] && why=$(holds); then
         echo "[$(date +%T)] wake: $why, resuming Android" >>"$log"

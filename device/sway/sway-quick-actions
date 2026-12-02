@@ -315,7 +315,7 @@ dim() {                         # grey for off states
     case "$1" in
         # Faint, not a grey: readable on the selected line's grey too, where
         # the text is black (fg+; author, 2026-11-03).
-        off|hidden|"not running"|"not set up"|frozen|*"(muted)") printf '\033[2m%s\033[0m' "$1" ;;
+        off|hidden|"not running"|"not set up"|frozen|suspended|*"(muted)") printf '\033[2m%s\033[0m' "$1" ;;
         *) printf '%s' "$1" ;;
     esac
 }
