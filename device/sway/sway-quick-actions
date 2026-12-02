@@ -502,6 +502,9 @@ choice_info() {                 # choice_info LIST CHOICE
                 "Off: steadier and quicker, more battery.  Streams turn it off while they run (the stream page's Wi-Fi setting), and back as it was after." \
                 "" \
                 "Now: $(iw dev wlan0 get power_save 2>/dev/null | awk '{ print $3 }')." ;;
+        bluetooth:classic)
+            # Kept the same as pro1x-waydroid's (info classic).
+            pro1x-waydroid info classic ;;
         x86:*)
             printf '%s\n' \
                 "Which emulator runs x86 programs (32 and 64-bit), for the whole phone." \
@@ -724,6 +727,14 @@ choose() {
                        elif [ "$d" -ge 120 ] 2>/dev/null; then shown="$((d / 60)) h"
                        else shown="$d min"; fi
                        printf 'btautooff\tauto-off: %s%s\n' "$shown" "$ov"
+                       # The same toggle as in pro1x-waydroid's menu.
+                       if command -v pro1x-waydroid-admin >/dev/null; then
+                           m=$(sudo -n /run/current-system/profile/bin/pro1x-waydroid-admin classic-scan status 2>/dev/null)
+                           case "$m" in
+                               ''|off) printf 'classic\tAndroid finds classic devices: off\n' ;;
+                               *) printf 'classic\tAndroid finds classic devices: on (%s min left)\n' "$m" ;;
+                           esac
+                       fi
                    fi) ;;
         sim)
             title=SIM
@@ -764,11 +775,15 @@ choose() {
     esac
     asksock="${XDG_RUNTIME_DIR:-/tmp}/pro1x-quick-actions-ask.sock"
     # A preview for the choices that need one (choice_info: Wi-Fi's power
-    # saving), shown only while such a line is highlighted.
+    # saving, Bluetooth's classic discovery for Android), shown only while
+    # such a line is highlighted.
     pvcmd=: pvfocus=hide-preview
     if [ "$line" = wifi ]; then
         pvcmd="$self --choice-info $line {1}"
         pvfocus='transform:[ {1} = powersave ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview'
+    elif [ "$line" = bluetooth ]; then
+        pvcmd="$self --choice-info $line {1}"
+        pvfocus='transform:[ {1} = classic ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview'
     elif [ "$line" = x86 ]; then
         pvcmd="$self --choice-info $line {1}"
         pvfocus='transform:[ {1} = back ] && echo hide-preview || echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview"'
@@ -864,6 +879,12 @@ choose() {
                         sudo -n /run/current-system/profile/bin/pro1x-wifi-powersave "$to"
             elif [ "$pick" = btautooff ]; then
                 bt_autooff_pick
+                choose bluetooth
+            elif [ "$pick" = classic ]; then
+                a=/run/current-system/profile/bin/pro1x-waydroid-admin
+                if [ "$(sudo -n "$a" classic-scan status 2>/dev/null)" = off ]; then
+                    sudo -n "$a" classic-scan on 10
+                else sudo -n "$a" classic-scan off; fi
                 choose bluetooth
             elif [ "$pick" = tool ]; then
                 # Its networks or devices need it on (author, 2026-11-02).

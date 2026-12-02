@@ -95,6 +95,18 @@ state() {
 
 [ "${1:-}" = state ] && { state; exit; }
 
+# The preview of a menu line, if it has one.
+if [ "${1:-}" = info ]; then
+    case "${2:-}" in
+        classic)
+            printf '%s\n' \
+                "Off: Android's Bluetooth scans look for LE devices only (a car's phone key, most BLE gadgets).  Classic discovery shares the radio with Wi-Fi and takes most of its 2.4 GHz time: phone to PC, 37.6 Mbit/s with Bluetooth idle, about 31 with an LE scan, about 14 with classic discovery as well (2026-12-02)." \
+                "" \
+                "On: Android also finds classic devices (headsets, through a vendor app) for 10 minutes, then it turns itself off.  Devices already paired keep working either way." ;;
+    esac
+    exit
+fi
+
 # At login (Sway's config, Phosh's session), if config.scm's autostart? is
 # on and an image is downloaded: the session, as start runs it.
 if [ "${1:-}" = autostart ]; then
@@ -118,9 +130,12 @@ clear_screen() { printf '\033[H\033[2J\033[3J'; }
 pause() { printf '\nPress any key to go back.\n'; read -rsn1; }
 
 menu() {                        # menu PROMPT: tab-separated lines on stdin
+    # A preview only for the lines that have one (info, below).
     fzf --listen="$sock" --bind='left:abort' --bind='right:accept' --delimiter='\t' --with-nth=2 --prompt="$1 > " \
         --layout=reverse-list --no-info --cycle --margin=1,2 \
-        --color=16,gutter:-1 --bind='load:pos(2)' | cut -f1
+        --color=16,gutter:-1 --bind='load:pos(2)' \
+        --preview="pro1x-waydroid info {1}" --preview-window='down,40%,wrap,hidden' \
+        --bind='focus:transform:[ -n "$(pro1x-waydroid info {1})" ] && echo show-preview || echo hide-preview' | cut -f1
 }
 
 gapps() { grep -q '^system_ota = .*GAPPS' /var/lib/waydroid/waydroid.cfg 2>/dev/null; }
@@ -375,6 +390,23 @@ wake_menu() {
     done
 }
 
+# Classic Bluetooth discovery for Android, on for a while (waydroid-bt-host;
+# pro1x-waydroid-admin classic-scan).  Also in quick actions' Bluetooth list.
+classic_line() {
+    local m
+    m=$(sudo -n "$admin" classic-scan status 2>/dev/null)
+    case "$m" in
+        ''|off) printf 'classic\tAndroid finds classic Bluetooth devices: off\n' ;;
+        *) printf 'classic\tAndroid finds classic Bluetooth devices: on (%s min left)\n' "$m" ;;
+    esac
+}
+
+toggle_classic() {
+    if [ "$(sudo -n "$admin" classic-scan status 2>/dev/null)" = off ]; then
+        sudo -n "$admin" classic-scan on 10
+    else sudo -n "$admin" classic-scan off; fi
+}
+
 notif_line() { printf 'notif\tNotifications: %s\n' "$( [ -e "$muted" ] && echo muted || echo on)"; }
 
 toggle_notif() {
@@ -414,7 +446,7 @@ while :; do
                 resume "Resume" \
                 show "Show Android" \
                 sleep "Sleep: its memory ($(sleep_mb) MB) to swap, wake triggers leave it frozen" \
-                stop "Stop Android" | { cat; wake_line; notif_line; limits_line; } |
+                stop "Stop Android" | { cat; wake_line; classic_line; notif_line; limits_line; } |
                      menu "Waydroid: $st") ;;
         running)
             # Two Android properties to read first, a second or two.
@@ -432,6 +464,7 @@ while :; do
                 printf 'multi\tOne window per app (opened from Apps…): %s   (restarts Android)\n' "$(onoff "$multi")"
                 printf 'idle\tSleep when unused: %s   (restarts Android)\n' "$(onoff "$idle")"
                 wake_line
+                classic_line
                 notif_line
                 limits_line
                 gapps && printf 'google\tGoogle registration ID…\n'
@@ -451,6 +484,7 @@ while :; do
         multi) toggle_prop persist.waydroid.multi_windows ;;
         idle) toggle_prop persist.waydroid.suspend ;;
         notif) toggle_notif ;;
+        classic) toggle_classic ;;
         wake) wake_menu ;;
         limits) limits_menu ;;
         google) google_id ;;
