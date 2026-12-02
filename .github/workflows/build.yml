@@ -78,9 +78,9 @@ jobs:
             (curve Ed25519)
             (q #7D602902D3A2DBB83F8A0FB98602A754C5493B0B778C8D1DD4E0F41DE14DE34F#)))
           EOF
-          # ARM runners lack CAP_SYS_ADMIN for build namespace mounts, so disable
-          # the chroot/sandbox entirely (--disable-chroot is the current Guix flag;
-          # --no-sandbox was removed).
+          # The sandbox was disabled (--disable-chroot) when ARM runners
+          # seemed to lack CAP_SYS_ADMIN for its namespace mounts; that was the
+          # unprivileged, AppArmor-confined daemon.  It runs as root now, below.
           # guix-install.sh (Guix 1.5) runs the daemon as an unprivileged
           # guix-daemon user and creates no guixbuild group; builds run as
           # that user.  It also loads AppArmor profiles (guix-daemon,
@@ -114,14 +114,22 @@ jobs:
           # Ensure git-minimal (used by git-fetch builders) can read gitconfig.
           sudo touch /etc/gitconfig && sudo chmod 644 /etc/gitconfig
           sudo mkdir -p /etc/systemd/system/guix-daemon.service.d
-          # As root: the installer's daemon runs as the unprivileged user
-          # guix-daemon, and without a chroot it builds straight into the
-          # store.  When a derivation has some outputs already valid
-          # (substituted) and others missing, the rebuild then writes into a
-          # read-only valid output: glib's graft failed with "Permission
-          # denied" on etc/ld.so.cache in every run since 2026-11-29.  Root
-          # can overwrite it, as on a PC.
-          printf '[Service]\nUser=root\nGroup=root\nExecStart=\nExecStart=%s --disable-chroot "--substitute-urls=%s"\nEnvironment="LANG=en_US.utf8"\nPrivateTmp=no\nOOMPolicy=continue\nTasksMax=8192\n' \
+          # As root with build users and its sandbox, as on a PC.  The
+          # installer's daemon runs as the unprivileged user guix-daemon; with
+          # --disable-chroot it built straight into the store, and when a
+          # derivation had some outputs already valid (substituted) and others
+          # missing, the rebuild wrote into a read-only valid output: glib's
+          # graft failed with "Permission denied" on etc/ld.so.cache in every
+          # run since 2026-11-29.  The sandbox builds into fresh paths.  Root
+          # without build users is refused by downloads ("guix
+          # perform-download: refusing to run with elevated privileges").
+          getent group guixbuild >/dev/null || sudo groupadd --system guixbuild
+          for i in $(seq -w 1 10); do
+            id "guixbuilder$i" >/dev/null 2>&1 ||
+              sudo useradd -g guixbuild -G guixbuild -d /var/empty -s "$(command -v nologin)" \
+                -c "Guix build user $i" --system "guixbuilder$i"
+          done
+          printf '[Service]\nUser=root\nGroup=root\nExecStart=\nExecStart=%s --build-users-group=guixbuild "--substitute-urls=%s"\nEnvironment="LANG=en_US.utf8"\nPrivateTmp=no\nOOMPolicy=continue\nTasksMax=8192\n' \
             "$DAEMON" "$SUBS" \
             | sudo tee /etc/systemd/system/guix-daemon.service.d/ci.conf
           sudo systemctl daemon-reload
