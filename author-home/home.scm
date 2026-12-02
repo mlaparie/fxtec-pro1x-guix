@@ -6,10 +6,9 @@
 (use-modules (gnu)
              (gnu home services)          ; home-shell-profile-service-type
              (gnu home services shells)   ; home-fish-service-type
-             (guix gexp)                  ; with-parameters
-             (guix utils)                 ; %current-system
+             (guix gexp)
              (gnu packages game-development) ; love
-             (fxtec-pro1x home)           ; pro1x-home
+             (fxtec-pro1x home)           ; pro1x-home, foreign-package
              (fxtec-pro1x packages steam)); steam-pro1x(-launcher)
 
 ;; Extra profiles (~/.guix-extra-profiles/NAME/NAME), as on the PC's
@@ -57,9 +56,7 @@ StartupWMClass=blackthorn-launcher
   (program-file "steam"
                 #~(begin
                     (setenv "PRO1X_STEAM_CLIENT"
-                            #$(file-append (with-parameters ((%current-system
-                                                              "x86_64-linux"))
-                                             steam-pro1x)
+                            #$(file-append (foreign-package steam-pro1x "x86_64-linux")
                                            "/bin/steam"))
                     (apply execl #$(file-append steam-pro1x-launcher
                                                 "/bin/pro1x-steam")

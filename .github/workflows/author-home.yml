@@ -212,8 +212,12 @@ jobs:
           TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
           $TM system build -L modules author-home/config.scm
 
+      # Packages of other architectures (foreign-package in the port's home
+      # module, e.g. x86 Steam) need a PC: this ARM runner cannot build them.
       - name: Build the home
         if: always()
+        env:
+          PRO1X_HOME_NATIVE_ONLY: "1"
         run: |
           TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
           $TM home build -L modules author-home/home.scm
