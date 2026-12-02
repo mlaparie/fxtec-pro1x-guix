@@ -49,6 +49,7 @@
   #:use-module (gnu packages backup)        ; libarchive
   #:use-module (gnu packages base)
   #:use-module (gnu packages bash)
+  #:use-module (gnu packages gcc)
   #:use-module (gnu packages gl)
   #:use-module (gnu packages lua)
   #:use-module (gnu packages web)           ; jq
@@ -190,7 +191,11 @@ case $verb in
     run|waitforexitandrun) ;;
     *) exit 0 ;;
 esac
-unset LD_LIBRARY_PATH LD_PRELOAD
+unset LD_PRELOAD
+# glibc loads libgcc_s by name for pthread_exit, and Steam's container has
+# no ARM64 one: \"libgcc_s.so.1 must be installed for pthread_exit to work\",
+# then Wine's exception handling failed (Balatro, 2026-12-02).
+export LD_LIBRARY_PATH=~a/lib
 export WINEPREFIX=\"${STEAM_COMPAT_DATA_PATH:?}/pfx\" HODLL=\"${HODLL:-~a}\"
 ~a -p \"$WINEPREFIX\"
 ~a \"$@\" > \"$STEAM_COMPAT_DATA_PATH/hangover.log\" 2>&1
@@ -199,6 +204,7 @@ rc=$?
 exit $rc
 "
                         #$(file-append bash-minimal "/bin/sh")
+                        #$gcc:lib
                         #$hodll
                         #$(file-append coreutils "/bin/mkdir")
                         #$(file-append hangover "/bin/wine")
