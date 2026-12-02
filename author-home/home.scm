@@ -6,7 +6,11 @@
 (use-modules (gnu)
              (gnu home services)          ; home-shell-profile-service-type
              (gnu home services shells)   ; home-fish-service-type
-             (fxtec-pro1x home))          ; pro1x-home
+             (guix gexp)                  ; with-parameters
+             (guix utils)                 ; %current-system
+             (gnu packages game-development) ; love
+             (fxtec-pro1x home)           ; pro1x-home
+             (fxtec-pro1x packages steam)); steam-pro1x(-launcher)
 
 ;; Extra profiles (~/.guix-extra-profiles/NAME/NAME), as on the PC's
 ;; ~/.bash_profile: loaded from ~/.profile, which the login bash of the Sway
@@ -44,6 +48,53 @@ Categories=Game;
 StartupWMClass=blackthorn-launcher
 "))
 
+;; Steam on the GPU through the port's launcher (pro1x-steam: steam-pro1x,
+;; lighter FEX and window settings, FEX tuned per game by itself; its log:
+;; pro1x-steam --report).  After a Steam update in Guix, its container is
+;; built once with QEMU: sudo x86-emulator qemu, start Steam, then sudo
+;; x86-emulator fex.
+(define steam
+  (program-file "steam"
+                #~(begin
+                    (setenv "PRO1X_STEAM_CLIENT"
+                            #$(file-append (with-parameters ((%current-system
+                                                              "x86_64-linux"))
+                                             steam-pro1x)
+                                           "/bin/steam"))
+                    (apply execl #$(file-append steam-pro1x-launcher
+                                                "/bin/pro1x-steam")
+                           "pro1x-steam" (cdr (command-line))))))
+
+;; Balatro, bought on Steam, runs natively: its Balatro.exe is LÖVE plus a
+;; zip of the game, which Guix's LÖVE (ARM64) runs directly, without Steam
+;; (no achievements or cloud saves; saves in ~/.local/share/love/).  Very
+;; playable on this phone, unlike under Hangover (2026-12-02).
+(define balatro
+  (program-file "balatro"
+                #~(execl #$(file-append love "/bin/love") "love"
+                         "/home/user/.local/share/guix-sandbox-home/.local/share/Steam/steamapps/common/Balatro/Balatro.exe")))
+
+(define balatro-desktop
+  (mixed-text-file "balatro.desktop" "\
+[Desktop Entry]
+Name=Balatro
+Comment=Balatro from Steam, on native LÖVE
+Exec=" balatro "
+Type=Application
+Categories=Game;
+"))
+
+(define steam-desktop
+  (mixed-text-file "steam.desktop" "\
+[Desktop Entry]
+Name=Steam
+Comment=Steam on the Adreno GPU, through FEX
+Exec=" steam " %U
+Icon=steam
+Type=Application
+Categories=Game;
+"))
+
 ;; Guix Home for user: fish (config.fish is Guix Home's; your own settings
 ;; are in ~/.config/fish/config.local.fish, which it sources, and conf.d/,
 ;; functions/ as usual), and the extra profiles above.
@@ -67,13 +118,19 @@ StartupWMClass=blackthorn-launcher
                     (list (plain-file "config-local.fish" "\
 test -f ~/.config/fish/config.local.fish
 and source ~/.config/fish/config.local.fish
-")))))
+")
+                          (mixed-text-file "balatro.fish"
+                                           "alias balatro '" balatro "'\n")
+                          (mixed-text-file "steam.fish"
+                                           "alias steam '" steam "'\n")))))
          ;; The author's scripts (passfzf, remint).
          (simple-service 'scripts-path home-environment-variables-service-type
                          '(("PATH" . "$HOME/.local/bin/scripts:$PATH")))
          (simple-service 'blackthorn home-xdg-data-files-service-type
                          `(("applications/com.blackthorn.daoc.Launcher.desktop"
-                            ,blackthorn-desktop)))
+                            ,blackthorn-desktop)
+                           ("applications/steam.desktop" ,steam-desktop)
+                           ("applications/balatro.desktop" ,balatro-desktop)))
          (simple-service 'extra-profiles home-shell-profile-service-type
                          (list extra-profiles)))))
 
