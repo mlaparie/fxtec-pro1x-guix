@@ -44,7 +44,7 @@
   #:use-module (guix utils))
 
 (define-public wl-cast
-  (let ((commit "29bee3e9eaf9a25b39edef65d0cc4f3367c8018e")
+  (let ((commit "2c5cf6b2092d885149ac3f97ccc3ff322e323879")
         (revision "0"))
     (package
       (name "wl-cast")
@@ -57,7 +57,7 @@
                (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "12b2vd7qvkm2wc079vcqyichw4a18va3fc7q0br6frvmqvjj39p3"))))
+          (base32 "1aw83lll3lq05wsnp7wbpgsbd5lf53w2ikcf8azd5b1s8qrz7iax"))))
       (build-system gnu-build-system)
       (arguments
        (list
@@ -68,39 +68,6 @@
         #:phases
         #~(modify-phases %standard-phases
             (delete 'configure)
-            ;; wl-cast runs "sudo -n wl-cast-cert" with the path it finds,
-            ;; its own store path first, which the system's sudoers line
-            ;; (the profile's path) does not match: "sudo: a password is
-            ;; required", no HTTPS name, and the car fell back to the
-            ;; Tailscale Funnel link through the internet, where the video
-            ;; lagged and froze (2026-12-03).  The profile's path first.
-            (add-before 'install 'cert-from-profile
-              (lambda _
-                (substitute* "wl-cast"
-                  (("cert=\\$\\(command -v wl-cast-cert\\)")
-                   "cert=/run/current-system/profile/bin/wl-cast-cert; [ -x \"$cert\" ] || cert=$(command -v wl-cast-cert)"))))
-            ;; The redirect of the hotspot's 443 to the stream's 8443: the
-            ;; Pro1x's kernel has no NFT_REDIR ("Could not process rule: No
-            ;; such file or directory"), but NFT_NAT.  A dnat to the
-            ;; hotspot's own address (ap0 beside a Wi-Fi network, else
-            ;; wlan0) does the same; the name's address is not the phone's
-            ;; (2026-12-03).
-            (add-before 'install 'redirect-as-dnat
-              (lambda _
-                (substitute* "wl-cast-cert"
-                  (("^    nft delete table ip wl_cast 2>/dev/null [|][|] true" all)
-                   (string-append
-                    "    hotspot=$(for i in ap0 wlan0; do ip -4 -o addr show dev $i 2>/dev/null; done | awk '{ sub(\"/.*\", \"\", $4); print $4; exit }')\n"
-                    all))
-                  (("redirect to :8443")
-                   "dnat to $hotspot:8443"))
-                ;; The stream (the user) must reach tls/key.pem: with a root
-                ;; umask of 077, /var/lib/wl-cast was root-only, and the
-                ;; stream served its self-signed certificate, which the car
-                ;; refused (NET::ERR_CERT_AUTHORITY_INVALID, 2026-12-03).
-                (substitute* "wl-cast-cert"
-                  (("^    mkdir -p \"\\$dir\"" all)
-                   (string-append all "\n    chmod 755 \"${dir%/*}\" \"$dir\"")))))
             (add-after 'install 'wrap
               (lambda* (#:key inputs #:allow-other-keys)
                 (let* ((bin (string-append #$output "/bin"))
