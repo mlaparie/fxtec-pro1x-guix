@@ -68,6 +68,17 @@
         #:phases
         #~(modify-phases %standard-phases
             (delete 'configure)
+            ;; wl-cast runs "sudo -n wl-cast-cert" with the path it finds,
+            ;; its own store path first, which the system's sudoers line
+            ;; (the profile's path) does not match: "sudo: a password is
+            ;; required", no HTTPS name, and the car fell back to the
+            ;; Tailscale Funnel link through the internet, where the video
+            ;; lagged and froze (2026-12-03).  The profile's path first.
+            (add-before 'install 'cert-from-profile
+              (lambda _
+                (substitute* "wl-cast"
+                  (("cert=\\$\\(command -v wl-cast-cert\\)")
+                   "cert=/run/current-system/profile/bin/wl-cast-cert; [ -x \"$cert\" ] || cert=$(command -v wl-cast-cert)"))))
             (add-after 'install 'wrap
               (lambda* (#:key inputs #:allow-other-keys)
                 (let* ((bin (string-append #$output "/bin"))
