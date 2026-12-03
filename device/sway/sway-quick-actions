@@ -206,6 +206,7 @@ case "${1:-}" in
         # and a deploy's new tool would otherwise wait for the next one.
         case "$2" in
             tests) /run/current-system/profile/bin/pro1x-stream --tests ;;
+            waydroid-wake) /run/current-system/profile/bin/pro1x-waydroid wake ;;
             *) "/run/current-system/profile/bin/pro1x-$2" ;;
         esac
         rm -f "$PRO1X_TOOL_SOCK" "$rt/pro1x-quick-actions-sub.pid"
@@ -514,6 +515,7 @@ choice_info() {                 # choice_info LIST CHOICE
         bluetooth:classic)
             # Kept the same as pro1x-waydroid's (info classic).
             pro1x-waydroid info classic ;;
+        bluetooth:wake) pro1x-waydroid info wake ;;
         location:on|location:always|location:off)
             printf '%s\n' \
                 "On: the modem's satellite receiver runs while Android runs (and for Satellite), and Android apps get its fixes.  Indoors they keep the last position, its accuracy widening with its age." \
@@ -752,6 +754,10 @@ choose() {
                                ''|off) printf 'classic\tAndroid BT scans: BLE only\n' ;;
                                *) printf 'classic\tAndroid BT scans: all (%s min left)\n' "$m" ;;
                            esac
+                           # pro1x-waydroid's "Wake when…" list.
+                           n=$(grep -c . "${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake" 2>/dev/null)
+                           printf 'wake\tWake Android when…: %s\n' \
+                               "$( [ "${n:-0}" -gt 0 ] && echo "$n set" || echo none)"
                        fi
                    fi) ;;
         sim)
@@ -801,7 +807,7 @@ choose() {
         pvfocus='transform:[ {1} = powersave ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview'
     elif [ "$line" = bluetooth ]; then
         pvcmd="$self --choice-info $line {1}"
-        pvfocus='transform:[ {1} = classic ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview'
+        pvfocus='transform:case {1} in classic|wake) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
     elif [ "$line" = location ]; then
         pvcmd="$self --choice-info $line {1}"
         pvfocus='transform:case {1} in on|always|off) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
@@ -906,6 +912,10 @@ choose() {
                 if [ "$(sudo -n "$a" classic-scan status 2>/dev/null)" = off ]; then
                     sudo -n "$a" classic-scan on 10
                 else sudo -n "$a" classic-scan off; fi
+                choose bluetooth
+            elif [ "$pick" = wake ]; then
+                printf '\033[?2026l'
+                "$self" --tool waydroid-wake
                 choose bluetooth
             elif [ "$pick" = tool ]; then
                 # Its networks or devices need it on (author, 2026-11-02).

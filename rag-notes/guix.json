@@ -707,6 +707,14 @@
         "confidence": "confirmed (the eeprom RUN rule is the working precedent); untested (the nci_cmd rule not yet run)",
         "date": "2026-11-27",
         "source": "modules/fxtec-pro1x/services/hardware.scm pro1x-udev-rules; device/udev/60-pro1x.rules (rfkill netdev); device/kernel/patches/pro1x-nfc-replay.patch"
+      },
+      {
+        "title": "btmgmt does nothing with stdin at end of file; bluetoothctl takes 30 s with many known devices",
+        "general": "btmgmt (BlueZ 5.79) run with stdin from /dev/null (a daemon, sudo from a Sway exec) prints nothing and does not run the command; hold stdin open (< <(sleep 10)) and bound it with timeout. bluetoothctl loads every BlueZ device object first: query properties with dbus-send (org.freedesktop.DBus.Properties.Get, or one GetManagedObjects) instead.",
+        "instance": "Pro¹x, BlueZ 5.79, 2026-12-03: btmgmt info </dev/null: no output; with an open pipe: 38 ms. 1632 device objects (left by Android's scans through waydroid-bt-host): bluetoothctl show/info/devices Paired 30 s each; dbus-send Get 20 ms, GetManagedObjects + awk 1 s. pro1x-waydroid-wake's LE auto-connect add never ran from the daemon before this fix.",
+        "confidence": "confirmed (on the device)",
+        "date": "2026-12-03",
+        "source": "device/sway/pro1x-bt-autoconnect, device/sway/pro1x-waydroid-wake, device/sway/pro1x-waydroid"
       }
     ]
   }

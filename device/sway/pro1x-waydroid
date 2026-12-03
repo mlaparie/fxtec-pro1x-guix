@@ -105,6 +105,19 @@ if [ "${1:-}" = info ]; then
                 "All, for 10 minutes: Android also finds classic devices, e.g. to pair a headset and change its EQ in the maker's Android app.  Meanwhile it takes radio time from 2.4 GHz Wi-Fi, and can halve its bandwidth." \
                 "" \
                 "Devices already paired keep working either way." ;;
+        wake)
+            printf '%s\n' \
+                "Android, frozen when unused, is resumed while one of these holds:" \
+                "" \
+                "Bluetooth: the device is seen nearby (nothing connects), or connected.  E.g. a car with a phone key, a headset with its app." \
+                "" \
+                "Seen: a Bluetooth Low Energy device is heard in the phone's low-duty background scan; a classic one (a car's audio, a headset) is called once a minute while Android sleeps, up to 5 s of radio time taken from 2.4 GHz Wi-Fi." \
+                "" \
+                "Wi-Fi: the network is in range (seen in NetworkManager's own scans), or connected." \
+                "" \
+                "Charger: plugged in." \
+                "" \
+                "Enter turns a line on or off; Right chooses seen or connected.  Only paired devices and networks used before are listed.  A stopped Android is not started.  Checked every 15 s." ;;
     esac
     exit
 fi
@@ -324,6 +337,41 @@ wake_line() {
     printf 'wake\tWake when…: %s\n' "$( [ "${n:-0}" -gt 0 ] && echo "$n set" || echo none)"
 }
 
+# A Bluetooth device's name, by D-Bus (bluetoothctl takes 30 s here).
+bt_name() {
+    dbus-send --system --print-reply=literal --dest=org.bluez \
+            "/org/bluez/hci0/dev_$(echo "$1" | tr : _ | tr a-f A-F)" \
+            org.freedesktop.DBus.Properties.Get string:org.bluez.Device1 string:Name 2>/dev/null |
+        sed 's/^ *variant *//'
+}
+
+# Sets KIND ARG's mode, turning it on if it was not.
+wake_set_mode() {               # wake_set_mode KIND ARG seen|connected
+    local name line
+    wake_has "$1	$2" || wake_toggle "$1	$2" "$1	$2"
+    if [ "$1" = bt ]; then
+        name=$(awk -F'\t' -v a="$2" '$1 == "bt" && $2 == a { print $3; exit }' "$wake_conf")
+        [ -n "$name" ] || name=$(bt_name "$2")
+        line="bt	$2	$name	$3"
+    else line="wifi	$2	$3"; fi
+    awk -v k="$1	$2" -v l="$line" \
+        '($0 == k || index($0, k "\t") == 1) { print l; next } { print }' \
+        "$wake_conf" > "$wake_conf.new" && mv "$wake_conf.new" "$wake_conf"
+}
+
+# Right on a Bluetooth or Wi-Fi line: seen nearby or connected.
+wake_mode_menu() {              # wake_mode_menu KIND ARG LABEL
+    local pick seen
+    [ "$1" = bt ] && seen="seen nearby (it advertises; nothing connects)" ||
+        seen="network in range (in NetworkManager's scans)"
+    pick=$(printf 'seen\t%s\nconnected\tconnected\n' "$seen" |
+        fzf --bind='left:abort' --bind='right:accept' \
+            --delimiter='\t' --with-nth=2 --prompt="$3: wake when > " \
+            --layout=reverse-list --no-info --cycle --margin=1,2 --color=16,gutter:-1 |
+        cut -f1)
+    [ -n "$pick" ] && wake_set_mode "$1" "$2" "$pick"
+}
+
 # A trigger's key: charger, wifi<TAB>CONNECTION or bt<TAB>ADDRESS; its line
 # in the file may go on with a tab and more (a device's name).
 wake_has() {
@@ -341,28 +389,52 @@ wake_toggle() {                 # wake_toggle KEY [LINE]: removed, or LINE added
 
 mark() { wake_has "$1" && echo "●" || echo " "; }
 
-# Saved Wi-Fi connections and Bluetooth devices BlueZ knows (paired, or seen
-# recently; a car the Tesla app reached is among them), each on or off; the
-# ones on first, shown at once from the file (author, 2026-12-01); the
-# header says the others are coming (NetworkManager and BlueZ take a second
-# or two).  Tab
-# marks several lines; Enter turns each marked one on or off, or the current
-# one when none is marked.
+# Paired or bonded Bluetooth devices, as ADDRESS NAME lines, from one D-Bus
+# call: "bluetoothctl devices Paired" took 30 s here, with the 1600 devices
+# Android's scans leave in BlueZ (2026-12-03); this takes 1 s.
+bt_paired() {
+    dbus-send --system --print-reply --dest=org.bluez / \
+            org.freedesktop.DBus.ObjectManager.GetManagedObjects 2>/dev/null |
+        awk '
+            function flush() { if (addr != "" && ok) print addr, (name != "" ? name : addr) }
+            /^ *object path "\/org\/bluez\/hci[0-9]+\/dev_[0-9A-F_]+"$/ {
+                flush(); addr = name = ""; ok = 0; dev = 1; next
+            }
+            /^ *object path / { flush(); addr = name = ""; ok = 0; dev = 0; next }
+            !dev { next }
+            /^ *string "(Address|Name|Paired|Bonded)"$/ { key = $2; gsub(/"/, "", key); next }
+            key != "" && /variant/ {
+                v = $0; sub(/^ *variant +[a-z]+ /, "", v); gsub(/^"|"$/, "", v)
+                if (key == "Address") addr = v
+                else if (key == "Name") name = v
+                else if (v == "true") ok = 1
+                key = ""; next
+            }
+            END { flush() }'
+}
+
+# Wi-Fi connections NetworkManager has used and paired Bluetooth devices,
+# each on or off with its mode; the ones on first, shown at once from the
+# file (author, 2026-12-01); the header says the others are coming
+# (NetworkManager and BlueZ take a second or two).  Never-used networks and
+# unpaired devices stay out (author, 2026-12-03).  Tab marks several lines;
+# Enter turns each marked one on or off, or the current one when none is
+# marked; Right chooses the current line's mode.
 wake_lines() {
     # The ones on, at once, from the file (its lines carry the names).
     [ -r "$wake_conf" ] && awk -F'\t' '
         $1 == "charger" { print "charger\t\t● Charger plugged in" }
-        $1 == "wifi"    { print "wifi\t" $2 "\t● Wi-Fi: " $2 }
-        $1 == "bt"      { print "bt\t" $2 "\t● Bluetooth: " ($3 != "" ? $3 : $2) }' "$wake_conf"
+        $1 == "wifi"    { print "wifi\t" $2 "\t● Wi-Fi: " $2 " (" ($3 == "seen" ? "in range" : "connected") ")" }
+        $1 == "bt"      { print "bt\t" $2 "\t● Bluetooth: " ($3 != "" ? $3 : $2) " (" ($4 == "connected" ? "connected" : "seen nearby") ")" }' "$wake_conf"
     # Then the others, as NetworkManager and BlueZ answer.
     wake_has charger || printf 'charger\t\t  Charger plugged in\n'
-    nmcli -t -f NAME,TYPE connection show 2>/dev/null |
-        sed -n 's/:802-11-wireless$//p' | sed 's/\\:/:/g' |
+    nmcli -t -f TIMESTAMP,TYPE,NAME connection show 2>/dev/null |
+        awk -F: '$1 > 0 && $2 == "802-11-wireless" { sub(/^[^:]*:[^:]*:/, ""); print }' |
+        sed 's/\\:/:/g' |
         while IFS= read -r c; do
             wake_has "wifi	$c" || printf 'wifi\t%s\t  Wi-Fi: %s\n' "$c" "$c"
         done
-    bluetoothctl devices 2>/dev/null | sed -n 's/^Device //p' |
-        while read -r a n; do
+    bt_paired | while read -r a n; do
             wake_has "bt	$a" || printf 'bt\t%s\t  Bluetooth: %s\n' "$a" "$n"
         done
 }
@@ -370,27 +442,40 @@ wake_lines() {
 wake_menu() {
     while :; do
         choices=$({ printf 'back\t\t← back\n'; wake_lines; } |
-            fzf --listen="$sock" --bind='left:abort' --bind='right:accept' \
+            fzf --listen="$sock" --bind='left:abort' --expect=right \
                 --multi --bind='tab:toggle+down' \
                 --header='Assembling the list…' \
-                --bind='load:pos(2)+change-header(Tab marks several, Enter turns them on or off)' \
+                --bind='load:pos(2)+change-header(Tab marks several, Enter turns on or off, Right: seen or connected)' \
                 --delimiter='\t' --with-nth=3 --prompt="Wake a frozen Android when > " \
                 --layout=reverse-list --no-info --cycle --margin=1,2 \
                 --color=16,gutter:-1 \
-                --preview="printf '%s\n' 'Android, frozen when unused, is resumed while one of these holds: the phone is on that Wi-Fi network, the Bluetooth device is connected (while Android is frozen, the phone connects to it by itself when it comes in range, without scanning), or a charger is plugged in.' '' 'A stopped Android is not started.  Checked every 15 s.' | fmt -w 50" \
+                --preview="$0 info wake | fmt -w 50" \
                 --preview-window=right,50%,wrap,border-left)
         [ -n "$choices" ] || return
+        key=$(printf '%s\n' "$choices" | head -1)
+        choices=$(printf '%s\n' "$choices" | tail -n +2)
+        [ -n "$choices" ] || return
         printf '%s\n' "$choices" | grep -q '^back	' && return
+        if [ "$key" = right ]; then
+            IFS=$'\t' read -r kind arg label < <(printf '%s\n' "$choices" | head -1)
+            case "$kind" in
+                bt|wifi) wake_mode_menu "$kind" "$arg" "$(printf '%s' "$label" | sed 's/^[● ] *//; s/ (.*//')" ;;
+            esac
+            continue
+        fi
         printf '%s\n' "$choices" | while IFS=$'\t' read -r kind arg _; do
             case "$kind" in
                 charger) wake_toggle charger ;;
                 wifi) wake_toggle "wifi	$arg" ;;
                 bt) wake_toggle "bt	$arg" \
-                        "bt	$arg	$(bluetoothctl info "$arg" 2>/dev/null | sed -n 's/^\tName: //p')" ;;
+                        "bt	$arg	$(bt_name "$arg")" ;;
             esac
         done
     done
 }
+
+# The same list from quick actions' Bluetooth list.
+[ "${1:-}" = wake ] && { wake_menu; exit; }
 
 # Classic Bluetooth discovery for Android, on for a while (waydroid-bt-host;
 # pro1x-waydroid-admin classic-scan).  Also in quick actions' Bluetooth list.

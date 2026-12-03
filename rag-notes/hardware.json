@@ -733,6 +733,14 @@
     "confidence": "confirmed (mechanism read in the source, new unit test fails without the fix); inferred that the guest fragments these exact packets (no guest-side HCI log); not yet tested at the car",
     "date": "2026-12-01",
     "source": "/var/log/pro1x-bt-tests/session-20261130-175117 (bridge.txt, btmon.txt, logcat-bt.txt), guest/hal/soft_hci_att.cpp, soft_hci.cpp kOpLeReadBufferSize"
+   },
+   {
+    "title": "No LE advertising reports at all for minutes on WCN3990, even in an active scan",
+    "general": "Before debugging an LE presence feature, confirm the controller hears anything: count 'LE Advertising Report' in btmon during a scan with a known advertiser next to the phone.",
+    "instance": "Pro¹x WCN3990, linux-pro1x 7.3, 2026-12-03 23:30-00:10: one report-only (mgmt Add Device action 0) test saw the PC's advertisement (while a BlueZ discovery ran); afterwards 0 advertising reports in 12 s windows, with discovery on, background scan on and the PC advertising a metre away. dmesg shows occasional 'unknown advertising packet type: 0x05' earlier in the day, so reception worked at times. Cause not found.",
+    "confidence": "confirmed (btmon on the device); cause unknown",
+    "date": "2026-12-03",
+    "source": "btmon -t captures on the phone; device/sway/pro1x-bt-autoconnect"
    }
   ],
   "nfc": [

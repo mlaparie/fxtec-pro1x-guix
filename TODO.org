@@ -84,6 +84,19 @@ probe, watch GPIO 97 again.
 *** TODO [#B] Recover a dead TA instance (restart the loader, then pro1x-fpd) by itself
 *** TODO [#C] Match rate (moWerk: about one touch in three)
 ** Waydroid
+*** NEXT [#A] Waydroid wake: Bluetooth "seen nearby", per-trigger modes
+2026-12-03: each Bluetooth or Wi-Fi trigger is "seen" or "connected" (Right on its line);
+Bluetooth seen by default, Wi-Fi connected.  Only paired devices and networks used before are
+listed.  Also in quick actions' Bluetooth list.  LE devices: kernel report-only list, read
+from btmon -M; classic devices (the car's audio is one): paged once a minute while Android
+sleeps (l2ping, 5.2 s when absent).  Tested on the phone: ping (PC on and off), report-only
+add/remove, one LE "seen" of the PC; the daemon end to end not seen waking Android, because the
+controller then heard no advertisement at all (rag-notes hardware/bluetooth).  To do: the
+author tries it near the car; check LE reception (btmon) when it fails.  Found on the way:
+btmgmt did nothing from the daemon (stdin at end of file), so the old "connected" LE wake never
+listed a device; bluetoothctl takes 30 s with 1600 known devices (the automation example
+bluetooth-hotspot-stream still uses it, with a 5 s timeout: it can never see "connected").
+
 *** TODO [#A] Bluetooth in Waydroid (the Tesla app's phone key)
 2026-12-01: Test 4 of 2026-11-30 shows the flow up to the add-key message: scan, connection,
 whitelist query and session info all work; the 285-byte add-key write was lost in the guest HAL
