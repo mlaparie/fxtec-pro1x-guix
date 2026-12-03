@@ -77,10 +77,11 @@ while :; do
     map=$(shares)
     if [ -z "$map" ]; then sleep 60; continue; fi
     dirs=$(printf '%s\n' "$map" | cut -f1)
-    # PHONE-PATH lines, mapped to Android's paths as they come.
+    # PHONE-PATH lines, mapped to Android's paths as they come.  Without
+    # the lock's descriptor: a leftover inotifywait kept new instances out.
     # shellcheck disable=SC2086
     inotifywait -m -r -q -e close_write,moved_to,moved_from,delete,create \
-                --format '%e	%w%f' $dirs 2>/dev/null |
+                --format '%e	%w%f' $dirs 2>/dev/null 9>&- |
     while :; do
         if IFS=$'\t' read -r -t 1 ev path; then
             case "$ev" in *ISDIR*) continue ;; esac
