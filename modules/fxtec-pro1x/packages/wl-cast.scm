@@ -79,6 +79,15 @@
                 (substitute* "wl-cast"
                   (("cert=\\$\\(command -v wl-cast-cert\\)")
                    "cert=/run/current-system/profile/bin/wl-cast-cert; [ -x \"$cert\" ] || cert=$(command -v wl-cast-cert)"))))
+            ;; The redirect of the hotspot's 443 to the stream's 8443: the
+            ;; Pro1x's kernel has no NFT_REDIR ("Could not process rule: No
+            ;; such file or directory"), but NFT_NAT; a dnat to the same
+            ;; address does the same (2026-12-03).
+            (add-before 'install 'redirect-as-dnat
+              (lambda _
+                (substitute* "wl-cast-cert"
+                  (("redirect to :8443")
+                   "dnat to $1:8443"))))
             (add-after 'install 'wrap
               (lambda* (#:key inputs #:allow-other-keys)
                 (let* ((bin (string-append #$output "/bin"))
