@@ -20,7 +20,8 @@
  *
  * State: double tap tested on the phone (author, 2026-10-30); Esc written
  * 2026-10-30, not yet run.  Taps decided at the release (2026-11-21): built
- * on the PC only.
+ * on the PC only.  Touchpad double click and double tap and hold
+ * (2026-12-03): compiled only.
  */
 
 #include <dirent.h>
@@ -209,9 +210,12 @@ static int open_uinput(void)
  *              Super+t; kept in PAD_STATE until a reboot: every boot
  *              starts as a touchscreen, author 2026-11-01).
  * As a touchpad, the touchscreen is grabbed (EVIOCGRAB: no app gets the
- * touches) and moves the pointer; a tap is a click (right with Fn), once
- * TAP_MS pass without another touch; a touch within TAP_MS of a tap holds
- * the left button while the finger is down (tap and drag: a selection).
+ * touches) and moves the pointer; a tap (short, still) is a click, once
+ * TAP_MS pass without another touch.  A second touch within TAP_MS of a tap
+ * is either a second tap, then a double click, or, once it holds or moves
+ * (PAD_HOLD_MS, TAP_MOVE), a held button while the finger is down (double
+ * tap and hold: a drag, or a selection).  With Fn held, all of these use
+ * the right button (author, 2026-12-03).
  * With Super held, a touch holds the left button (Sway's
  * floating_modifier: a window drag), with Super and Fn the right one (a
  * resize); Super alone holds nothing (author).  A lock screen
@@ -224,6 +228,8 @@ static int open_uinput(void)
 #define POINTER_PRODUCT 0x5678
 #define TOUCHPAD_GAIN 1.5
 #define TAP_MS 250
+/* A second touch after a tap that lasts this long, still, is a hold. */
+#define PAD_HOLD_MS 200
 #ifndef KEYD
 #define KEYD "keyd"
 #endif
@@ -303,6 +309,9 @@ static int touch_fd = -1, pointer_fd = -1;
 static int pad, holding, grabbed, drag_button, fn, meta;
 static long tap_until;		/* a tap's click is due then; 0: none */
 static int tap_button;
+/* A touch begun within TAP_MS of a tap: a second tap or a drag, not known
+ * yet (the button of the first tap; 0: none). */
+static int second_button;
 
 static void set_grab(int want)
 {
@@ -471,6 +480,11 @@ int main(int argc, char **argv)
 
 			wait = left > 0 ? (int) left : 0;
 		}
+		if (second_button) {
+			long left = start_t + PAD_HOLD_MS - now_ms();
+
+			wait = left > 0 && (wait < 0 || left < wait) ? (int) left : 0;
+		}
 		if (poll(p, 4, wait) < 0) {
 			if (errno == EINTR)
 				continue;
@@ -482,6 +496,12 @@ int main(int argc, char **argv)
 			tap_until = 0;
 			pointer_button(pointer, tap_button, 1);
 			pointer_button(pointer, tap_button, 0);
+		}
+		/* The touch after a tap held still: a drag. */
+		if (second_button && was_down && now_ms() >= start_t + PAD_HOLD_MS) {
+			drag_button = second_button;
+			second_button = 0;
+			pointer_button(pointer, drag_button, 1);
 		}
 		if (p[0].revents & (POLLERR | POLLHUP)) {
 			fprintf(stderr, "pro1x-doubletap: touch device gone\n");
@@ -576,16 +596,26 @@ int main(int argc, char **argv)
 					/* Touchpad mode: not over a lock screen. */
 					if (pad && !holding)
 						set_grab(!locker_running());
-					/* Super, or a tap just before: the button held
-					 * while the finger is down. */
-					if (grabbed && (meta || tap_until)) {
+					/* Super: the button held while the finger is
+					 * down.  A tap just before: a second tap or a
+					 * drag, decided by what this touch does. */
+					if (grabbed && meta) {
 						tap_until = 0;
 						drag_start();
+					} else if (grabbed && tap_until) {
+						tap_until = 0;
+						second_button = tap_button;
 					}
 				} else if (!down && was_down) {	/* it ends */
 					double_tap(out, &last_down, &quiet_until, fingers,
 						   start_t, start_x, start_y, x, y, ymax);
-					if (drag_button)
+					if (second_button) {	/* a double tap */
+						pointer_button(pointer, second_button, 1);
+						pointer_button(pointer, second_button, 0);
+						pointer_button(pointer, second_button, 1);
+						pointer_button(pointer, second_button, 0);
+						second_button = 0;
+					} else if (drag_button)
 						drag_end();
 					else if (grabbed && now_ms() - start_t < 200 &&
 						 abs(x - start_x) < 60 && abs(y - start_y) < 60) {
@@ -594,6 +624,13 @@ int main(int argc, char **argv)
 					}
 				}
 				was_down = down;
+				/* The touch after a tap moved: a drag. */
+				if (second_button && down &&
+				    (abs(x - start_x) > TAP_MOVE || abs(y - start_y) > TAP_MOVE)) {
+					drag_button = second_button;
+					second_button = 0;
+					pointer_button(pointer, drag_button, 1);
+				}
 				if (grabbed && down && have_prev) {
 					px += (x - prev_x) * TOUCHPAD_GAIN;
 					py += (y - prev_y) * TOUCHPAD_GAIN;
