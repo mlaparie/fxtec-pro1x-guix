@@ -731,8 +731,8 @@ choose() {
                        if command -v pro1x-waydroid-admin >/dev/null; then
                            m=$(sudo -n /run/current-system/profile/bin/pro1x-waydroid-admin classic-scan status 2>/dev/null)
                            case "$m" in
-                               ''|off) printf 'classic\tAndroid finds classic devices: off\n' ;;
-                               *) printf 'classic\tAndroid finds classic devices: on (%s min left)\n' "$m" ;;
+                               ''|off) printf 'classic\tAndroid BT scans: BLE only\n' ;;
+                               *) printf 'classic\tAndroid BT scans: all (%s min left)\n' "$m" ;;
                            esac
                        fi
                    fi) ;;

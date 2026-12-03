@@ -100,9 +100,11 @@ if [ "${1:-}" = info ]; then
     case "${2:-}" in
         classic)
             printf '%s\n' \
-                "Off: Android's Bluetooth scans look for LE devices only (a car's phone key, most BLE gadgets).  Classic discovery shares the radio with Wi-Fi and takes most of its 2.4 GHz time: phone to PC, 37.6 Mbit/s with Bluetooth idle, about 31 with an LE scan, about 14 with classic discovery as well (2026-12-02)." \
+                "BLE only (default): Android finds Bluetooth Low Energy devices: a car's phone key, trackers, most gadgets." \
                 "" \
-                "On: Android also finds classic devices (headsets, through a vendor app) for 10 minutes, then it turns itself off.  Devices already paired keep working either way." ;;
+                "All, for 10 minutes: Android also finds classic devices, e.g. to pair a headset and change its EQ in the maker's Android app.  Meanwhile it takes radio time from 2.4 GHz Wi-Fi, and can halve its bandwidth." \
+                "" \
+                "Devices already paired keep working either way." ;;
     esac
     exit
 fi
@@ -396,8 +398,8 @@ classic_line() {
     local m
     m=$(sudo -n "$admin" classic-scan status 2>/dev/null)
     case "$m" in
-        ''|off) printf 'classic\tAndroid finds classic Bluetooth devices: off\n' ;;
-        *) printf 'classic\tAndroid finds classic Bluetooth devices: on (%s min left)\n' "$m" ;;
+        ''|off) printf 'classic\tAndroid BT scans: BLE only\n' ;;
+        *) printf 'classic\tAndroid BT scans: all (%s min left)\n' "$m" ;;
     esac
 }
 
