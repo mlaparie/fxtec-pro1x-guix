@@ -16,8 +16,8 @@
 # /run/pro1x-waydroid-share/TARGET).  Started at login (desktop.conf), one
 # per session; it waits while no share is mounted.
 #
-# State: scan_file and scan_volume tested on the phone (2026-12-03): a new
-# file listed by MediaStore right after.
+# State (2026-12-03, on the phone): a file added to ~/Pictures was listed by
+# MediaStore seconds later, and gone from it once deleted.
 
 rt="${XDG_RUNTIME_DIR:-/tmp}"
 lock="$rt/pro1x-waydroid-mediascan.lock"
@@ -39,10 +39,16 @@ shares() {
              t = $2; sub("^/run/pro1x-waydroid-share/", "", t); print $1 "\t" t }' /proc/mounts
 }
 
-# waydroid shell needs root: pro1x-waydroid-admin, allowed by sudo.
+# waydroid shell needs root: pro1x-waydroid-admin, allowed by sudo.  Its
+# stdin from /dev/null: waydroid shell reads it, and ate inotifywait's
+# events and the queue's next paths.
 admin=/run/current-system/profile/bin/pro1x-waydroid-admin
-scan() { timeout 20 sudo -n "$admin" media-scan "$1" >/dev/null 2>&1; }      # scan ANDROID-PATH
-scan_all() { timeout 120 sudo -n "$admin" media-scan all >/dev/null 2>&1; }
+scan() {                        # scan ANDROID-PATH
+    timeout 20 sudo -n "$admin" media-scan "$1" </dev/null >/dev/null 2>&1
+}
+scan_all() {
+    timeout 120 sudo -n "$admin" media-scan all </dev/null >/dev/null 2>&1
+}
 
 # The queued paths scanned, or kept for one full scan while Android sleeps.
 flush() {
