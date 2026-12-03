@@ -1944,7 +1944,7 @@ window opened by a sway key binding.")
                         #:recursive? #t))
     (build-system copy-build-system)
     (inputs (list bash certbot chafa coreutils curl evtest ffmpeg font-dejavu foot fzf gawk grep
-                  grim guile-3.0 imagemagick iw jq libnotify lisgd nftables procps
+                  grim guile-3.0 imagemagick inotify-tools iw jq libnotify lisgd nftables procps
                   python python-evdev
                   mobile-broadband-provider-info qrencode sed slurp swayidle
                   openssl tzdata wl-clipboard wl-mirror wtype
@@ -2011,6 +2011,7 @@ window opened by a sway key binding.")
           ("pro1x-fingerprint" "bin/")
           ("pro1x-waydroid" "bin/")
           ("pro1x-waydroid-wake" "bin/")
+          ("pro1x-waydroid-mediascan" "bin/")
           ("pro1x-waydroid-admin" "bin/")
           ("pro1x-waydroid-limits" "bin/")
           ("pro1x-blank-led" "bin/")
@@ -2212,6 +2213,14 @@ window opened by a sway key binding.")
                    "pro1x-power-button" "pro1x-camera-button" "pro1x-open"
                    "pro1x-osk" "pro1x-alarm-watch" "pro1x-waydroid"
                    "pro1x-waydroid-wake" "pro1x-automations"))
+                ;; inotifywait, for the shared folders' changes.
+                (let ((ms (string-append #$output "/bin/pro1x-waydroid-mediascan")))
+                  (chmod ms #o755)
+                  (wrap-program ms
+                    `("PATH" ":" prefix
+                      ,(map (lambda (p)
+                              (string-append (assoc-ref inputs p) "/bin"))
+                            '("coreutils" "gawk" "inotify-tools")))))
                 ;; Run by sudo; it sets its own PATH (the system profile's
                 ;; waydroid, btmon, bluetoothctl).
                 (chmod (string-append #$output "/bin/pro1x-bt-log") #o755)

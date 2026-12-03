@@ -15,6 +15,10 @@
 #                        LE only otherwise, which leaves Wi-Fi its 2.4 GHz
 #                        time (waydroid-bt-host reads the file below);
 #                        status prints the minutes left, or off
+#   media-scan PATH|all  have Android's media index scan PATH (a path
+#                        under /sdcard: a new, changed or deleted file of
+#                        a shared folder), or its whole storage
+#                        (pro1x-waydroid-mediascan)
 #
 # State: not yet run on the phone.
 
@@ -53,5 +57,17 @@ case "${1:-}" in
                 if [ "$left" -gt 0 ]; then echo $(( (left + 59) / 60 )); else echo off; fi ;;
             *) echo "classic-scan on [MINUTES], off or status" >&2; exit 2 ;;
         esac ;;
-    *) echo "usage: pro1x-waydroid-admin init VANILLA|GAPPS, upgrade, android-id, reclaim, or classic-scan" >&2; exit 2 ;;
+    media-scan)
+        case "${2:-}" in
+            all) exec "$waydroid" shell -- content call --uri content://media \
+                     --method scan_volume --arg external_primary ;;
+            /sdcard/*)
+                # Not out of the storage.  waydroid shell passes it as one
+                # argument (spaces kept, no shell in between).
+                case "$2" in *..*) echo "media-scan: bad path" >&2; exit 2 ;; esac
+                exec "$waydroid" shell -- content call --uri content://media \
+                     --method scan_file --arg "$2" ;;
+            *) echo "media-scan /sdcard/PATH or all" >&2; exit 2 ;;
+        esac ;;
+    *) echo "usage: pro1x-waydroid-admin init VANILLA|GAPPS, upgrade, android-id, reclaim, classic-scan or media-scan" >&2; exit 2 ;;
 esac
