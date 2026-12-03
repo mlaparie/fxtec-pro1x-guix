@@ -2032,6 +2032,7 @@ window opened by a sway key binding.")
           ("pro1x-sov" "bin/")
           ("pro1x-osk" "bin/")
           ("pro1x-virtual-screen" "bin/")
+          ("pro1x-screen-rescue" "bin/")
           ("pro1x-bt-log" "bin/")
           ("pro1x-bt-autoconnect" "bin/")
           ("pro1x-automations" "bin/")
@@ -2225,6 +2226,16 @@ window opened by a sway key binding.")
                        ,@(map (lambda (p)
                                 (string-append (assoc-ref inputs p) "/bin"))
                               '("coreutils" "grep" "jq" "wl-mirror"))))))
+                ;; Stops streams, removes mirrors (pgrep) and headless
+                ;; outputs (jq); swaymsg and wl-cast from the session.
+                (let ((sr (string-append #$output "/bin/pro1x-screen-rescue")))
+                  (chmod sr #o755)
+                  (wrap-program sr
+                    `("PATH" ":" prefix
+                      (,(string-append #$output "/bin")
+                       ,@(map (lambda (p)
+                                (string-append (assoc-ref inputs p) "/bin"))
+                              '("coreutils" "jq" "libnotify" "procps"))))))
                 (let ((pa (string-append #$output "/bin/pro1x-portrait-apps")))
                   (chmod pa #o755)
                   (wrap-program pa
