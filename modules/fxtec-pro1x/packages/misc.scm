@@ -2319,11 +2319,14 @@ window opened by a sway key binding.")
                                 "swayidle"))))))
                 (let ((mako (string-append #$output "/bin/pro1x-mako")))
                   (chmod mako #o755)
-                  ;; sway-notifications for on-notify; mako from the system.
+                  ;; sway-notifications for on-notify; mako from the system;
+                  ;; pgrep and grep to replace a mako without its config.
                   (wrap-program mako
                     `("PATH" ":" prefix
                       (,(string-append #$output "/bin")
-                       ,(string-append (assoc-ref inputs "coreutils") "/bin")))))
+                       ,@(map (lambda (p)
+                                (string-append (assoc-ref inputs p) "/bin"))
+                              '("coreutils" "grep" "procps"))))))
                 ;; Its wake: jq, pgrep, pro1x-dim and pro1x-power-key.
                 (let ((o (string-append #$output "/bin/pro1x-osk-slider")))
                   (chmod o #o755)
