@@ -44,7 +44,7 @@
   #:use-module (guix utils))
 
 (define-public wl-cast
-  (let ((commit "2c5cf6b2092d885149ac3f97ccc3ff322e323879")
+  (let ((commit "e116616b48e704d5c2ae72c76288ab9327c63732")
         (revision "0"))
     (package
       (name "wl-cast")
@@ -57,7 +57,7 @@
                (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "1aw83lll3lq05wsnp7wbpgsbd5lf53w2ikcf8azd5b1s8qrz7iax"))))
+          (base32 "18f88z7sj4v2qg2srdjigzj244gin7myx92qbhvvn9xz1qmggjai"))))
       (build-system gnu-build-system)
       (arguments
        (list
