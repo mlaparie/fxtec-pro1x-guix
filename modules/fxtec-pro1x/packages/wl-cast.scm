@@ -93,7 +93,14 @@
                     "    hotspot=$(for i in ap0 wlan0; do ip -4 -o addr show dev $i 2>/dev/null; done | awk '{ sub(\"/.*\", \"\", $4); print $4; exit }')\n"
                     all))
                   (("redirect to :8443")
-                   "dnat to $hotspot:8443"))))
+                   "dnat to $hotspot:8443"))
+                ;; The stream (the user) must reach tls/key.pem: with a root
+                ;; umask of 077, /var/lib/wl-cast was root-only, and the
+                ;; stream served its self-signed certificate, which the car
+                ;; refused (NET::ERR_CERT_AUTHORITY_INVALID, 2026-12-03).
+                (substitute* "wl-cast-cert"
+                  (("^    mkdir -p \"\\$dir\"" all)
+                   (string-append all "\n    chmod 755 \"${dir%/*}\" \"$dir\"")))))
             (add-after 'install 'wrap
               (lambda* (#:key inputs #:allow-other-keys)
                 (let* ((bin (string-append #$output "/bin"))
