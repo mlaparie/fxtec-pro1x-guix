@@ -81,13 +81,19 @@
                    "cert=/run/current-system/profile/bin/wl-cast-cert; [ -x \"$cert\" ] || cert=$(command -v wl-cast-cert)"))))
             ;; The redirect of the hotspot's 443 to the stream's 8443: the
             ;; Pro1x's kernel has no NFT_REDIR ("Could not process rule: No
-            ;; such file or directory"), but NFT_NAT; a dnat to the same
-            ;; address does the same (2026-12-03).
+            ;; such file or directory"), but NFT_NAT.  A dnat to the
+            ;; hotspot's own address (ap0 beside a Wi-Fi network, else
+            ;; wlan0) does the same; the name's address is not the phone's
+            ;; (2026-12-03).
             (add-before 'install 'redirect-as-dnat
               (lambda _
                 (substitute* "wl-cast-cert"
+                  (("^    nft delete table ip wl_cast 2>/dev/null [|][|] true" all)
+                   (string-append
+                    "    hotspot=$(for i in ap0 wlan0; do ip -4 -o addr show dev $i 2>/dev/null; done | awk '{ sub(\"/.*\", \"\", $4); print $4; exit }')\n"
+                    all))
                   (("redirect to :8443")
-                   "dnat to $1:8443"))))
+                   "dnat to $hotspot:8443"))))
             (add-after 'install 'wrap
               (lambda* (#:key inputs #:allow-other-keys)
                 (let* ((bin (string-append #$output "/bin"))
@@ -131,6 +137,9 @@
                               (wrap-program (string-append bin "/" f)
                                 `("PATH" ":" prefix
                                   ,(cons* (string-append (assoc-ref inputs "nftables")
+                                                         "/sbin")
+                                          ;; ip, for the hotspot's address.
+                                          (string-append (assoc-ref inputs "iproute2")
                                                          "/sbin")
                                           (in "/bin" '("certbot" "curl" "openssl"
                                                        "coreutils" "gawk" "grep"
