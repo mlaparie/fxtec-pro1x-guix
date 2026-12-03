@@ -36,6 +36,10 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     # A stream viewer waiting for approval (pro1x-stream-webrtc): a touch
     # allows it, where mako's default touch would dismiss (refuse).
     printf '\n[app-name="Stream"]\non-touch=invoke-default-action\non-button-left=invoke-default-action\n'
+    # A notification with neither summary nor body (Android's group
+    # summaries, through Waydroid) drew as a thin empty box beside the real
+    # one (author, 2026-12-03): hidden, and pro1x-notify dismisses it.
+    printf '\n[summary="" body=""]\ninvisible=1\n'
     # mako matches desktop entries whole: one section per Waydroid app.
     if [ -e "$muted" ]; then
         for f in "$apps"/waydroid.*.desktop; do
