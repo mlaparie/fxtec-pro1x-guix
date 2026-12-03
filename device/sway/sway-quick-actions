@@ -514,6 +514,15 @@ choice_info() {                 # choice_info LIST CHOICE
         bluetooth:classic)
             # Kept the same as pro1x-waydroid's (info classic).
             pro1x-waydroid info classic ;;
+        location:on|location:always|location:off)
+            printf '%s\n' \
+                "On: the modem's satellite receiver runs while Android runs (and for Satellite), and Android apps get its fixes.  Indoors they keep the last position, its accuracy widening with its age." \
+                "" \
+                "Always: the receiver searches all the time, Android running or not, so a fix is taken whenever the sky allows (by a window, outdoors) and kept for later.  Costs battery: the receiver stays powered." \
+                "" \
+                "Off: no satellites, no position for Android." \
+                "" \
+                "Now: $(location_now)." ;;
         x86:*)
             printf '%s\n' \
                 "Which emulator runs x86 programs (32 and 64-bit), for the whole phone." \
@@ -762,7 +771,7 @@ choose() {
             # (author, 2026-11-19).
             title=location
             cur=$(location_now)
-            opts=$(printf 'on\ton\noff\toff\nsatellite\topen Satellite (turns location on)\n'
+            opts=$(printf 'on\ton\nalways\talways (satellites searched all the time)\noff\toff\nsatellite\topen Satellite (turns location on)\n'
                    printf 'agps\tA-GPS: %s (satellite orbits fetched online: a fix in seconds)\n' \
                           "$(cat "$statedir/agps" 2>/dev/null || echo on)") ;;
         rotation)
@@ -793,6 +802,9 @@ choose() {
     elif [ "$line" = bluetooth ]; then
         pvcmd="$self --choice-info $line {1}"
         pvfocus='transform:[ {1} = classic ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview'
+    elif [ "$line" = location ]; then
+        pvcmd="$self --choice-info $line {1}"
+        pvfocus='transform:case {1} in on|always|off) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
     elif [ "$line" = x86 ]; then
         pvcmd="$self --choice-info $line {1}"
         pvfocus='transform:[ {1} = back ] && echo hide-preview || echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview"'
@@ -875,7 +887,7 @@ choose() {
                 fi
                 choose location
             elif [ "$pick" = satellite ]; then
-                [ "$(location_now)" = on ] || toggle_to location on
+                [ "$(location_now)" != off ] || toggle_to location on
                 qs_hide
                 swaymsg exec "pro1x-open satellite" >/dev/null
             else confirm location "$(dim "$pick")" toggle_to location "$pick"; fi ;;
@@ -1696,7 +1708,9 @@ set_to() {
             mkdir -p "$statedir"
             echo "$2" > "$statedir/location"
             # On: whoever needs the GPS turns it on (Satellite, Android's
-            # watcher); off: now, for all.
+            # watcher); always: the watcher keeps it on (pro1x-waydroid-bt),
+            # with A-GPS's orbits now; off: now, for all.
+            [ "$2" = always ] && { setsid pro1x-agps >/dev/null 2>&1 </dev/null & }
             [ "$2" = off ] &&
                 { mmcli -m any --location-disable-gps-raw \
                         --location-disable-gps-nmea >/dev/null 2>&1 & } ;;
@@ -1814,7 +1828,7 @@ act() {                         # Enter
             esac ;;
         *)
             case "$(shown_value "$1")" in
-                on*|shown*|touchpad*) want=off ;;
+                on*|always*|shown*|touchpad*) want=off ;;
                 *) want=on ;;
             esac
             case "$1:$want" in
