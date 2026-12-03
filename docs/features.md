@@ -71,7 +71,8 @@ suspend, deep sleep, charging (it goes above the charge limit).
   notifications with a preview, camera, lock, charge limit, word completion,
   keyboard layout; Right on Wi-Fi or Bluetooth opens a picker (nmcli-fzf,
   bluetuith).  A change shows on its line at once, and "failed" in red if it
-  did not work.
+  did not work.  "Edit this list" (or Ctrl-E) shows, hides and reorders its lines, kept in
+  ~/.config/pro1x/quick-actions.
 - App launcher (Super+m): after the app, the workspace to open it on, the
   current one first, so Enter or power twice opens it here.
 - The bottom swipe keeps the focused window focused.
