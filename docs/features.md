@@ -53,8 +53,11 @@ suspend, deep sleep, charging (it goes above the charge limit).
   gives (mW, %/h, hours left) and where it goes: CPU time and wakeups per
   process with an estimated share of the drain, CPU clocks and deep idle,
   GPU, display, Wi-Fi, Bluetooth, modem, DSPs, hot interrupts, wakeup
-  sources, the busiest D-Bus callers.  A 10 min log in the background
-  measures the idle drain with the phone locked.
+  sources, the busiest D-Bus callers.  A 10 min report in the background
+  measures the idle drain with the phone locked.  A logger (one bash
+  process, no commands) notes the battery, the screen and the CPU load at
+  a chosen interval for days, and a terminal plot shows the drain and the
+  battery over time with the average drain screen off and on.
 - Notification LED: blue for messages, purple for missed calls, white
   for the terminal bell (config.scm); breathing yellow
   while charging, green when full or held, red blip on low battery.

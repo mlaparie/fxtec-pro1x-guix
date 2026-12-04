@@ -2257,15 +2257,15 @@ window opened by a sway key binding.")
                    "pro1x-power-button" "pro1x-camera-button" "pro1x-open"
                    "pro1x-osk" "pro1x-alarm-watch" "pro1x-waydroid"
                    "pro1x-waydroid-wake" "pro1x-automations"))
-                ;; gawk for the snapshots; iw, bluetoothctl and mmcli from
-                ;; the system profile.
+                ;; gawk for the snapshots and the plot, curl for its redraws;
+                ;; iw, bluetoothctl and mmcli from the system profile.
                 (let ((power (string-append #$output "/bin/pro1x-power")))
                   (chmod power #o755)
                   (wrap-program power
                     `("PATH" ":" prefix
                       ,(map (lambda (p)
                               (string-append (assoc-ref inputs p) "/bin"))
-                            '("coreutils" "fzf" "gawk" "grep" "procps" "sed")))))
+                            '("coreutils" "curl" "fzf" "gawk" "grep" "procps" "sed")))))
                 ;; Run by sudo; it sets its own PATH (dbus-monitor, dbus-send).
                 (chmod (string-append #$output "/bin/pro1x-power-admin") #o755)
                 ;; inotifywait, for the shared folders' changes.

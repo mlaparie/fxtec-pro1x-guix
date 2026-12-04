@@ -123,9 +123,13 @@ of the power key is its Enter, a long one closes it.  In quick actions:
   and CPU mode's choices bpytop, each in its own window;
 - Power use measures the battery drain for 10 s, 30 s or 2 min and lists
   what draws it (processes, CPU, GPU, radios, interrupts, wakeups, D-Bus);
-  "Log 10 min in the background" then locking the phone measures the idle
-  drain, read later under Logs (`~/.local/state/pro1x/power-*.log`).
-  Unplug first: on USB the battery current is zero;
+  "Measure 10 min, locked" then locking the phone measures the idle drain,
+  read later under Reports (`~/.local/state/pro1x/power-*.log`).  The
+  Logger writes the battery, the screen and the CPU load every 30 s (or 10 s
+  to 5 min) to `~/.local/state/pro1x/power.tsv` until stopped, through
+  reboots; Plot draws the drain and the battery over the last hours or days
+  with the average drain screen off and on.  Each line in the menu explains
+  itself in the right pane.  Unplug first: on USB the battery current is zero;
 - Automations lists your own scripts in `~/.config/pro1x/automations`,
   which run in the background while they are on and start at login:
   Enter turns one on or off, C-e edits it with `$EDITOR`, "Add a new

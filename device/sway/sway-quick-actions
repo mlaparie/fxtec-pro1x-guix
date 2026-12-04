@@ -208,6 +208,7 @@ case "${1:-}" in
         case "$2" in
             tests) /run/current-system/profile/bin/pro1x-stream --tests ;;
             waydroid-wake) /run/current-system/profile/bin/pro1x-waydroid wake ;;
+            energy) /run/current-system/profile/bin/pro1x-power ;;
             *) "/run/current-system/profile/bin/pro1x-$2" ;;
         esac
         rm -f "$PRO1X_TOOL_SOCK" "$rt/pro1x-quick-actions-sub.pid"
