@@ -38,6 +38,9 @@ Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, se
 [[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user; cancelled 2026-12-04, encryption mandatory).
 
 * State on the phone
+- 2026-12-04 evening: generation 355 (=main= dbcbddd plus other sessions' work, deployed over
+  Tailscale), same kernel; userspace only (Power use: the quick actions entry, the logger, the
+  plot).  The Power use logger runs at 30 s since 17:11; the Android cost phases run overnight.
 - 2026-12-01: generation 301 (=main= ca1c134, deployed from the PC over Tailscale), same
   kernel as 300; userspace only (quick actions show the Wi-Fi band).  The home connection had
   a hand-set 2.4 GHz band lock (=bg=), removed; the 5 GHz BSS of the same network reads
@@ -381,6 +384,13 @@ the spoofed read-only properties stay in memory until Waydroid restarts.  Side f
 cannot kill process groups); see rag-notes.
 *** NEXT [#B] Measure Android's cost: running, frozen, off (CPU, battery current)
 2026-12-04: approved by the author, one night; run the night of 2026-12-04.
+2026-12-04 21:33: running on the phone (=/tmp/android-phases.sh=, detached as the user):
+Android was off when found (the profile switch of the same evening), so the phases are off
+(75 min), started and running (75 min), frozen (75 min), then stopped again; marks with the
+container's cpu.stat, the host's waydroid processes' ticks and the battery in
+=~/.local/state/pro1x/power-phases.log=, the drain in the Power use logger's
+=power.tsv= (30 s).  Caffeine on since 11:58 (the author asked), so the panel stays lit:
+the phases compare Android's states, not a sleeping phone.  Results in rag-notes hardware.
 *** TODO [#C] Freeze when no Android window is shown
 Only if the measurement shows it is worth it.  Android's own "Sleep when unused"
 (=persist.waydroid.suspend=) freezes it already, after its screen timeout.  Start at
@@ -767,6 +777,13 @@ first runs logged (pro1x-steam --report).
 *** WAIT [#B] Steam: test the Hangover compatibility tool with a Windows game
 steam-hangover is deployed (605a559); not yet run with a game.
 ** Sway session
+*** DONE [#B] Quick actions, Power use: opens again; a logger, one two-curve plot, hints (2026-12-04)
+Enter ran =pro1x-energy= (the line's key, not the tool's name): fixed in =--tool=.  The logger
+(=pro1x-power --watch=) is one bash process without a command per sample, 0.05 % of a core at
+30 s, started from the menu and again at login while on; the plot draws the drain (mW) and the
+battery (%) as two coloured curves on their own scales from =~/.local/state/pro1x/power.tsv=,
+redrawn at the logger's interval; each menu line has a hint in the right pane.  Generations
+351-355, opened on the phone through =sway-quick-actions --tool energy=.  Logging since 17:11.
 *** DONE [#B] Bar without a process per refresh; GPU half awake on a static screen (2026-12-04)
 bc1418d: the port's bar blocks are persistent pro1x-status loops; native blocks
 every 5 s, the clock on the minute.  Measured on the phone: i3status-rs with
