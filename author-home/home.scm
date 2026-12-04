@@ -104,7 +104,7 @@ Categories=Game;
     (list "python" "mosh" "vlc" "font-nerd-symbols" "claude-code"
           "gnupg" "pinentry" "password-store" "pass-tomb" "tomb" "fd"
           "remind" "ncurses" "libnotify" "inxi" "neofetch"
-          "nyxt" "imv" "macchanger" "rsync" "glances"
+          "nyxt" "imv" "macchanger" "glances"
           ;; Moonlight host, from the private channel (mlaparie packages
           ;; sunshine); its settings are in ~/.config/sunshine/.
           "sunshine"))
