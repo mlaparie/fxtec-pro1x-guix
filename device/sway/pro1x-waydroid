@@ -471,7 +471,12 @@ wake_busy_next() {              # off -> 1 -> 5 -> off
 }
 
 wake_lines() {
-    # The ones on, at once, from the file (its lines carry the names).
+    # First the condition on all the Bluetooth checks, then the triggers.
+    case "$(wake_busy)" in
+        off) printf 'busy\t\t  Busy-network pause: off\n' ;;
+        *) printf 'busy\t\t● Busy-network pause: %s Mbit/s\n' "$(wake_busy)" ;;
+    esac
+    # The triggers on, at once, from the file (its lines carry the names).
     [ -r "$wake_conf" ] && awk -F'\t' '
         $1 == "charger" { print "charger\t\t● Charger plugged in" }
         $1 == "wifi"    { print "wifi\t" $2 "\t● Wi-Fi: " $2 " (" ($3 == "seen" ? "in range" : "connected") ")" }
@@ -487,11 +492,6 @@ wake_lines() {
     bt_paired | while read -r a n; do
             wake_has "bt	$a" || printf 'bt\t%s\t  Bluetooth: %s\n' "$a" "$n"
         done
-    # One setting for all the Bluetooth checks, after the triggers.
-    case "$(wake_busy)" in
-        off) printf 'busy\t\t  Busy-network pause: off\n' ;;
-        *) printf 'busy\t\t● Busy-network pause: %s Mbit/s\n' "$(wake_busy)" ;;
-    esac
 }
 
 wake_menu() {
