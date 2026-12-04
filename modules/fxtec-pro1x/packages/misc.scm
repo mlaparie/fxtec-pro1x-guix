@@ -1292,6 +1292,45 @@ sends a power-key press when it sees two quick taps close together.")
     (license license:agpl3+)))
 
 ;;; ---------------------------------------------------------------------------
+;;; pro1x-vibrate — buzz the motor straight through its input device
+;;; For system services, with no session and no feedbackd: the charge-limit
+;;; service's buzz when a charger is plugged in, under
+;;; Sway and Phosh alike.  Source: device/input/pro1x-vibrate.c.
+;;; ---------------------------------------------------------------------------
+(define-public pro1x-vibrate
+  (package
+    (name "pro1x-vibrate")
+    (version "0.1")
+    (source (local-file (repository-file "device/input/pro1x-vibrate.c")
+                        "pro1x-vibrate.c"))
+    (build-system trivial-build-system)
+    (native-inputs
+     (list (@ (gnu packages commencement) gcc-toolchain)
+           linux-libre-headers))
+    (arguments
+     (list
+      #:modules '((guix build utils))
+      #:builder
+      #~(begin
+          (use-modules (guix build utils))
+          (let ((bin (string-append #$output "/bin")))
+            (mkdir-p bin)
+            (setenv "PATH"
+                    (string-append #$(this-package-native-input "gcc-toolchain")
+                                   "/bin"))
+            (invoke "gcc" "-O2" "-Wall" "-o"
+                    (string-append bin "/pro1x-vibrate") #$source
+                    (string-append
+                     "-I" #$(this-package-native-input "linux-libre-headers")
+                     "/include"))))))
+    (home-page "https://git.sr.ht/~mlaparie/fxtec-pro1x-guix")
+    (synopsis "Vibrate the F(x)tec Pro1X with a pattern")
+    (description
+     "pro1x-vibrate plays a pattern of buzzes on the first force-feedback
+input device that can rumble, without a feedback daemon.")
+    (license license:agpl3+)))
+
+;;; ---------------------------------------------------------------------------
 ;;; gtklock-virtkb-module — an on-screen keyboard inside gtklock
 ;;; Sway's lock screen hides every other surface, stevia included, so the
 ;;; phone could not be unlocked with the keyboard closed (author).  This

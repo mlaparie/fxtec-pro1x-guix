@@ -47,6 +47,8 @@ suspend, deep sleep, charging (it goes above the charge limit).
 - Dim, blank and lock after idle (150 s, 180 s, +2 min; config.scm).
 - Light or dark apps and shell from Phosh's dark style, in Phosh and Sway.
 - Charge limit (85/80 %) set in config.scm; quick actions override it until reboot.
+- Plugging a charger vibrates once when it charges, twice when the charge limit
+  holds it off (awake, panel on or off; Sway and Phosh).
 - Notification LED: blue for messages, purple for missed calls, white
   for the terminal bell (config.scm); breathing yellow
   while charging, green when full or held, red blip on low battery.
