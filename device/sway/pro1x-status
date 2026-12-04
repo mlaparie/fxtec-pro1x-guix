@@ -219,11 +219,11 @@ mobile_loop() {
 case "${1:-}" in
     watch)
         case "${2:-}" in
-            temp) loop temp 5 ;;
+            temp) loop temp 3 ;;
             bright) loop bright 2 ;;
             bt) loop bt 2 ;;
             stream) loop stream 2 ;;
-            hotspot) loop hotspot 5 ;;
+            hotspot) loop hotspot 3 ;;
             mobile) mobile_loop ;;
             *) echo "usage: pro1x-status watch temp|bright|bt|stream|hotspot|mobile" >&2
                exit 2 ;;

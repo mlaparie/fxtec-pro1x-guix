@@ -29,7 +29,7 @@ short = "{ $title.str(max_w:8) |}"
 [[block]]
 block = "memory"
 format = " $icon $mem_avail.eng(w:2,u:B,p:G,hide_unit:true) "
-interval = 5
+interval = 3
 warning_mem = 80
 critical_mem = 95
 
@@ -39,7 +39,7 @@ device = "wlan0"
 # In braces, or the bar shows an error when there is no signal to report:
 # with no connection, or as a hotspot, which the block below shows.
 format = "{ $icon $signal_strength |}"
-interval = 5
+interval = 3
 inactive_format = ""
 missing_format = ""
 
@@ -98,7 +98,7 @@ cmd = "pro1x-status bt-toggle"
 block = "battery"
 driver = "sysfs"
 device = "battery"
-interval = 5
+interval = 3
 format = " $icon $percentage "
 # The other states default to the icon alone; always show the percentage.
 full_format = " $icon $percentage "
