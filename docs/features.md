@@ -104,6 +104,17 @@ suspend, deep sleep, charging (it goes above the charge limit).
   a window per app.  config.scm's `autostart?` starts it at login.
 - Waydroid's menu also mutes Android's notifications (kept across
   reboots): none shows, wakes the screen or lights the LED.
+- Android, frozen when unused, resumes by itself on a trigger chosen in
+  Waydroid's "Wake when…" list (also in quick actions' Bluetooth list): a
+  Wi-Fi network in range or connected, a charger, or a paired Bluetooth
+  device seen nearby or connected (e.g. a car's phone key; untested near
+  a car).  Classic Bluetooth devices are paged every 3 min (then 6 and 10
+  while absent), and not while Wi-Fi carries more than 1 Mbit/s (the
+  list's "Pause BT checks" line: off, 1 or 5); no Bluetooth checks while
+  Android runs or with no Bluetooth trigger.
+- Bluetooth devices only heard, never paired (Android's scans heard 1600)
+  are forgotten hourly once there are more than 200, so bluetoothctl and
+  the device lists stay fast.
 - Banking apps and Play Integrity (experimental, not working; this entry
   goes away if it stays so).  Play Integrity has three levels, BASIC,
   DEVICE and STRONG.  Since May 2025, on Android 13 and later, Google
