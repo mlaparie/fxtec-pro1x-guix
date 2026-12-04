@@ -755,6 +755,14 @@
         "confidence": "confirmed",
         "date": "2026-12-04",
         "source": "device/sway/pro1x-waydroid-admin (rewrite in certify_redfin11); waydroid.log mount lines; logcat on the phone"
+      },
+      {
+        "title": "fzf as a pager with nothing to select: the text as --header, --no-input, an empty list, every key bound to abort",
+        "general": "To show a plot or a page inside an fzf-driven menu without selectable lines, pipe nothing into fzf and pass the text with --header (multi-line, ANSI with --ansi), --no-input and --info=hidden; bind letters, digits and the arrow keys to abort so any key goes back. fzf's default header colour applies after every ANSI reset, so set --color header:-1 or a curve drawn in that colour cannot be told apart. transform-header(CMD) posted to --listen redraws it in place. A command run inside --header=\"$(...)\" on the right of a pipe has the pipe as stdin, so stty size fails there: measure the window before and pass it in the environment.",
+        "instance": "fzf 0.74 on the phone, 0.75 on the PC; pro1x-power's plots and live view (show()), redrawn at the logger's interval by a loop posting transform-header. Driven over ssh under script(1) with curl on the socket: root, Data, Reports, Plot, the plot view and back, exit 0.",
+        "confidence": "confirmed",
+        "date": "2026-12-04",
+        "source": "device/sway/pro1x-power"
       }
     ]
   }

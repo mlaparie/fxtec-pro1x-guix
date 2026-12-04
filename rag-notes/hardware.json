@@ -945,6 +945,14 @@
     "confidence": "confirmed",
     "date": "2026-12-04",
     "source": "device/sway/pro1x-power (watch, watch_cost, plot); /proc/24316/stat on the phone; commits ce66041, ed54087, dbcbddd"
+   },
+   {
+    "title": "The Pro¹x draw splits into about 1 W base, 0.7 W panel and 33-35 mW per % of the 8 cores busy: a least-squares fit over a day of 30 s battery lines",
+    "general": "A battery log with the CPU busy share and the panel state on each line is enough to estimate what the panel and the CPU cost: fit draw = base + k * busy + c * screen over the lines on battery. The base is what stays with the panel off and the CPU idle (radios, DSPs, RAM, the SoC awake, no suspend). Two snapshots of every process's CPU time then share the CPU part among processes. Status colours for a phone UI can be set from the same log: below the awake panel-off draw means it sleeps part of the time.",
+    "instance": "Linux 7.3, pro1x-power's logger, 2026-12-04: 374 lines on battery, base 953 mW, 35.0 mW per % busy, panel 682 mW; refit at 22:32 with Android running: 978 mW, 32.6 mW/%, 678 mW. Screen off averaged 1064-1321 mW, on 2161-2236 mW. Status thresholds chosen from it: under 150 mA green (awake panel-off is 315 mA here, moWerk's mainline SailfishOS 35-48 mA suspended), over 600 mA orange (ordinary panel-on use 573 mA; a heavy Electron app with the GPU awake 759 mA). The phone never suspended that day, so the base includes the awake SoC.",
+    "confidence": "confirmed",
+    "date": "2026-12-04",
+    "source": "device/sway/pro1x-power (report, status); ~/.local/state/pro1x/power.tsv on the phone"
    }
   ]
  }

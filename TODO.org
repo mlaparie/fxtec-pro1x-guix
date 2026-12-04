@@ -811,6 +811,18 @@ first runs logged (pro1x-steam --report).
 *** WAIT [#B] Steam: test the Hangover compatibility tool with a Windows game
 steam-hangover is deployed (605a559); not yet run with a game.
 ** Sway session
+*** NEXT [#B] Power use redesign: a menu tree, reports with top users, curves to pick, a coloured status line (2026-12-04)
+The author's requests of 2026-12-04.  Root: Logger (off, continuous, 10 min to 24 h, interval)
+and Data (Reports: period, Read, Plot with curves picked by Space; Live; Measure now; Log file).
+Plots are fzf headers with no list (any key back), no text above, the colour of the last curve
+drawn where curves cross, a legend with each range, then the draw ± deviation, %/h and hours.
+Reports rank processes by CPU time between two snapshots (logger start/stop, unplug, end of a
+timed run; else since boot) and the battery users from a fit over the log.  Status line: green
+< 150 mA, orange > 600 mA, faint on USB; 70 ms on the phone, quick actions --lines unchanged
+(2.79 s vs 2.82 s under load).  Run on the phone from a copy in /tmp over ssh (status, reports,
+plots, measure, the menu under script(1)); the logger was not restarted and nothing deployed,
+since the Android cost phases were running on it.  Next: deploy, restart the logger (its new
+code takes the unplug snapshots), open it on the phone.
 *** DONE [#B] Quick actions, Power use: opens again; a logger, one two-curve plot, hints (2026-12-04)
 Enter ran =pro1x-energy= (the line's key, not the tool's name): fixed in =--tool=.  The logger
 (=pro1x-power --watch=) is one bash process without a command per sample, 0.05 % of a core at
