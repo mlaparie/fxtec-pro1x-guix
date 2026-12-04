@@ -658,12 +658,12 @@ hint() {                        # hint KEY: the right pane's explanation
 menu_lines() {
     local run bgline logline
     if run=$(report_running); then
-        set -- $run; bgline="Measuring, $(( ($2 - $(date +%s) + 59) / 60 )) min left: stop"
+        set -- $run; bgline="Measuring, $(( ($2 - $(date +%s) + 59) / 60 )) min: stop"
     else
-        bgline="Measure 10 min, locked"
+        bgline="Measure 10 min"
     fi
     if run=$(watch_running); then
-        set -- $run; logline="Logger on, every $2 s: stop"
+        set -- $run; logline="Logger on: stop"
     else
         logline="Logger off: start"
     fi
@@ -708,8 +708,8 @@ while :; do
             --layout=reverse-list --no-info --cycle --margin=1,2 \
             --color=16,gutter:-1 --bind="load:pos($at)" --bind='left:abort' --bind='right:accept' \
             --header='Enter opens or toggles' \
-            --preview="$0 --hint {1}" --preview-window=right,50%,wrap,border-left \
-            --bind='focus:transform:case {1} in back) echo hide-preview ;; *) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; esac' \
+            --preview="$0 --hint {1}" --preview-window=right,45%,wrap,border-left \
+            --bind='focus:transform:case {1} in back) echo hide-preview ;; *) echo "change-preview-window(right,$((FZF_COLUMNS * 45 / 100 + 3)),wrap,border-left)+show-preview" ;; esac' \
             --bind="del:transform:[ {1} = log ] && echo 'execute-silent($0 --clear)+reload($0 --menu-lines)'" |
         cut -f1)
     case "$choice" in
