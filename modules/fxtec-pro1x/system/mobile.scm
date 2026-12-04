@@ -1161,6 +1161,8 @@ Dracula palette, no kernel messages over the greeter.")
      ;; service was not found and nothing vibrated.  fbcli to test.
      ;; feedbackd-0.8: the version Phosh and Calls are built with here.
      feedbackd-0.8
+     ;; A vibration pattern by hand, without feedbackd (tools/haptics-demo.sh).
+     pro1x-vibrate
      ;; bluetoothctl, btmgmt: the BlueZ tools were missing, so Bluetooth
      ;; could not be tested from a shell (the daemon came from the service).
      bluez

@@ -1295,7 +1295,9 @@ sends a power-key press when it sees two quick taps close together.")
 ;;; pro1x-vibrate — buzz the motor straight through its input device
 ;;; For system services, with no session and no feedbackd: the charge-limit
 ;;; service's buzz when a charger is plugged in, under
-;;; Sway and Phosh alike.  Source: device/input/pro1x-vibrate.c.
+;;; Sway and Phosh alike; in the system profile for tools/haptics-demo.sh
+;;; and patterns tried by hand.  ON@PCT sets a buzz's strength (2026-12-04,
+;;; build-tested only).  Source: device/input/pro1x-vibrate.c.
 ;;; ---------------------------------------------------------------------------
 (define-public pro1x-vibrate
   (package

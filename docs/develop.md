@@ -30,7 +30,7 @@ scripts/deploy.sh            Update the phone from the PC (guix deploy)
 scripts/check-private.sh     Refuse commits that look like they leak device identity
 scripts/gen-kernel-config.sh Regenerate device/kernel/config.aarch64
 scripts/debug/               On the phone: DAPM logger, greetd login client
-tools/                       On-device diagnostics: haptics (tune, check), camera focus,
+tools/                       On-device diagnostics: haptics (tune, check, demo), camera focus,
                              sensors (check, collect), charger status, fuel gauge
                              probe; fde-qemu-test.py (an image in QEMU, on the PC)
 docs/                        Install, configure, use, update, troubleshoot, develop
@@ -169,7 +169,7 @@ them, put them in `kernel-arguments`:
          %default-kernel-arguments))
 ```
 
-- Haptics: `tools/haptics-tune.sh`
+- Haptics: `tools/haptics-tune.sh`; patterns to compare: `tools/haptics-demo.sh`
 - Camera focus: `tools/cam-focus.sh 0..1023` (≈100 = 1 m)
 - Charger current: `pro1x_charger_icl.max_icl_ma` (default 1500 mA)
 - Keyboard scan while a key is held: `pro1x_aw9523_kbd.poll_ms` (default 5)

@@ -895,6 +895,51 @@ a read for the next entry.
 *** TODO [#C] Night button; our own Qt camera app with moWerk's camerabin patches
 check (review 2026-12-04): the Night button is done (2d2ac45); the Qt app is left.
 ** Sensors and hardware
+*** WAIT [#C] Vibration patterns per event: the author feels the demo, then picks (2026-12-04)
+Author: feel a series of vibrations, then decide which events get which, instead of the few
+patterns used everywhere.  =tools/haptics-demo.sh= plays 20 numbered patterns 3 s apart (the
+ones the port plays now among them, marked), through =pro1x-vibrate= straight on the motor; it
+ignores the feedbackd profile.  From the PC: =ssh -i ~/.ssh/pro1x-guix root@PHONE bash -s <
+tools/haptics-demo.sh= (=--list=, =--dry-run=, numbers to replay some).  Strengths (=@PCT=)
+need the =pro1x-vibrate= of 2026-12-04 deployed (build-tested only); before that they play at
+full.  Only printed with =--dry-run= so far, not felt.
+Candidate events, and what they do now (Sway; Phosh where it differs).  Q = feedbackd's quiet
+profile (also in full), theme in =services/hardware.scm=; "default" = feedbackd's own theme.
+- Charger plugged, charging: =pro1x-vibrate 120= (charge-limit service, Sway and Phosh).
+- Charger plugged, held by the limit: =pro1x-vibrate 60 140 60=.
+- Charge limit reached, battery full, charger unplugged: nothing.
+- Low battery (=battery-caution=, Phosh): red LED blip only; Sway: nothing.  Critical: nothing.
+- Incoming call (=phone-incoming-call=, Calls): Q 1000 ms at 1.0, repeated while ringing.
+- Call connected, call ended (=phone-hangup=), failed, busy: no vibration (full: sounds).
+- SMS (=message-new-sms=, Chatty): Q three 600 ms, 150 ms apart.
+- Chat message (=message-new-instant=): Q two 300 ms.  Email (=message-new-email=): default
+  three 750 ms.  Message sent (=message-sent-instant=): default 150 ms.
+- Other notifications: Phosh, =notification-new-generic= (default 50 ms twice at 0.25: likely faint,
+  as 7 ms at 0.2 could not be felt and 20 ms at 0.6 was weak).  Sway (mako): nothing; by app or urgency:
+  nothing anywhere.  Waydroid's notifications: through mako, nothing.
+- Alarm ringing (=alarm-clock-elapsed=, Clocks): default 1000 ms at 0.5, periodic.  Timer done
+  (=timeout-completed=): default 100 ms.
+- On-screen key (stevia =key-pressed=), Shift and layout keys (=button-pressed=): Q 35 ms, with
+  =keyboard-haptics?=.
+- Menu swipes, Super, OSK slider, power key hold, two-finger close: =fbcli -E button-pressed=
+  (35 ms).  Edge swipes: =pro1x-edge-swipe='s own 100-120 ms (same for every edge).
+- Fingerprint on the lock screen: match 60 ms, no match 60/90/60 (=fingerprint-match=,
+  =fingerprint-nomatch=; also the stream's approval by finger).
+- NFC: tag seen 35 ms (=nfc-detected=), tag read 150 ms (=nfc-read=).
+- Terminal bell (foot, =bell-terminal=): default 100 ms.  Window closed (=window-close=,
+  Phosh): default 25 ms.
+- Screenshot (=pro1x-screenshot=; =screen-capture=): nothing (full: sound in Phosh).
+- Camera shutter, focus locked (=camera-shutter=, =camera-focus=): nothing; the port's camera
+  app does not call feedbackd.
+- Lock, unlock (=pro1x-lock=, gtklock): nothing besides the fingerprint's.
+- Quick action toggles (Wi-Fi, Bluetooth, hotspot, rotation, profiles), volume steps: nothing.
+- Waydroid woken by a trigger (=pro1x-waydroid-wake=): nothing.
+- Bluetooth device connected or lost (=pro1x-bt-autoconnect=): nothing.
+- Hotspot client joined: nothing.  wl-cast or browser-stream viewer connected: nothing (the
+  approval by finger buzzes).
+- Keyboard slid open or closed, suspend/resume, USB to a PC, Wi-Fi lost: nothing.
+- Errors, denied actions (wrong password at the lock, sudo refused, a quick action failing):
+  nothing.
 *** WAIT [#C] External screen over USB-C (author asked for DP Alt Mode, 2026-11-22)
 check (review 2026-12-04): CONFIG_DRM_GUD and CONFIG_DRM_UDL are modules in generation 347's kernel;
 ms912x not packaged.

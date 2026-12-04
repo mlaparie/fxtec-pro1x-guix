@@ -1,7 +1,11 @@
-/* pro1x-vibrate ON [OFF ON]... — vibrate the phone's motor directly
+/* pro1x-vibrate ON[@PCT] [OFF ON[@PCT]]... — vibrate the phone's motor directly
  *
  * Plays a pattern of buzzes, in milliseconds: "pro1x-vibrate 80" buzzes
- * once, "pro1x-vibrate 60 120 60" twice.  It finds the force-feedback
+ * once, "pro1x-vibrate 60 120 60" twice.  A buzz may carry a strength in
+ * percent of the full one: "pro1x-vibrate 400@40" buzzes softly (the
+ * aw86224 driver scales its drive level by the effect's magnitude).  A
+ * pause of 0 joins two buzzes, for a ramp: "80@30 0 80@60 0 80@100".  It
+ * finds the force-feedback
  * input device that can rumble (aw86224-haptics on the Pro1X) by its
  * capabilities, uploads a full-strength FF_RUMBLE effect and plays it,
  * with no daemon in between: the charge-limit service uses it, as root,
@@ -75,7 +79,7 @@ int main(int argc, char **argv)
 	int fd, i;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: pro1x-vibrate ON [OFF ON]... (ms)\n");
+		fprintf(stderr, "usage: pro1x-vibrate ON[@PCT] [OFF ON[@PCT]]... (ms, %% of full strength)\n");
 		return 2;
 	}
 	fd = open_motor();
@@ -86,8 +90,16 @@ int main(int argc, char **argv)
 	/* Full strength: another user of the motor may have lowered it. */
 	send(fd, EV_FF, FF_GAIN, 0xffff);
 	for (i = 1; i < argc; i++) {
-		long ms = strtol(argv[i], NULL, 10);
+		char *end;
+		long ms = strtol(argv[i], &end, 10);
+		long pct = 100;
 
+		if (*end == '@')
+			pct = strtol(end + 1, NULL, 10);
+		if (pct < 1)
+			pct = 1;
+		if (pct > 100)
+			pct = 100;
 		if (ms <= 0 || ms > 2000)
 			continue;
 		if (i % 2 == 0) {	/* a pause */
@@ -95,6 +107,8 @@ int main(int argc, char **argv)
 			continue;
 		}
 		effect.replay.length = ms;
+		effect.u.rumble.strong_magnitude = 0xffff * pct / 100;
+		effect.u.rumble.weak_magnitude = 0xffff * pct / 100;
 		if (ioctl(fd, EVIOCSFF, &effect) < 0) {
 			perror("pro1x-vibrate: EVIOCSFF");
 			return 1;
