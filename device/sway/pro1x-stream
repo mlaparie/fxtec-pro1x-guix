@@ -159,62 +159,86 @@ wan_missing() {
     fi
 }
 # The preview of a choice: what it means, and what it still needs.
-info() {                        # info WHAT KEY: one to three short lines
+info() {                        # info WHAT KEY
     case "$1:$2" in
-        codec:h264) echo "Every browser plays it." ;;
+        codec:h264)
+            echo "H.264: every browser plays it, over WebRTC (VIDEO, CANVAS) and in DIRECT." ;;
         codec:hevc)
-            echo "A better picture for the same bit rate."
-            echo "Only where the browser plays it; else the"
-            echo "page falls back to H.264." ;;
+            echo "HEVC: a better picture for the same bit rate, and the phone's encoder does it as easily.  Only where the browser plays it: over WebRTC in recent Chromium on hardware that decodes it, in DIRECT where WebCodecs does.  Elsewhere the page falls back to H.264 by itself." ;;
         visibility:hotspot)
+            echo "Only devices on the phone's own hotspot reach the streams."
+            echo
             if networks_all | grep -q '^10\.42\.0\.1 '; then echo "The hotspot is on."
-            else echo "The hotspot is off: no stream until it is on."; fi ;;
+            else echo "The hotspot is off now: streams will not start until it is on."; fi ;;
         visibility:lan)
-            networks_all | awk '{ print $2 "  " $1 }' | head -n 3 ;;
+            echo "Every network the phone is on reaches the streams:"
+            echo
+            networks_all | awk '{ print "  " $2 "  " $1 }' ;;
         visibility:wan)
-            echo "A public link, by Tailscale Funnel."
-            echo "Keep the access key on, and an approval."
+            echo "LAN, and a public link on the internet through Tailscale Funnel while a browser stream runs: for a device that reaches the phone by no other way.  Anyone with the link reaches the page: keep the access key on, and an approval."
+            echo
             missing=$(wan_missing)
-            if [ -n "$missing" ]; then echo "Still needed: $(printf '%s' "$missing" | head -n 1)"
+            if [ -n "$missing" ]; then printf 'Still needed:\n\n%s\n' "$missing"
             else echo "Ready: https://$(funnel_name)/"; fi ;;
-        screen:phone) echo "The screen as it is; bars in another shape." ;;
-        screen:client) echo "The screen takes the client's shape."; echo "Interactive only." ;;
-        screen:multi-monitor) echo "A second display beside the panel."; echo "Interactive only." ;;
-        fps:*) echo "Lower: less CPU, heat and bandwidth." ;;
-        size:native) echo "2160: the sharpest, the most work."; echo "Above 1920, software encoding." ;;
-        size:*) echo "Less work and bandwidth, softer."; echo "1280 suits a car or a tablet." ;;
+        screen:phone)
+            echo "The client sees the phone's screen as it is: its ratio and resolution (Output size scales it down).  A window of another shape shows it with bars." ;;
+        screen:client)
+            echo "The phone's screen takes the client's window's shape and the Output size, and follows the window when it is resized; the panel shows it too, its touches passed on.  Interactive only." ;;
+        screen:multi-monitor)
+            echo "A second display at the client's shape, apart from the panel: windows move between the two, as with a second monitor.  Interactive only." ;;
+        fps:*)
+            echo "Frames captured a second: $2."
+            echo
+            echo "Lower rates save CPU and heat (copying the screen costs more than encoding it) and bandwidth; 30 is smoothest.  The phone lowers it by itself when it gets hot." ;;
+        size:native)
+            echo "The picture's long side as the screen's (2160): the sharpest, and the most work.  The phone's encoder takes 1920 at most: above, software encoding (VLC) or 1920." ;;
+        size:*)
+            echo "The picture's long side scaled to $2 pixels, the ratio kept."
+            echo
+            echo "Smaller: less work for the phone and less bandwidth, a softer picture; 1280 is a good start for a car or a tablet." ;;
         moonlight:client)
-            echo "A screen at the client's size, upright."
-            echo "In Moonlight: Screen at the client's size." ;;
-        moonlight:multi) echo "A second screen beside the panel." ;;
-        moonlight:panel) echo "The panel as it is: the picture is sideways." ;;
+            echo "A screen of the client's size for Sunshine, with the whole phone on it (as the interactive stream's Client mode); the panel mirrors it.  Upright, whatever the panel's turn."
+            echo
+            echo "In Moonlight, open \"Screen at the client's size\": it takes the client's resolution and frame rate before the session (as Apollo's virtual display on Windows)." ;;
+        moonlight:multi)
+            echo "A second screen for the client, apart from the panel: windows move between the two, as with a second monitor."
+            echo
+            echo "In Moonlight, \"Screen at the client's size\" sizes it to the client's resolution." ;;
+        moonlight:panel)
+            echo "Sunshine captures the panel as it is: its buffer is portrait (the panel is turned in software), so the picture comes sideways." ;;
         test:1)
-            echo "A car on another hotspot, through Funnel."
-            echo "Needs Funnel (Visibility, WAN)."
-            echo "Open the link, wait a minute, Stop stream." ;;
+            echo "A car (or any device) on a hotspot the phone does not run, reaching the stream through Tailscale Funnel, in VIDEO mode: only the page goes through Tailscale; the video, sound and touches go by WebRTC, which tries the hotspot's own network first."
+            echo
+            echo "Needs Tailscale Funnel ready (Visibility, WAN).  Open the link in the car, wait a minute, touch the screen a few times, then Stop stream.  The page logs which way WebRTC went." ;;
         test:2)
-            v6=$(global_v6)
-            echo "A car on another hotspot, by IPv6."
-            echo "Open the link, wait a minute, Stop stream."
-            echo "IPv6 now: ${v6:-none}" ;;
+            echo "A car on a hotspot the phone does not run, reaching the phone's own public IPv6 address on that hotspot (the phone's own certificate: the browser warns once).  Shows whether the car uses IPv6 and accepts the phone's address at all."
+            echo
+            echo "Needs the hotspot to give IPv6 (the phone shows its address below).  Open the https link, accept the warning if one shows, or try the http one; wait a minute, then Stop stream."
+            echo
+            v6=$(global_v6); echo "The phone's IPv6 address now: ${v6:-none}" ;;
         test:3)
-            v6=$(global_v6)
-            echo "As test 2, by the HTTPS name (AAAA record)."
-            echo "Needs the HTTPS name and IPv6."
-            echo "IPv6 now: ${v6:-none}" ;;
+            echo "As test 2, by the HTTPS name with its trusted certificate: the name gets an IPv6 (AAAA) record pointing to the phone while the test runs, cleared at Stop stream (caches may keep it 10 minutes)."
+            echo
+            echo "Needs the HTTPS name set up (SETTINGS) and IPv6 on the hotspot.  Open the link in the car, wait a minute, then Stop stream."
+            echo
+            v6=$(global_v6); echo "The phone's IPv6 address now: ${v6:-none}" ;;
         test:4)
-            echo "Logs the Tesla phone key over Waydroid."
-            echo "Start, use the key, then Test 4 again."
+            echo "The Tesla phone key through Waydroid's Bluetooth (the soft HCI bridge): logs only, no stream.  Records Android's log (Tesla, Bluetooth, GATT), the Bluetooth trace and the bridge's log, for 20 minutes at most."
+            echo
+            echo "Near the car: start this, open the Tesla app and set up the phone key (or use it), then come back here and stop it (Test 4 again).  The logs stay in /var/log/pro1x-bt-tests/."
+            echo
             if s=$(sudo -n /run/current-system/profile/bin/pro1x-bt-log status 2>/dev/null) && [ -n "$s" ]; then
                 echo "Logging now: $s"
-            else echo "Logs stay in /var/log/pro1x-bt-tests/."; fi ;;
-        approve:tap) echo "A tap on a notification lets them in." ;;
+            fi ;;
+        approve:off) echo "The access key alone lets a viewer in." ;;
+        approve:tap) echo "A notification on the phone: a tap lets the viewer in." ;;
         approve:fingerprint)
-            echo "A finger on the sensor lets them in."
+            echo "A finger on the phone's sensor lets the viewer in, with a buzz."
+            echo
             # Not asked of the fingerprint daemon: it serves one client at a
             # time, and while the lock screen waited for a finger the menu
             # hung (2026-11-19).
-            echo "Needs a finger enrolled (Fingerprint)." ;;
+            echo "Needs a finger enrolled: Quick actions, Fingerprints." ;;
     esac
 }
 # A choice that cannot apply yet stays in the list, its preview saying why.
@@ -489,7 +513,7 @@ pick() {                        # pick PROMPT [FZF-OPTION...]
 # WHAT KEY; pro1x-hint lays it out).
 pick_info() {                   # pick_info PROMPT WHAT
     pick "$1" --preview="$0 --info $2 {1} | pro1x-hint" --preview-window=hidden,right,48,wrap-word,border-left \
-         --bind="focus:transform:pro1x-hint pane \"\$($0 --info $2 {1})\""
+         --bind="focus:bg-cancel+bg-transform:pro1x-hint pane \"\$($0 --info $2 {1})\""
 }
 
 # What can be sent: every window, with its Sway id and the area it covers.

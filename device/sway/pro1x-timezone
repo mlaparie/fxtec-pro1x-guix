@@ -85,7 +85,7 @@ while :; do
             --layout=reverse-list --no-info --cycle --margin=1,2 \
             --color=16,gutter:-1 --bind='load:pos(2)' --bind='left:abort' --bind='right:accept' \
             --preview="$0 --rules | pro1x-hint" --preview-window=hidden,right,48,wrap-word,border-left \
-            --bind="focus:transform:[ {1} = rules ] && pro1x-hint pane \"\$($0 --rules)\" || echo hide-preview" |
+            --bind="focus:bg-cancel+bg-transform:[ {1} = rules ] && pro1x-hint pane \"\$($0 --rules)\" || echo hide-preview" |
         cut -f1)
     case "$choice" in
         pick) pick_zone ;;

@@ -511,25 +511,49 @@ operator_do_scan() {            # in this terminal; the list again afterwards
 # open); the current one marked; the pick applied (author: sub choices as
 # options, like the window switcher's, so the lines stay short enough for
 # portrait).
-# What a choice of LIST does, for its preview: one to three short lines,
-# nothing where the line says enough (author, 2026-12-04; pro1x-hint lays
-# them out).
+# What a choice of LIST does, for its preview (only those that need one;
+# pro1x-hint lays it out).  Kept in full: the short versions were hard to
+# understand (author, 2026-12-05).
 choice_info() {                 # choice_info LIST CHOICE
     case "$1:$2" in
         wifi:powersave)
-            echo "Less battery, but replies come later."
-            echo "Streams turn it off while they run."
-            echo "Now: $(iw dev wlan0 get power_save 2>/dev/null | awk '{ print $3 }')." ;;
-        # Kept the same as pro1x-waydroid's.
-        bluetooth:classic|bluetooth:wake) pro1x-waydroid info "$2" ;;
-        location:always) echo "Searches all the time: costs battery." ;;
-        location:on) echo "Searches while Waydroid or Satellite runs." ;;
+            printf '%s\n' \
+                "Power saving: the Wi-Fi chip sleeps between the access point's beacons and wakes for what waits.  Less battery, but replies come later and what the phone sends can stutter." \
+                "" \
+                "Off: steadier and quicker, more battery.  Streams turn it off while they run (the stream page's Wi-Fi setting), and back as it was after." \
+                "" \
+                "Now: $(iw dev wlan0 get power_save 2>/dev/null | awk '{ print $3 }')." ;;
+        bluetooth:classic)
+            # Kept the same as pro1x-waydroid's (info classic).
+            pro1x-waydroid info classic ;;
+        bluetooth:wake) pro1x-waydroid info wake ;;
+        location:on|location:always|location:off)
+            printf '%s\n' \
+                "On (always): the satellite receiver keeps searching, so a fix is taken whenever the sky allows (outdoors, by a window) and kept as the last position.  Costs battery: the receiver stays powered." \
+                "" \
+                "On (Waydroid running): the receiver searches only while Waydroid runs or Satellite is open." \
+                "" \
+                "Off: no satellite search, no position." \
+                "" \
+                "Now: $(location_label "$(location_now)")." ;;
         location:wifipos)
-            echo "Android's position from the Wi-Fi around."
-            echo "Sends the networks seen to beacondb.net."
-            echo "Nothing is sent while off." ;;
-        x86:fex) echo "Guix cannot build x86 packages with it." ;;
-        x86:qemu) echo "A reboot goes back to FEX." ;;
+            printf '%s\n' \
+                "While Android runs without a satellite fix, its position from the Wi-Fi networks around (GeoClue), to tens of metres." \
+                "" \
+                "Privacy: while on, the Wi-Fi networks seen (their hardware addresses and signal) are sent to BeaconDB (beacondb.net), once a minute, from this phone's address." \
+                "" \
+                "Off by default; nothing is sent while off, or while Location is off." ;;
+        x86:*)
+            printf '%s\n' \
+                "Which emulator runs x86 programs (32 and 64-bit), for the whole phone." \
+                "" \
+                "FEX: fast.  Runs x86 programs, but Guix cannot build x86 packages with it: guix install, guix shell, guix home or a system reconfigure with an x86 package (--system=x86_64-linux or i686-linux) fail when something has to be built on the phone." \
+                "" \
+                "QEMU: much slower to run, but Guix builds of x86 packages work." \
+                "" \
+                "Both: install or build with QEMU on, then switch to FEX to run.  What was built stays in the store, so the same packages need no build again, and run with FEX on." \
+                "" \
+                "Now: $(x86-emulator).  A reboot turns FEX back on." ;;
     esac
 }
 
@@ -841,8 +865,8 @@ choose() {
                    --prompt="$title > " --layout=reverse-list --no-info --cycle \
                    --margin=1,2 --color=16,gutter:-1 \
                    --preview="$pvcmd | pro1x-hint" --preview-window=hidden,right,48,wrap-word,border-left \
-                   --bind="focus:transform:case {1} in
-                             powersave|classic|wake|always|on|wifipos|fex|qemu) pro1x-hint pane \"\$($pvcmd)\" ;;
+                   --bind="focus:bg-cancel+bg-transform:case {1} in
+                             powersave|classic|wake|always|on|off|wifipos|fex|qemu) pro1x-hint pane \"\$($pvcmd)\" ;;
                              *) echo hide-preview ;;
                            esac" \
                    --bind="load:pos(${at:-1})+unbind(load)" \

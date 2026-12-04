@@ -111,41 +111,65 @@ state() {
 if [ "${1:-}" = info ]; then
     case "${2:-}" in
         classic)
-            echo "BLE only: phone keys, trackers, gadgets."
-            echo "All, 10 min: headsets too, for their apps."
-            echo "All slows 2.4 GHz Wi-Fi meanwhile." ;;
+            printf '%s\n' \
+                "BLE only (default): Android finds Bluetooth Low Energy devices: a car's phone key, trackers, most gadgets." \
+                "" \
+                "All, for 10 minutes: Android also finds classic devices, e.g. to pair a headset and change its EQ in the maker's Android app.  Meanwhile it takes radio time from 2.4 GHz Wi-Fi, and can halve its bandwidth." \
+                "" \
+                "Devices already paired keep working either way." ;;
         wake)
-            echo "Resumes a frozen Android while one holds."
-            echo "Enter on or off, Tab marks several."
-            echo "Right: seen nearby, or connected." ;;
+            printf '%s\n' \
+                "Android, frozen when unused, is resumed while one of these holds:" \
+                "" \
+                "Bluetooth: the device is seen nearby (nothing connects), or connected.  E.g. a car with a phone key, a headset with its app." \
+                "" \
+                "Seen: a Bluetooth LE device heard in a low-duty background scan; a classic one (car audio, headset) called every 3 to 10 min while Android sleeps, 5 s of 2.4 GHz Wi-Fi radio time each, none while the network is busy.  No checks while Android runs." \
+                "" \
+                "Wi-Fi: the network is in range (seen in NetworkManager's own scans), or connected." \
+                "" \
+                "Charger: plugged in." \
+                "" \
+                "Enter: on or off; Tab marks several; Right: seen or connected.  A stopped Android is not started." ;;
         busy)
-            echo "No classic Bluetooth checks above this."
-            echo "Each takes 5 s of 2.4 GHz Wi-Fi time." ;;
-        freeze) echo "Memory kept; it resumes when shown." ;;
-        sleep) echo "Memory to swap: RAM back, slower resume." ;;
-        multi) echo "One window per app."; echo "Changing it restarts Android." ;;
-        idle) echo "Freezes after its screen timeout."; echo "Changing it restarts Android." ;;
+            printf '%s\n' \
+                "Pauses the classic Bluetooth checks while Wi-Fi carries more than this: each check takes 5 s of 2.4 GHz radio time from Wi-Fi." \
+                "" \
+                "Enter: 1 Mbit/s (default), 5 Mbit/s, off (never paused)." ;;
+        freeze)
+            printf '%s\n' "Android stops running, its memory kept; it resumes when shown.  Wake triggers leave it frozen." ;;
+        sleep)
+            printf '%s\n' "Frozen, and its memory written to swap: RAM for the phone, a slower resume." ;;
+        multi)
+            printf '%s\n' "One window per app opened from Apps…, instead of one Android screen.  Changing it restarts Android." ;;
+        idle)
+            printf '%s\n' "Android freezes after its screen timeout while none of its apps is shown.  Changing it restarts Android." ;;
         profiles)
-            echo "Several Androids, one running at a time."
-            echo "E.g. Android 11 for banking apps."
-            echo "Switching loses nothing either side." ;;
+            printf '%s\n' \
+                "Several Androids side by side, each with its own image, apps and data; one runs at a time." \
+                "" \
+                "E.g. the usual Android 13, and an Android 11 for banking apps: on Android 11, Play Integrity's BASIC level is within reach, which they accept." \
+                "" \
+                "Switching stops Android and starts the other; nothing is lost either side." ;;
         add)
-            echo "Downloads an image (about 1 GB), then"
-            echo "makes the profile.  It starts empty." ;;
+            printf '%s\n' \
+                "A new Android from one of the known images (about 1 GB each).  Picking one downloads it in the background (an interrupted download resumes), checks its SHA-256 and makes the profile: then switch to it from the list." \
+                "" \
+                "It starts empty: its own apps, accounts and settings." ;;
         set:*)
             sudo -n "$admin" profile known 2>/dev/null |
                 awk -F'\t' -v s="${2#set:}" '$1 == s { print $7 }' ;;
         dl:*)
-            echo "Enter: its progress; q leaves, c cancels." ;;
+            printf '%s\n' "A download in progress.  Enter: its progress; from there q leaves it running, c cancels it." ;;
         back) ;;
         *)                      # a profile's ID: its details
             sudo -n "$admin" profile list 2>/dev/null |
                 awk -F'\t' -v i="${2:-}" '$1 == i {
-                    printf "Android %s, %s.\n", $3,
-                           ($5 == "GAPPS" ? "with Google Play" : "without Google")
-                    if ($6 == "legacy") print "From before profiles; its image updates."
-                    else if ($6 ~ /18\.1/) print "LineageOS 18.1, pinned.  Play Integrity BASIC; no Bluetooth."
-                    else print "Pinned to its image set." }' ;;
+                    printf "%s\nAndroid %s, %s%s.\n\n", $2, $3,
+                           ($5 == "GAPPS" ? "with Google Play" : "without Google"),
+                           ($4 == "active" ? "; the Android in use" : "")
+                    if ($6 == "legacy") print "The Android that was here before profiles; it keeps updating its image."
+                    else if ($6 ~ /18\.1/) print "LineageOS 18.1, pinned (no image updates).  A certified Pixel 5 identity is set (Play Integrity BASIC).  No Bluetooth in Android with this image."
+                    else print "Pinned to its image set (no image updates)." }' ;;
     esac
     exit
 fi
@@ -181,7 +205,7 @@ menu() {                        # menu PROMPT: tab-separated lines on stdin
         --layout=reverse-list --no-info --cycle --margin=1,2 \
         --color=16,gutter:-1 --bind='load:pos(2)+unbind(load)' \
         --preview="pro1x-waydroid info {1} | pro1x-hint" --preview-window='hidden,right,48,wrap-word,border-left' \
-        --bind='focus:transform:pro1x-hint pane "$(pro1x-waydroid info {1})"' | cut -f1
+        --bind='focus:bg-cancel+bg-transform:pro1x-hint pane "$(pro1x-waydroid info {1})"' | cut -f1
 }
 
 gapps() {
@@ -683,7 +707,7 @@ wake_menu() {
                 --color=16,gutter:-1 \
                 --preview="{ [ {1} = busy ] && $0 info busy || $0 info wake; } | pro1x-hint" \
                 --preview-window=hidden,right,48,wrap-word,border-left \
-                --bind="focus:transform:pro1x-hint pane \"\$([ {1} = busy ] && $0 info busy || $0 info wake)\"")
+                --bind="focus:bg-cancel+bg-transform:pro1x-hint pane \"\$([ {1} = busy ] && $0 info busy || $0 info wake)\"")
         [ -n "$choices" ] || return
         key=$(printf '%s\n' "$choices" | head -1)
         choices=$(printf '%s\n' "$choices" | tail -n +2)

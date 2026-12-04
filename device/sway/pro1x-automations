@@ -87,14 +87,12 @@ case "${1:-}" in
         for s in $(scripts); do n=$((n + 1)); enabled "$s" && on=$((on + 1)); done
         if [ "$n" = 0 ]; then echo none; else echo "$on on of $n"; fi
         exit ;;
-    --preview)                  # its hint: what it does, its last log lines
+    --preview)                  # the script's opening comment, then its log
         [ -f "$dir/$2" ] || exit
-        # The opening comment's first sentence (the script's own summary;
-        # the rest is for whoever edits it), then two lines of its log: the
-        # hints stay short (author, 2026-12-04).
-        { sed -n '2,/^[^#]/{/^#/p}' "$dir/$2" | sed 's/^# \{0,1\}//' | tr '\n' ' '; echo; } |
-            sed 's/\([.!?]\) .*/\1/'
-        tail -n 2 "$logs/$2.log" 2>/dev/null
+        sed -n '2,/^[^#]/{/^#/p}' "$dir/$2" | sed 's/^# \{0,1\}//' |
+            fmt -w "$(( ${FZF_PREVIEW_COLUMNS:-44} < 44 ? ${FZF_PREVIEW_COLUMNS:-44} : 44 ))"
+        printf '\n── log ──\n'
+        tail -n 30 "$logs/$2.log" 2>/dev/null
         exit ;;
 esac
 
@@ -151,8 +149,8 @@ while :; do
             --color=16,gutter:-1 --bind="load:pos($at)" --bind='left:abort' --bind='right:accept' \
             --header='Enter: on/off   C-e: edit' \
             --expect=ctrl-e \
-            --preview="$0 --preview {1} | pro1x-hint" --preview-window=hidden,right,48,wrap-word,border-left \
-            --bind="focus:transform:case {1} in back|+add) echo hide-preview ;; *) pro1x-hint pane \"\$($0 --preview {1})\" ;; esac")
+            --preview="$0 --preview {1}" --preview-window=hidden,right,48,wrap-word,border-left \
+            --bind="focus:bg-cancel+bg-transform:case {1} in back|+add) echo hide-preview ;; *) pro1x-hint pane \"\$($0 --preview {1})\" ;; esac")
     key=$(printf '%s\n' "$choice" | sed -n 1p)
     pick=$(printf '%s\n' "$choice" | sed -n 2p | cut -f1)
     at=$(( $(scripts | grep -nxF -- "$pick" | cut -d: -f1) + 1 ))
