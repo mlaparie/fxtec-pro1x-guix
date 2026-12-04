@@ -4,11 +4,14 @@
 # by process and hardware part.  Opened by Enter or Right on the Power use
 # line of sway-quick-actions, inside its window (--tool energy there).
 #
-# The menu, a tree; Left goes back, the right pane says what a line does:
+# The menu, a tree; a line ending in "…" opens a list, as in quick
+# actions, "●" marks the current choice, Left goes back, and a pane shows a
+# short hint where the line needs one:
 #   Logger   off, continuous (again at login), or for 10 min to 24 h;
 #            the interval
 #   Data     Reports: a period (since the last charge, the last hours, a
-#            timed run), then Read or Plot (the curves picked with Space)
+#            timed run), then its Figures or a Plot (curves picked with
+#            Space; the plot fills the window, Down shows its figures)
 #            Live: the last hour as a plot, the last 10 min as figures,
 #            redrawn at the logger's interval
 #            Measure now: 10 s, 30 s or 2 min, by process and part
@@ -66,12 +69,12 @@
 #
 # The plots, reports and the status line are each one gawk run over the
 # log (tail of it for recent periods), braille dots (2 x 4 per cell); a
-# plot is shown as fzf's header with no list, so no line is selectable and
-# any key goes back.
+# plot is shown as fzf's list with no pointer (page), so that Down can
+# scroll to the legend and figures below it.
 #
-# State: the logger, the measure and the old menu ran on the phone
-# (2026-12-04); this menu tree, the reports and the status line were run
-# over ssh from a copy (see the commit), not yet from a deployed generation.
+# State: the logger, the measure, the menu tree, the reports and the status
+# line run on the phone (generation 359, 2026-12-04); the full-window plot
+# and the short hints were tested in a terminal of the window's size.
 
 case "${FZF_DEFAULT_OPTS:-}" in
     *--with-shell=*) ;;
@@ -750,7 +753,8 @@ function plot(   k, s, c, cc, r, line, cur, b, any, col, lw, l1, l2, s1, s2, h, 
         if (HI[s] <= LO[s]) HI[s] = LO[s] + st
         if (s == "pct") { if (LO[s] < 0) LO[s] = 0; if (HI[s] > 100) HI[s] = 100 }
         CUR[++ncur] = s }
-    # Below the plot: the axis, the strips, the times, the legend, the figures.
+    # The plot, its axis, strips and times fill the rows; the legend and the
+    # figures come below, shown by scrolling down.
     nl = 2 + want["scr"] + want["susp"]
     leg = ""; lline = 0; LW = cols + 2 * lw + 3
     for (i = 1; i <= ncur; i++) {
@@ -759,8 +763,6 @@ function plot(   k, s, c, cc, r, line, cur, b, any, col, lw, l1, l2, s1, s2, h, 
     # The strips, in the legend too.
     if (want["scr"]) legadd(utf8(9608) " scrn: screen on", "")
     if (want["susp"]) legadd(utf8(9660) " susp: suspended", "")
-    if (ncur || want["scr"] || want["susp"]) nl++
-    nl += 1 + 3 + (nc > 0) + (ns[0] && ns[1] ? 2 : 0)
     h = rows - nl; if (h < 4) h = 4
     dots = h * 4
     for (i = 1; i <= ncur; i++) fill(CUR[i])
@@ -918,15 +920,19 @@ report_period() {
 
 # ── The menu ──────────────────────────────────────────────────────────────
 # A list: KEY<TAB>label lines on stdin; prints the key picked.  Left goes
-# back, Right opens, the right pane shows the line's hint (none on back).
+# back, Right opens.  A line with a hint shows it in a pane: on the right
+# in landscape, below in portrait, where the right would be too narrow.
 list() {                        # list PROMPT HEADER POSITION [FZF OPTION...]
     local prompt=$1 header=$2 pos=$3; shift 3
     fzf --listen="$sock" --delimiter='\t' --with-nth=2 --prompt="$prompt > " --ansi \
         --layout=reverse-list --no-info --cycle --margin=1,2 --color=16,gutter:-1 \
         --bind="load:pos($pos)" --bind='left:abort' --bind='right:accept' \
         --header="$header" \
-        --preview="$0 --hint {1}" --preview-window=right,45%,wrap,border-left \
-        --bind='focus:transform:case {1} in back|P-*|I-*) echo hide-preview ;; *) echo "change-preview-window(right,$((FZF_COLUMNS * 45 / 100 + 3)),wrap,border-left)+show-preview" ;; esac' \
+        --preview="$0 --hint {1}" --preview-window=hidden,right,45%,wrap,border-left \
+        --bind="focus:transform:[ -n \"\$($0 --hint {1})\" ] || { echo hide-preview; exit; }
+                if [ \"\$FZF_COLUMNS\" -gt \$((FZF_LINES * 2)) ]; then
+                    echo \"change-preview-window(right,\$((FZF_COLUMNS * 45 / 100 + 3)),wrap,border-left)+show-preview\"
+                else echo 'change-preview-window(down,4,wrap,border-top)+show-preview'; fi" \
         "$@" | cut -f1
 }
 
@@ -955,6 +961,30 @@ show() {                        # show COMMAND...
     unset PRO1X_POWER_SIZE
 }
 
+# A plot: the window's height for the plot, and the legend and figures
+# below it.  Down scrolls to them, Up back; any other key goes back.  The
+# text is fzf's list with no pointer, so that it can scroll; while the
+# logger runs, it is reloaded at its interval.
+page() {                        # page COMMAND...
+    local run iv refresher= cmd
+    printf -v cmd '%q ' "$@"
+    PRO1X_POWER_SIZE=$(size); export PRO1X_POWER_SIZE
+    if run=$(watch_running); then
+        read -r _ iv _ _ <<< "$run"; [ "$iv" -lt 5 ] && iv=5
+        ( while sleep "$iv"; do
+              curl -s -m 2 --unix-socket "$sock" -X POST http://localhost \
+                   -d "reload-sync($cmd)" >/dev/null 2>&1 || break
+          done ) &
+        refresher=$!
+    fi
+    "$@" | fzf --listen="$sock" --no-input --ansi --info=hidden --layout=reverse --no-sort \
+        --margin=1,2 --pointer= --marker= --no-scrollbar --scroll-off=0 \
+        --color=16,gutter:-1,fg+:-1:regular,bg+:-1 \
+        --bind='down:last,up:first' --bind="$(printf '%s' "$anykey" | sed 's/up:abort,//; s/down:abort,//; s/,$//')" >/dev/null
+    [ -n "$refresher" ] && kill "$refresher" 2>/dev/null
+    unset PRO1X_POWER_SIZE
+}
+
 view() {                        # view FILE: a long text, scrolled; Left goes back
     fzf --listen="$sock" --disabled --no-sort --layout=reverse-list --no-info --ansi \
         --wrap --pointer=' ' --margin=1,2 --color=16,gutter:-1,fg+:-1,bg+:-1 \
@@ -962,38 +992,35 @@ view() {                        # view FILE: a long text, scrolled; Left goes ba
         --bind='left:abort' --bind='enter:abort' --bind='right:ignore' < "$1" >/dev/null
 }
 
-size() {                        # "COLS ROWS" for a plot in this window
+# "COLS ROWS" for a plot in this window: page's fzf takes 2 rows of margin,
+# 4 columns of margin and 1 of gutter, and cuts a longer line.
+size() {
     local rows cols
     [ -n "${PRO1X_POWER_SIZE:-}" ] && { echo "$PRO1X_POWER_SIZE"; return; }
     read -r rows cols < <(stty size 2>/dev/null || echo 40 60)
-    echo "$(( cols - 8 )) $(( rows - 3 ))"
+    echo "$(( cols - 5 )) $(( rows - 2 ))"
 }
 
-hint() {                        # hint KEY: the right pane's text, short
+# hint KEY: the pane's text, one to three short lines; nothing for a line
+# that says enough.  A line too long for the pane is split at a space.
+hint() {
     local w=$(( ${FZF_PREVIEW_COLUMNS:-40} - 2 ))
-    [ "$w" -gt 60 ] && w=60; [ "$w" -lt 16 ] && w=16
+    [ "$w" -gt 60 ] && w=60; [ "$w" -lt 20 ] && w=20
     case "$1" in
-        logger) echo "Notes the battery, the screen and the CPU every $(interval) s, at almost no cost; it pauses while the phone sleeps.  Now $(logger_state)."
-                watch_cost | sed 's/^/\nNow: /' ;;
-        data) echo "Reports and plots of the log, a live view, or a measure of what draws now." ;;
-        L-off) echo "Stop logging." ;;
-        L-cont) echo "Log until stopped, again after a reboot." ;;
-        L-[0-9]*) echo "Log for this long, then stop.  The run is listed among the reports' periods." ;;
-        L-iv) echo "How often a line is written.  At 30 s, 3 MB a year." ;;
-        reports) echo "Read or plot one period: since the last charge, the last hours, a timed run." ;;
-        live) echo "The last hour and the last 10 minutes, redrawn as the log grows." ;;
-        measure) echo "What draws the battery now, by process and hardware part.  Unplug first." ;;
-        log) echo "The log's last lines.  Del clears the log."
-             [ -s "$tsv" ] && printf '\n%s lines, %s\n' "$(( $(wc -l < "$tsv") - 1 ))" "$(du -h "$tsv" | cut -f1)" ;;
-        R-period) echo "Which stretch of the log.  Now: $(period_label)." ;;
-        R-read) echo "The draw ± its deviation, %/h and hours left, the screen, CPU and temperature, then the top CPU and battery users." ;;
-        R-plot) echo "Pick the curves, then the plot.  Now: $(curve_names)." ;;
-        R-saved) echo "A report saved by an older version.  Del removes it." ;;
-        V-plot) echo "The last hour, with the curves picked under Reports." ;;
-        V-read) echo "The figures of the last 10 minutes." ;;
-        M-*) echo "Keep using the phone, or leave it.  On USB the current reads zero." ;;
+        logger) echo "Every $(interval) s: battery, screen and CPU."
+                echo "Pauses while the phone sleeps."
+                watch_cost | sed 's/^[0-9]* lines, //; s/, .*//; s/^/Costs /' ;;
+        data) echo "Reports, plots, a live view, a measure now." ;;
+        L-cont) echo "Starts again after a reboot." ;;
+        L-[0-9]*) echo "Then stops; listed in the reports' periods." ;;
+        L-iv) echo "At 30 s, 3 MB a year." ;;
+        R-read) echo "The draw, hours left and top users." ;;
+        R-plot) echo "Now: $(curve_names)." ;;
+        measure) echo "What draws now, by process and part."; echo "Unplug first." ;;
+        log) [ -s "$tsv" ] && printf '%s lines, %s.  Del clears it.\n' "$(( $(wc -l < "$tsv") - 1 ))" "$(du -h "$tsv" | cut -f1)" ;;
+        M-*) echo "Unplug first: on USB it reads zero." ;;
         *) return ;;
-    esac | fmt -w "$w"
+    esac | fmt -s -w "$w"
 }
 
 root_lines() {
@@ -1003,7 +1030,7 @@ root_lines() {
         state=on
         [ "$end" -gt 0 ] && state="on, $(( (end - EPOCHSECONDS + 59) / 60 )) min"
     fi
-    printf '%s\t%s\n' back "← back" logger "Logger: $state ›" data "Data ›"
+    printf '%s\t%s\n' back "← back" logger "Logger: $state…" data "Data…"
 }
 
 logger_lines() {
@@ -1012,19 +1039,21 @@ logger_lines() {
         read -r _ iv start end <<< "$run"
         if [ "$end" -gt 0 ]; then cur=L-$(( (end - start + 30) / 60 )); else cur=L-cont; fi
     fi
-    printf '%s\t%s\n' back "← back" L-off "Off" L-cont "Continuous" \
+    printf '%s\t%s\n' L-off "Off" L-cont "Continuous" \
         L-10 "For 10 min" L-60 "For 1 hour" L-360 "For 6 hours" L-1440 "For 24 hours" |
         awk -F'\t' -v cur="${cur/#off/L-off}" -v left="$([ -n "$end" ] && [ "$end" -gt 0 ] &&
                 echo "$(( (end - EPOCHSECONDS + 59) / 60 )) min left")" '
-            { print $0 ($1 == cur ? "  ●" (left != "" ? " " left : "") : "") }'
-    printf '%s\t%s\n' L-iv "Every $(interval) s ›"
+            BEGIN { print "back\t← back" }
+            { print $1 "\t" ($1 == cur ? "● " : "  ") $2 ($1 == cur && left != "" ? ", " left : "") }'
+    printf '%s\t%s\n' L-iv "Every $(interval) s…"
 }
 
 interval_menu() {
     local pick run end=0
-    pick=$(printf '%s\t%s\n' back "← back" I-10 "Every 10 s" I-30 "Every 30 s" \
+    pick=$(printf '%s\t%s\n' I-10 "Every 10 s" I-30 "Every 30 s" \
                   I-60 "Every minute" I-300 "Every 5 minutes" |
-        awk -F'\t' -v cur="I-$(interval)" '{ print $0 ($1 == cur ? "  ●" : "") }' |
+        awk -F'\t' -v cur="I-$(interval)" 'BEGIN { print "back\t← back" }
+            { print $1 "\t" ($1 == cur ? "● " : "  ") $2 }' |
         list interval "How often a line is written" 3)
     case "$pick" in
         I-*)
@@ -1057,14 +1086,15 @@ period_label() { set -- $(period_range "$(cat "$periodf" 2>/dev/null || echo cha
 period_menu() {
     local pick cur
     cur=$(cat "$periodf" 2>/dev/null || echo charge)
-    pick=$({ printf '%s\t%s\n' back "← back" P-charge "Since the last charge" P-1 "Last hour" \
+    pick=$({ printf '%s\t%s\n' P-charge "Since the last charge" P-1 "Last hour" \
                  P-6 "Last 6 hours" P-24 "Last 24 hours" P-72 "Last 3 days" P-all "Everything"
              # The timed runs, newest first.
              tac "$runs" 2>/dev/null | head -n 20 | while read -r s e iv; do
                  printf 'P-run:%s:%s\tRun %s, %s\n' "$s" "$e" "$(date -d "@$s" '+%a %d %H:%M')" \
                      "$(dur $(( e - s )))"
              done; } |
-        awk -F'\t' -v cur="P-$cur" '{ print $0 ($1 == cur ? "  ●" : "") }' |
+        awk -F'\t' -v cur="P-$cur" 'BEGIN { print "back\t← back" }
+            { print $1 "\t" ($1 == cur ? "● " : "  ") $2 }' |
         list period "Which stretch of the log" 2)
     case "$pick" in P-*) mkdir -p "$statedir"; echo "${pick#P-}" > "$periodf" ;; esac
 }
@@ -1089,9 +1119,9 @@ curves_menu() {                 # curves_menu T0 T1|now: pick, then plot
         [ -n "$pick" ] || return
         mkdir -p "$statedir"; echo "$pick" > "$curvesf"
         if [ "$2" = now ]; then
-            show "$0" --plot-recent 3600
+            page "$0" --plot-recent 3600
         else
-            show "$0" --plot "$1" "$2" $(size)
+            page "$0" --plot "$1" "$2" $(size)
         fi
     done
 }
@@ -1104,27 +1134,20 @@ reports_lines() {
         run:*) p=$(IFS=:; set -- $p; date -d "@$2" '+run %a %H:%M') ;;
     esac
     n=$(curves | tr ',' '\n' | grep -c .)
-    printf '%s\t%s\n' back "← back" R-period "${p^} ›" R-read "Read" \
-        R-plot "Plot: $n curve$([ "$n" = 1 ] || echo s) ›"
-    # Reports saved by the older version, newest first.
-    ls -t "$statedir"/power-2*.log 2>/dev/null |
-        awk '{ n = $0; sub(/.*power-/, "", n); sub(/\.log$/, "", n)
-               printf "R-saved:%s\tSaved %s-%s %s:%s\n", $0, substr(n, 5, 2), substr(n, 7, 2),
-                      substr(n, 10, 2), substr(n, 12, 2) }'
+    printf '%s\t%s\n' back "← back" R-period "${p^}…" R-read "Figures" \
+        R-plot "Plot: $n curve$([ "$n" = 1 ] || echo s)…"
 }
 
 reports_menu() {
     local pick at=3 t0 t1 _
     while :; do
-        pick=$(reports_lines | list reports "Enter opens" "$at" \
-                   --bind="del:transform:case {1} in R-saved:*) f={1}; echo \"execute-silent(rm -f \${f#R-saved:})+reload($0 --lines reports)\" ;; esac")
+        pick=$(reports_lines | list reports "Enter opens" "$at")
         case "$pick" in
             R-period) period_menu; at=2 ;;
             R-read) report_period "$(cat "$periodf" 2>/dev/null || echo charge)" > "$rt/pro1x-power.report"
                     view "$rt/pro1x-power.report"; at=3 ;;
             R-plot) read -r t0 t1 _ <<< "$(period_range "$(cat "$periodf" 2>/dev/null || echo charge)")"
                     curves_menu "$t0" "$t1"; at=4 ;;
-            R-saved:*) view "${pick#R-saved:}" ;;
             *) return ;;
         esac
     done
@@ -1133,7 +1156,7 @@ reports_menu() {
 live_menu() {
     local pick at=2
     while :; do
-        pick=$(printf '%s\t%s\n' back "← back" V-plot "Plot, the last hour ›" V-read "Read, the last 10 min" |
+        pick=$(printf '%s\t%s\n' back "← back" V-plot "Plot, the last hour…" V-read "Figures, the last 10 min" |
             list live "$(watch_running >/dev/null && echo "Redrawn every $(interval) s" || echo "The logger is off")" "$at")
         case "$pick" in
             V-plot) curves_menu 0 now; at=2 ;;
@@ -1165,7 +1188,7 @@ log_view() {
 }
 
 data_lines() {
-    printf '%s\t%s\n' back "← back" reports "Reports ›" live "Live ›" measure "Measure now ›" \
+    printf '%s\t%s\n' back "← back" reports "Reports…" live "Live…" measure "Measure now…" \
         log "Log file"
 }
 
