@@ -1950,7 +1950,9 @@ window opened by a sway key binding.")
 ;;;   bin/pro1x-stream                   send the screen to another device
 ;;;   bin/pro1x-timezone                 timezone: pick, detect, automatic
 ;;;   bin/pro1x-timezone-admin           its root part (sudoers)
-;;;   bin/pro1x-nfc                      NFC wallet: read, save, replay badges
+;;;   bin/pro1x-power                    battery drain by process and hardware part
+;;;   bin/pro1x-power-admin              its root part: the system bus's traffic (sudoers)
+;;;   bin/pro1x-nfc                    NFC wallet: read, save, replay badges
 ;;;   bin/pro1x-nfc-feedback             NFC on the LED and the motor (feedbackd)
 ;;;   bin/pro1x-nfc-target               the kernel's report of a found card (UID)
 ;;;   bin/pro1x-nfc-listen               replay: LA_NFCID1 + NCI listen (nci_cmd)
@@ -2042,6 +2044,8 @@ window opened by a sway key binding.")
           ("pro1x-wifi-powersave" "bin/")
           ("pro1x-timezone" "bin/")
           ("pro1x-timezone-admin" "bin/")
+          ("pro1x-power" "bin/")
+          ("pro1x-power-admin" "bin/")
           ("pro1x-nfc" "bin/")
           ("pro1x-nfc-feedback" "bin/")
           ("pro1x-nfc-target" "bin/")
@@ -2253,6 +2257,17 @@ window opened by a sway key binding.")
                    "pro1x-power-button" "pro1x-camera-button" "pro1x-open"
                    "pro1x-osk" "pro1x-alarm-watch" "pro1x-waydroid"
                    "pro1x-waydroid-wake" "pro1x-automations"))
+                ;; gawk for the snapshots; iw, bluetoothctl and mmcli from
+                ;; the system profile.
+                (let ((power (string-append #$output "/bin/pro1x-power")))
+                  (chmod power #o755)
+                  (wrap-program power
+                    `("PATH" ":" prefix
+                      ,(map (lambda (p)
+                              (string-append (assoc-ref inputs p) "/bin"))
+                            '("coreutils" "fzf" "gawk" "grep" "procps" "sed")))))
+                ;; Run by sudo; it sets its own PATH (dbus-monitor, dbus-send).
+                (chmod (string-append #$output "/bin/pro1x-power-admin") #o755)
                 ;; inotifywait, for the shared folders' changes.
                 (let ((ms (string-append #$output "/bin/pro1x-waydroid-mediascan")))
                   (chmod ms #o755)

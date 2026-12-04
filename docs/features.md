@@ -49,6 +49,12 @@ suspend, deep sleep, charging (it goes above the charge limit).
 - Charge limit (85/80 %) set in config.scm; quick actions override it until reboot.
 - Plugging a charger vibrates once when it charges, twice when the charge limit
   holds it off (awake, panel on or off; Sway and Phosh).
+- Power use (quick actions): measures for 10 s to 2 min what the battery
+  gives (mW, %/h, hours left) and where it goes: CPU time and wakeups per
+  process with an estimated share of the drain, CPU clocks and deep idle,
+  GPU, display, Wi-Fi, Bluetooth, modem, DSPs, hot interrupts, wakeup
+  sources, the busiest D-Bus callers.  A 10 min log in the background
+  measures the idle drain with the phone locked.
 - Notification LED: blue for messages, purple for missed calls, white
   for the terminal bell (config.scm); breathing yellow
   while charging, green when full or held, red blip on low battery.

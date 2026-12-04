@@ -673,7 +673,9 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
                               ;; Its CPU mode line.
                               "/run/current-system/profile/bin/pro1x-cpu-mode, "
                               ;; Quick actions' charge limit.
-                              "/run/current-system/profile/bin/pro1x-charge-limit\n")))
+                              "/run/current-system/profile/bin/pro1x-charge-limit, "
+                              ;; Quick actions' Power use: the system bus's traffic.
+                              "/run/current-system/profile/bin/pro1x-power-admin\n")))
 
   ;; ── Services ──────────────────────────────────────────────────────────────
   (services

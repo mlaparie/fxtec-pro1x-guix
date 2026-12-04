@@ -1475,6 +1475,7 @@ line_value() {                  # line_value KEY
         fingerprint) dim "$(fingerprint_state)" ;;
         timezone) timezone_now ;;
         charge) charge_limit ;;
+        energy) pro1x-power --status 2>/dev/null ;;
         *) return 1 ;;
     esac
 }
@@ -1649,6 +1650,7 @@ lines() {
         "fingerprint Fingerprint                $(dim "$(fingerprint_state)")" \
         "timezone    Timezone                   $(timezone_now)" \
         "charge      Charge limit               $(charge_limit)" \
+        "energy      Power use                  $(pro1x-power --status 2>/dev/null)" \
         "power       Power menu                 lock, suspend, reboot, auto-sleep" \
         "edit        Edit this list             show, hide, reorder"
     rm -rf "$d"
@@ -2212,7 +2214,7 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
         --bind="load:transform:$preview" \
         --bind="resize:transform:$preview" \
         --bind="enter:transform:case {1} in
-                  hotspot|timezone|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
+                  hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
                   wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
                   sim) echo \"$sync_begin+execute($self --choose sim)+reload($self --lines)+$sync_end\" ;;
                   notif) echo \"$sync_begin+execute($self --notif)+reload($self --lines)+$sync_end\" ;;
@@ -2223,7 +2225,7 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
         --bind="right:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} +)\" ;;
                   caffeine|torch|airplane|osk) echo \"execute-silent($self --act-to {1} on)+reload($self --cached)\" ;;
-                  hotspot|timezone|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
+                  hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
                   wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
                   sim) echo \"$sync_begin+execute($self --choose sim)+reload($self --lines)+$sync_end\" ;;
                   notif) echo \"$sync_begin+execute($self --notif)+reload($self --lines)+$sync_end\" ;;

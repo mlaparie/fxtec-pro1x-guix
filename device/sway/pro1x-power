@@ -1,0 +1,395 @@
+#!/usr/bin/env bash
+# pro1x-power — where the battery goes: the drain over a sample, by process
+# and by hardware part.  Opened by Enter or Right on the Power use line of
+# sway-quick-actions, inside its window.
+#
+#   (no argument)            the menu: measure 10 s, 30 s or 2 min, log
+#                            10 min in the background, read the logs
+#   --measure SECONDS [LOG]  sample for SECONDS and print the report, or
+#                            write it to LOG with a battery line a minute
+#   --log MINUTES            the background log, for the idle drain: start
+#                            it, lock the phone, read it later under Logs
+#                            (~/.local/state/pro1x/power-DATE.log)
+#   --stop                   stop the running log
+#   --status                 one line for the quick actions line
+#
+# What it reads, all as the user: the fuel gauge (voltage_now, current_now:
+# negative while discharging, the driver polls it every 5 s), /proc/stat and
+# /proc/PID/stat for the CPU time and the main thread's voluntary context
+# switches of each process, /proc/interrupts, cpuidle and cpufreq
+# residencies, the GPU's devfreq statistics (its time counts only while the
+# GPU is awake), the network counters, /sys/class/wakeup, the remoteprocs,
+# runtime PM and the suspend statistics.  The system bus's traffic needs
+# root: pro1x-power-admin (sudoers in system/mobile.scm).  A process's share
+# of the drain is its share of the CPU time applied to the measured drain,
+# an estimate: the radios, the panel and the DSPs draw without CPU time.
+# The panel's brightness is the cached value; actual_brightness is never
+# read (it wedges the DSI link, AGENTS.md §7).
+#
+# State: measured over ssh on the phone (2026-12-04); the menu not yet
+# opened there.
+
+case "${FZF_DEFAULT_OPTS:-}" in
+    *--with-shell=*) ;;
+    *) export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:+$FZF_DEFAULT_OPTS }--with-shell='sh -c'" ;;
+esac
+
+rt="${XDG_RUNTIME_DIR:-/tmp}"
+sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
+statedir="${XDG_STATE_HOME:-$HOME/.local/state}/pro1x"
+pidfile="$rt/pro1x-power-log.pid"       # "PID END_EPOCH LOG"
+admin="/run/privileged/bin/sudo -n /run/current-system/profile/bin/pro1x-power-admin"
+bat=/sys/class/power_supply/battery
+backlight=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
+dsi=$(ls -d /sys/class/drm/card*-DSI-1 2>/dev/null | head -n 1)
+# Design capacity in mAh: the %/h of a current.
+mah=$(( $(cat $bat/charge_full_design 2>/dev/null || echo 3150000) / 1000 ))
+
+# ── Snapshots ─────────────────────────────────────────────────────────────
+# snapshot DIR: the counters this moment, one file each.
+snapshot() {
+    local d=$1 c
+    mkdir -p "$d"
+    date +%s%N > "$d/ns"
+    head -n 1 /proc/stat > "$d/stat"
+    grep ^processes /proc/stat > "$d/forks"
+    cat /proc/interrupts > "$d/irq"
+    # pid ticks child-ticks vctx comm, in one awk: a loop with a read per
+    # process took 15 s for 550 processes.  A process gone since the glob is
+    # skipped.  The children's ticks (cutime, cstime) are the short-lived
+    # commands a daemon runs, which no snapshot catches themselves: the
+    # bar's shell blocks were 29 % of a core that way (2026-12-04).
+    gawk 'BEGINFILE { if (ERRNO) nextfile }
+          FILENAME ~ /\/stat$/ && FNR == 1 {
+              match($0, /\(.*\)/); comm = substr($0, RSTART + 1, RLENGTH - 2)
+              split(substr($0, RSTART + RLENGTH + 1), f, " ")
+              split(FILENAME, a, "/"); p = a[3]
+              ticks[p] = f[12] + f[13]; kids[p] = f[14] + f[15]; name[p] = comm }
+          FILENAME ~ /\/status$/ && /^voluntary_ctxt_switches/ {
+              split(FILENAME, a, "/"); vol[a[3]] = $2 }
+          END { for (p in ticks) print p, ticks[p], kids[p], vol[p] + 0, name[p] }' \
+        /proc/[0-9]*/stat /proc/[0-9]*/status > "$d/procs" 2>/dev/null
+    for c in /sys/devices/system/cpu/cpu[0-9]*; do
+        for s in "$c"/cpuidle/state*; do
+            printf '%s %s %s\n' "${c##*/cpu}" "${s##*/state}" "$(cat "$s/time")"
+        done
+    done > "$d/idle"
+    for p in /sys/devices/system/cpu/cpufreq/policy*; do
+        awk -v p="${p##*/policy}" '{ print p, $1, $2 }' "$p/stats/time_in_state"
+    done > "$d/freq"
+    # devfreq's table: the frequency first, its time in ms last.
+    awk 'NF > 2 && $1 != "From" && $1 != ":" { sub(/^\*/, ""); print $1, $NF }' \
+        /sys/class/devfreq/*.gpu/trans_stat > "$d/gpu" 2>/dev/null
+    for i in wlan0 rmnet_ipa0; do
+        [ -d /sys/class/net/$i ] &&
+            echo "$i $(cat /sys/class/net/$i/statistics/rx_bytes) $(cat /sys/class/net/$i/statistics/tx_bytes)"
+    done > "$d/net"
+    for w in /sys/class/wakeup/wakeup*; do
+        echo "$(cat "$w/event_count") $(cat "$w/name")"
+    done > "$d/wakeup"
+}
+
+# One fuel gauge reading: "epoch mV mA % status" (mA negative: discharging).
+battery_line() {
+    printf '%s %s %s %s %s\n' "$(date +%s)" \
+        "$(( $(cat $bat/voltage_now) / 1000 ))" "$(( $(cat $bat/current_now) / 1000 ))" \
+        "$(cat $bat/capacity)" "$(cat $bat/status | tr ' ' _)"
+}
+
+# ── The report ────────────────────────────────────────────────────────────
+delta() { awk -v a="$1" -v b="$2" 'BEGIN { print b - a }'; }
+
+report() {                      # report DIR0 DIR1 BATTERY_SAMPLES DBUS
+    local d0=$1 d1=$2 bats=$3 dbus=$4 ms ncpu
+    ms=$(awk -v a="$(cat "$d0/ns")" -v b="$(cat "$d1/ns")" 'BEGIN { printf "%d", (b - a) / 1e6 }')
+    ncpu=$(grep -c ^processor /proc/cpuinfo)
+    printf 'Power use, %d s, %s\n\n' "$(( (ms + 500) / 1000 ))" "$(date '+%H:%M')"
+
+    # Battery: the average of the gauge's readings over the sample.
+    awk -v mah="$mah" '
+        { n++; v += $2; i += $3; cap = $4; st = $5 }
+        END {
+            if (!n) { print "Battery   no reading"; exit }
+            v /= n; i /= n; mw = v * (i < 0 ? -i : i) / 1000
+            gsub(/_/, " ", st)
+            printf "Battery   %.2f V  %+d mA  %d mW  %s, %d %%\n", v / 1000, i, mw, tolower(st), cap
+            if (st ~ /^Dis/ && i < -5) {
+                ph = -i / mah * 100
+                printf "          %.1f %%/h, %.1f h left at this rate\n", ph, cap / ph
+            } else if (st ~ /^Charg/) {
+                printf "          %.1f %%/h charging\n", i / mah * 100
+            } else {
+                print "          on USB power: the drain is not measurable"
+            }
+        }' "$bats"
+
+    # CPU: busy ticks of /proc/stat, the average clock of each cluster from
+    # time_in_state, their deep idle from cpuidle (the states past WFI).
+    printf 'CPU       '
+    paste -d' ' "$d0/stat" "$d1/stat" | awk -v n="$ncpu" '{
+        h = NF / 2; tot = 0; idle = 0
+        for (k = 2; k <= h; k++) { d = $(k + h) - $k; tot += d; if (k == 5 || k == 6) idle += d }
+        printf "%d %% busy (%.1f of %d cores)", tot ? (tot - idle) * 100 / tot : 0, tot ? (tot - idle) * n / tot : 0, n }'
+    paste -d' ' "$d0/freq" "$d1/freq" | awk '
+        { d = $6 - $3; t[$1] += d; s[$1] += d * $2 }
+        END { for (p in t) if (t[p]) printf ", %s %.2f GHz", (p == 0 ? "little" : "big"), s[p] / t[p] / 1e6; print "" }'
+    paste -d' ' "$d0/idle" "$d1/idle" | awk -v ms="$ms" '
+        $2 > 0 { c = ($1 < 4 ? "little" : "big"); t[c] += $6 - $3
+                 if (!(($1, c) in seen)) { seen[$1, c] = 1; n[c]++ } }
+        END { printf "          deep idle"
+              for (c in t) if (n[c]) printf " %s %d %%", c, t[c] / 1000 / ms * 100 / n[c]
+              print "" }'
+    printf '          %d processes started /s\n' \
+        "$(awk -v ms="$ms" 'NR == FNR && /^processes/ { a = $2 } NR != FNR && /^processes/ { printf "%d", ($2 - a) * 1000 / ms }' "$d0/forks" "$d1/forks")"
+
+    # GPU: devfreq counts time only while the GPU is awake.
+    paste -d' ' "$d0/gpu" "$d1/gpu" | awk -v ms="$ms" -v st="$(cat /sys/class/devfreq/*.gpu/device/power/runtime_status 2>/dev/null)" '
+        { d = $4 - $2; t += d; s += d * $1 }
+        END { if (t) printf "GPU       awake %d %%, %d MHz average, now %s\n", t * 100 / ms, s / t / 1e6, st
+              else printf "GPU       asleep the whole time, now %s\n", st }'
+
+    # Display: the DPMS state of the connector, the cached brightness (never
+    # actual_brightness, it wedges the panel).
+    printf 'Display   %s, brightness %s/%s\n' \
+        "$(tr 'A-Z' 'a-z' < "$dsi/dpms" 2>/dev/null || echo '?')" \
+        "$(cat "$backlight/brightness" 2>/dev/null)" "$(cat "$backlight/max_brightness" 2>/dev/null)"
+
+    # Radios.
+    local link ps
+    if [ -d /sys/class/net/wlan0 ]; then
+        link=$(iw dev wlan0 link 2>/dev/null)
+        ps=$(iw dev wlan0 get power_save 2>/dev/null | awk '{ print $3 }')
+        if [ "${link%%$'\n'*}" = "Not connected." ] || [ -z "$link" ]; then
+            printf 'Wi-Fi     not connected\n'
+        else
+            printf 'Wi-Fi     %s GHz, power save %s, %s\n' \
+                "$(printf '%s\n' "$link" | awk '/freq:/ { print ($2 > 4000 ? "5" : "2.4") }')" "${ps:-?}" \
+                "$(net_rate wlan0 "$d0" "$d1" "$ms")"
+        fi
+    fi
+    local btshow
+    btshow=$(timeout 3 bluetoothctl show 2>/dev/null)
+    if printf '%s' "$btshow" | grep -q 'Powered: yes'; then
+        printf 'Bluetooth on%s, %s connected, %s known\n' \
+            "$(printf '%s' "$btshow" | grep -q 'Discovering: yes' && echo ', discovering')" \
+            "$(timeout 3 bluetoothctl devices Connected 2>/dev/null | grep -c '^Device')" \
+            "$(timeout 3 bluetoothctl devices 2>/dev/null | grep -c '^Device')"
+    else
+        printf 'Bluetooth off\n'
+    fi
+    local kv
+    kv=$(timeout 5 mmcli -m any --output-keyvalue 2>/dev/null)
+    if [ -n "$kv" ]; then
+        printf 'Modem     %s%s%s\n' \
+            "$(printf '%s\n' "$kv" | sed -n 's/^modem.generic.state *: //p')" \
+            "$(printf '%s\n' "$kv" | sed -n 's/^modem.generic.access-technologies.value\[1\] *: /, /p' | tr 'a-z' 'A-Z')" \
+            "$([ -d /sys/class/net/rmnet_ipa0 ] && printf ', %s' "$(net_rate rmnet_ipa0 "$d0" "$d1" "$ms")")"
+    else
+        printf 'Modem     off or no ModemManager\n'
+    fi
+    printf 'Location  %s%s\n' "$(cat "$statedir/location" 2>/dev/null || echo on)" \
+        "$(pgrep -x geoclue >/dev/null && echo ', GeoClue running')"
+    printf 'DSPs      '
+    for r in /sys/class/remoteproc/remoteproc*; do printf ' %s %s' "$(cat "$r/name")" "$(cat "$r/state")"; done
+    echo
+    printf 'Suspend   %s done, %s failed since boot\n' \
+        "$(cat /sys/power/suspend_stats/success 2>/dev/null)" "$(cat /sys/power/suspend_stats/fail 2>/dev/null)"
+    # Devices awake the whole time (runtime PM), by their usual names.
+    printf 'Awake     '
+    for p in /sys/bus/platform/devices/*/power/runtime_status; do
+        [ "$(cat "$p")" = active ] || continue
+        p=${p%/power/runtime_status}; p=${p##*/}; p=${p#*.}
+        case "$p" in phy|qfprom|*:*) continue ;; esac
+        echo "$p"
+    done | sort -u | paste -sd' '
+
+    # Processes: CPU time of one core, the estimated share of the drain.
+    local mw
+    mw=$(awk '{ n++; v += $2; i += $3; st = $5 } END { if (n && st ~ /^Dis/) printf "%d", v / n * (i < 0 ? -i : i) / n / 1000 }' "$bats")
+    printf '\nProcesses  CPU%% of one core: own, its commands; wake/s%s\n' "${mw:+; est. mW}"
+    sort -s -k1,1n "$d0/procs" "$d1/procs" | awk -v ms="$ms" -v mw="$mw" -v self="$$" -v stat0="$(cat "$d0/stat")" -v stat1="$(cat "$d1/stat")" '
+        BEGIN { split(stat0, a, " "); split(stat1, b, " ")
+                for (k = 2; k <= 9; k++) if (k != 5 && k != 6) busy += b[k] - a[k] }
+        $1 == last { n = $5; for (k = 6; k <= NF; k++) n = n " " $k
+                     if ($1 == self) n = "pro1x-power itself"
+                     t[n] += $2 - lt; c[n] += $3 - lc; w[n] += $4 - lw }
+        { last = $1; lt = $2; lc = $3; lw = $4 }
+        END { for (n in t) if (t[n] + c[n] > 0 || w[n] / (ms / 1000) >= 1)
+                  printf "%5.1f %5.1f %5.0f %s%s\n", t[n] * 1000 / ms, c[n] * 1000 / ms, w[n] * 1000 / ms, substr(n, 1, 16),
+                         (mw && busy) ? sprintf(" ~%d mW", (t[n] + c[n]) / busy * mw) : "" }' |
+        sort -k1,1rn -k2,2rn | awk '{ s[NR] = $0; k[NR] = $1 + $2 } END { for (i = 1; i <= NR; i++) print k[i] "\t" s[i] }' |
+        sort -rn | cut -f2 | head -n 10
+
+    # Interrupts: the hot ones, per second.
+    printf '\nInterrupts /s\n'
+    paste -d'\t' "$d0/irq" "$d1/irq" | awk -F'\t' -v ms="$ms" -v n="$ncpu" '
+        NR > 1 { split($1, a, " "); split($2, b, " "); s = 0
+                 for (k = 2; k <= n + 1; k++) s += b[k] - a[k]
+                 if (s <= 0) next
+                 d = ""; for (k = n + 2; k <= length(b); k++) d = d " " b[k]
+                 sub(/^ +(GICv3|[^ ]+) +[0-9]+ +(Level|Edge) +/, " ", d); sub(/^ +/, "", d)
+                 printf "%6d %s %s\n", s * 1000 / ms, a[1], d }' | sort -rn | head -n 6
+
+    # Wakeup sources: events per second.
+    printf '\nWakeup sources /s\n'
+    paste -d' ' "$d0/wakeup" "$d1/wakeup" | awk -v ms="$ms" '
+        { h = int(NF / 2) + 1; d = $(h) - $1; if (d <= 0) next
+          nm = ""; for (k = h + 1; k <= NF; k++) nm = nm " " $k
+          if (nm == "") nm = " (unnamed)"
+          ev[nm] += d }
+        END { for (nm in ev) printf "%6.1f%s\n", ev[nm] * 1000 / ms, nm }' | sort -rn | head -n 6
+
+    # The system bus, as root.
+    printf '\nD-Bus calls /s (sender, destination)\n'
+    if [ -s "$dbus" ]; then cat "$dbus"; else echo "  not read (pro1x-power-admin needs sudo)"; fi
+}
+
+net_rate() {                    # net_rate IFACE DIR0 DIR1 MS: "12 kbit/s down, 3 up"
+    awk -v i="$1" -v ms="$4" '
+        $1 == i { if (!n) { r0 = $2; t0 = $3; n = 1 } else { r1 = $2; t1 = $3 } }
+        END { printf "%.0f kbit/s down, %.0f up", (r1 - r0) * 8 / ms, (t1 - t0) * 8 / ms }' "$2/net" "$3/net"
+}
+
+# ── Measuring ─────────────────────────────────────────────────────────────
+measure() {                     # measure SECONDS [LOG]
+    local secs=$1 log=$2 tmp end now dsecs
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/pro1x-power.XXXXXX")
+    trap 'rm -rf "$tmp"; [ -n "$log" ] && rm -f "$pidfile"' EXIT
+    if [ -n "$log" ]; then
+        mkdir -p "${log%/*}"
+        echo "$$ $(( $(date +%s) + secs )) $log" > "$pidfile"
+        printf 'Power log, %d min from %s\n%-6s %6s %6s %6s %4s  %s\n' \
+            "$(( secs / 60 ))" "$(date '+%H:%M')" time mV mA mW % status > "$log"
+    fi
+    snapshot "$tmp/0"
+    # The bus, for the first seconds; the gauge every 5 s, as the driver polls.
+    dsecs=$(( secs < 10 ? secs : 10 ))
+    $admin dbus "$dsecs" > "$tmp/dbus" 2>/dev/null &
+    end=$(( $(date +%s) + secs )); : > "$tmp/bat"; lastmin=
+    while :; do
+        battery_line >> "$tmp/bat"
+        now=$(date +%s)
+        # In a log, a line a minute: how the drain moves.
+        [ -n "$log" ] && [ "$(( now / 60 ))" != "$lastmin" ] && lastmin=$(( now / 60 )) &&
+            awk '{ printf "%s %6d %6d %6d %4d  %s\n", strftime("%H:%M", $1), $2, $3, $2 * ($3 < 0 ? -$3 : $3) / 1000, $4, $5 }' \
+                <<< "$(tail -n 1 "$tmp/bat")" >> "$log"
+        [ "$now" -ge "$end" ] && break
+        sleep $(( end - now < 5 ? end - now : 5 ))
+    done
+    wait
+    snapshot "$tmp/1"
+    if [ -n "$log" ]; then
+        { echo; report "$tmp/0" "$tmp/1" "$tmp/bat" "$tmp/dbus"; } >> "$log"
+    else
+        report "$tmp/0" "$tmp/1" "$tmp/bat" "$tmp/dbus"
+    fi
+}
+
+log_running() {                 # exit 0 with "PID END LOG" on stdout
+    [ -r "$pidfile" ] || return 1
+    read -r pid end log < "$pidfile"
+    kill -0 "$pid" 2>/dev/null || { rm -f "$pidfile"; return 1; }
+    echo "$pid $end $log"
+}
+
+start_log() {                   # start_log MINUTES
+    local log
+    log="$statedir/power-$(date +%Y%m%d-%H%M).log"
+    setsid -f "$0" --measure $(( $1 * 60 )) "$log" >/dev/null 2>&1 < /dev/null
+}
+
+stop_log() {
+    local run
+    run=$(log_running) || return 0
+    set -- $run
+    kill "$1" 2>/dev/null
+    rm -f "$pidfile"
+}
+
+status() {                      # the quick actions line
+    local last run
+    if run=$(log_running); then
+        set -- $run
+        printf 'logging, %d min left\n' "$(( ($2 - $(date +%s) + 59) / 60 ))"
+    elif last=$(ls -t "$statedir"/power-*.log 2>/dev/null | head -n 1) && [ -n "$last" ]; then
+        awk '/^Battery/ { b = $0 } END { if (b) { sub(/^Battery +/, "", b); print "last log: " b } else print "logs saved" }' "$last"
+    else
+        echo "drain by process and part"
+    fi
+}
+
+# ── The menu ──────────────────────────────────────────────────────────────
+view() {                        # view FILE: the report, scrolled like a list
+    fzf --listen="$sock" --disabled --no-sort --layout=reverse-list --no-info \
+        --margin=1,2 --color=16,gutter:-1,fg+:-1,bg+:-1 --prompt='power use > ' \
+        --header='← back' --bind='left:abort' --bind='enter:abort' --bind='right:ignore' \
+        < "$1" >/dev/null
+}
+
+do_measure() {                  # do_measure SECONDS
+    printf '\033[H\033[2J\033[3J'
+    printf 'Measuring for %s s…\nKeep using the phone as usual, or leave it.\n' "$1"
+    ( measure "$1" ) > "$rt/pro1x-power.report"
+    view "$rt/pro1x-power.report"
+}
+
+logs_list() {                   # the saved logs, newest first: PATH<TAB>label
+    printf '%s\t← back\n' back
+    ls -t "$statedir"/power-*.log 2>/dev/null |
+        awk '{ n = $0; sub(/.*power-/, "", n); sub(/\.log$/, "", n)
+               printf "%s\t%s-%s-%s  %s:%s\n", $0, substr(n, 1, 4), substr(n, 5, 2),
+                      substr(n, 7, 2), substr(n, 10, 2), substr(n, 12, 2) }'
+}
+
+logs_menu() {
+    local pick
+    while :; do
+        pick=$(logs_list |
+            fzf --listen="$sock" --delimiter='\t' --with-nth=2 --prompt='logs > ' \
+                --layout=reverse-list --no-info --cycle --margin=1,2 --color=16,gutter:-1 \
+                --bind='load:pos(2)' --bind='left:abort' --bind='right:accept' \
+                --header='Enter reads, Del removes' \
+                --bind="del:execute-silent([ -f {1} ] && rm -f {1})+reload($0 --logs-list)" |
+            cut -f1)
+        [ -n "$pick" ] && [ -f "$pick" ] || return
+        view "$pick"
+    done
+}
+
+case "${1:-}" in
+    --measure) measure "$2" "${3:-}"; exit ;;
+    --log) start_log "${2:-10}"; exit ;;
+    --stop) stop_log; exit ;;
+    --status) status; exit ;;
+    --logs-list) logs_list; exit ;;
+    --help|-h) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
+esac
+
+trap 'rm -f "$rt/pro1x-tool.done"' EXIT
+while :; do
+    if run=$(log_running); then
+        set -- $run
+        logline="Logging, $(( ($2 - $(date +%s) + 59) / 60 )) min left: stop"
+    else
+        logline="Log 10 min in the background"
+    fi
+    choice=$(printf '%s\t%s\n' \
+        back "← back" \
+        10 "Measure 10 s" \
+        30 "Measure 30 s" \
+        120 "Measure 2 min" \
+        log "$logline" \
+        logs "Logs ($(ls "$statedir"/power-*.log 2>/dev/null | wc -l))" |
+        fzf --listen="$sock" --delimiter='\t' --with-nth=2 --prompt='power use > ' \
+            --layout=reverse-list --no-info --cycle --margin=1,2 \
+            --color=16,gutter:-1 --bind='load:pos(3)' --bind='left:abort' --bind='right:accept' \
+            --header='A log runs while the phone is locked.' |
+        cut -f1)
+    case "$choice" in
+        10|30|120) do_measure "$choice" ;;
+        log) if log_running >/dev/null; then stop_log; else start_log 10; fi ;;
+        logs) logs_menu ;;
+        *) break ;;
+    esac
+done
+: > "$rt/pro1x-tool.done"
