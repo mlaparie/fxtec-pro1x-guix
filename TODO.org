@@ -31,8 +31,8 @@ Important, larger:
 5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)][Play Integrity]]: the Android 11 profile is on the phone with the Pixel 5 identity; the author signs in there, checks BASIC, then tries Boursorama.
 6. [#B] [[*A port branch on wl-cast instead of its own stream tools]]: the port still ships
    pro1x-stream-webrtc beside wl-cast.
-7. [#C] (was A) [[*Bootcount fallback; a pinned known-good boot entry]]: the author sees U-Boot at
-   each boot; it matters only for kernel deploys while the author is away.
+7. [#B] [[*Recovery boot entry: install and boot it once with the author (2026-12-04)][Recovery entry]]: built; deploy, pin and boot it once with the author.
+   ([[*Bootcount fallback]] stays [#C].)
 Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, sensor power off when idle][fingerprint interrupt]] A to B (comfort);
 [[*Wi-Fi: 500 ms to the router on the home network's 2.4 GHz band][2.4 GHz Wi-Fi]] B to C (40 ms now);
 [[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user; cancelled 2026-12-04, encryption mandatory).
@@ -923,15 +923,36 @@ The phone runs btrfs since 2026-11-08; no one else installed the port (author).
 *** CANCELLED [#B] Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)
 2026-12-04, author: encryption is mandatory.  =scripts/flash.sh= is the encrypted flash now
 (flash-encrypted.sh merged into it, the plain path removed; =--encrypt= accepted, ignored).
-The initrd still boots a plain layout flashed before.  =systems/minimal.scm= stays as a build
-baseline but cannot be installed (no unlock in its initrd): drop it, or give it the mobile
-system's initrd, if it is ever wanted on the phone.  The merged script made images with
-=--output= from a dummy U-Boot and ext4 root (passphrase checked on the header); not yet run
-against the phone.
+The initrd still boots a plain layout flashed before.  =systems/minimal.scm= has the mobile
+system's initrd since, and is the recovery (see the recovery item).  The merged script made
+images with =--output= from a dummy U-Boot and ext4 root (passphrase checked on the header);
+not yet run against the phone.
 *** WAIT [#B] After the reflash: a reboot test, the new U-Boot entry
-*** TODO [#C] Bootcount fallback; a pinned known-good boot entry
+*** WAIT [#B] Recovery boot entry: install and boot it once with the author (2026-12-04)
+The pinned known-good entry half of the old bootcount item.  Author: "keep minimal.scm and
+maybe this should be our recovery".  =systems/minimal.scm= is now the recovery: the mobile
+system's kernel, kernel command line and initrd (shared in system common: the initrd and
+parameters derivations are the same as mobile's), console logins, USB SSH, NetworkManager
+with the saved networks, repair tools.  Pinned by =scripts/install-recovery.sh= at
+=/var/lib/pro1x/recovery.conf= (GC root), not by Guix's =menu-entries=: those land as entry 2
+of Guix's extlinux.conf (shifting the prev slots), are rebuilt by each deploy and vanish on a
+roll-back to an older generation.  =pro1x-boot-menu= copies its files and gives it U-Boot slot
+N+2 (serial gadget moved to N+7, over "Dump clocks"): no U-Boot reflash.  The recovery keeps
+the phone's /etc/passwd, shadow, group: saved before activation by its boot program, put back
+by =pro1x-recovery-accounts=.  Build-tested only: the recovery entry and system, the mobile
+system with the new boot menu script (kernel and initrd unchanged); the script run on a copy
+of the plain area on the PC.  Left, author present:
+1. deploy the mobile system from this commit (=scripts/deploy.sh=; the boot menu script
+   changes, not the kernel or initrd), then =bash scripts/install-recovery.sh= (about 220 MB
+   to copy);
+2. check =/boot/boot/extlinux/menu.env= has the Recovery line at slot 6 and =recovery.conf=;
+3. reboot, volume-down, pick Recovery; passphrase; SSH over USB and the tty1 login; =nmcli=;
+   =herd status pro1x-recovery-accounts= (stopped, done) and =/etc/passwd= the full one;
+4. =guix system list-generations=, reboot to the current entry and check the mobile system
+   (accounts, Wi-Fi, menu).  If Recovery hangs: volume-down, the first entry.
+*** TODO [#C] Bootcount fallback
 2026-12-04, author: maybe not needed while U-Boot shows at boot; it matters only for kernel
-deploys while the author is away.
+deploys while the author is away.  The pinned entry is the recovery item above.
 *** DONE [#C] Wi-Fi takes about 100 s to connect after a boot
 Not on the boot of 2026-11-20 20:21 (/var/log/messages): ath10k's firmware at 26-34 s, wlan0
 in NetworkManager at 34 s, associated at 39.7 s, 5 s after wlan0 appeared.  Reopen with a

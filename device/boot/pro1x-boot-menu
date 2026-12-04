@@ -7,6 +7,7 @@
 # older generations, newest first):
 #   prev1.conf .. prevN.conf  one previous generation each, for U-Boot's menu
 #   noresume.conf             the current system with `noresume' (hibernation)
+#   recovery.conf             the pinned recovery system, if there is one
 #   menu.env                  that menu's labels and countdown, loaded by
 #                             U-Boot with `env import -t' (see packages/uboot.scm)
 #
@@ -20,7 +21,18 @@
 # to U-Boot, and U-Boot never reads it.  DIR is ROOT/boot/extlinux.
 #
 # Environment: PRO1X_SYSTEM_LINK, the current generation's profile link (default
-# /var/guix/profiles/system), for its number and date.
+# /var/guix/profiles/system), for its number and date.  PRO1X_RECOVERY, the
+# pinned recovery entry (default /var/lib/pro1x/recovery.conf).
+#
+# Recovery: scripts/install-recovery.sh links /var/lib/pro1x/recovery.conf to an
+# extlinux.conf holding one entry, the minimal system (system/minimal.scm), and
+# keeps it as a GC root.  Deploys never change it.  Its files are copied to the
+# plain area after the current system's and before older generations', and it
+# gets U-Boot menu slot N+2, right after the previous generations, in place of
+# U-Boot's "Enable serial console gadget", which moves to slot N+7 in place of
+# "Dump clocks" (U-Boot's qcom-phone.env renumbered by packages/uboot.scm).
+# A generation older than this does not know the entry: booted, it drops the
+# line from the menu until a newer one runs.
 #
 # Hibernation: with --plain-area, the swap file's resume arguments, which
 # pro1x-swap keeps in /var/lib/pro1x/resume, are added to the current
@@ -49,6 +61,7 @@ src=$1 dir=$2 n=$3 delay=$4
 link=${PRO1X_SYSTEM_LINK:-/var/guix/profiles/system}
 dtb=qcom/sm6115-fxtec-pro1x.dtb
 resume=$(cat /var/lib/pro1x/resume 2>/dev/null || true)
+recovery=${PRO1X_RECOVERY:-/var/lib/pro1x/recovery.conf}
 
 # Files from the flash carry the PC user's uid, the phone user's too: U-Boot boots
 # whatever is here, so only root may write.
@@ -106,11 +119,22 @@ remove_unwanted() {             # remove_unwanted WANTED-DIRS
     done
 }
 
+# The recovery's entry, empty without one (or if its store files are gone).
+rtext=
+if [ -f "$recovery" ]; then
+    rtext=$(entry "$recovery" 1)
+    for path in $(printf '%s\n' "$rtext" | store_files); do
+        [ -e "$path" ] || rtext=
+    done
+fi
+
 if [ -n "$root" ]; then
-    wanted=$(i=1; while [ "$i" -le $((n + 1)) ]; do
-                 entry "$src" "$i" | store_files
-                 i=$((i + 1))
-             done | sed -n 's|^/gnu/store/\([^/]*\).*|\1|p' | tr '\n' ' ')
+    wanted=$({ i=1; while [ "$i" -le $((n + 1)) ]; do
+                   entry "$src" "$i" | store_files
+                   i=$((i + 1))
+               done
+               printf '%s\n' "$rtext" | store_files
+             } | sed -n 's|^/gnu/store/\([^/]*\).*|\1|p' | tr '\n' ' ')
     tmp="$dir/.extlinux.conf.tmp"
     # The header, then each entry whose files are in place.
     awk '/^[[:space:]]*LABEL[[:space:]]/ { exit } { print }' "$src" > "$tmp"
@@ -131,6 +155,17 @@ if [ -n "$root" ]; then
                 cat
             fi >> "$tmp"
         kept=$((kept + 1))
+        # The recovery next: before older generations, after the current one.
+        if [ "$i" = 1 ] && [ -n "$rtext" ]; then
+            if ! copy_entry "$rtext"; then
+                remove_unwanted "$wanted"
+                copy_entry "$rtext" || rtext=
+            fi
+            if [ -n "$rtext" ]; then
+                rtext=$(printf '%s\n' "$rtext" |
+                    sed 's#\(KERNEL\|INITRD\|FDTDIR\) */gnu/store/#\1 /files/#; s#/lib/dtbs$#/dtbs#')
+            fi
+        fi
         i=$((i + 1))
     done
     if [ "$kept" = 0 ]; then
@@ -213,6 +248,23 @@ while [ "$i" -le "$n" ]; do
     echo "bootmenu_$((i + 1))=$title=sysboot scsi 0#userdata any \${scriptaddr} /boot/extlinux/prev$i.conf; pause" >> "$env_tmp"
     i=$((i + 1))
 done
+# Slot N+2 (see Recovery above).
+if [ -n "$rtext" ]; then
+    label=$(printf '%s\n' "$rtext" | head -n 1 | sed 's/^[[:space:]]*LABEL[[:space:]]*//')
+    {
+        echo "TIMEOUT 0"
+        echo "PROMPT 0"
+        echo "DEFAULT $label"
+        printf '%s\n' "$rtext"
+    } > "$dir/.recovery.tmp"
+    mv -f "$dir/.recovery.tmp" "$dir/recovery.conf"
+    when=$(date -d "@$(stat -c %Y "$recovery" 2>/dev/null)" '+%Y-%m-%d' 2>/dev/null || true)
+    title=$(printf '%s\n' "$label${when:+, pinned $when}" | tr -d =)
+    echo "bootmenu_$((n + 2))=$title=sysboot scsi 0#userdata any \${scriptaddr} /boot/extlinux/recovery.conf; pause" >> "$env_tmp"
+    echo "bootmenu_$((n + 7))=Enable serial console gadget=run serial_gadget" >> "$env_tmp"
+else
+    rm -f "$dir/recovery.conf"
+fi
 for f in "$dir"/prev*.conf; do
     [ -e "$f" ] || continue
     nn=${f##*/prev}; nn=${nn%.conf}

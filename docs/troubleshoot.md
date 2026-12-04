@@ -3,7 +3,51 @@
 ## The phone does not come back after an update
 
 Hold **volume-down** at power-on, pick an older generation in the U-Boot
-menu, then `sudo guix system roll-back` or fix the configuration.
+menu, then `sudo guix system roll-back` or fix the configuration.  If no
+generation boots far enough, pick **Recovery**.
+
+## Recovery
+
+A small system pinned in U-Boot's menu, which deploys and roll-backs do
+not replace: the minimal system (`systems/minimal.scm`), with the same
+kernel and initrd as the mobile system.  It asks for the passphrase as
+usual, then gives:
+
+- a text login on the panel (tty1, keyboard out; tty2-6 with Alt+F2…);
+- SSH over USB at 172.16.42.1: root with the deploy key, `user` with its
+  password (accounts and passwords are the phone's own);
+- Wi-Fi with the networks the phone already knows (`nmcli`, `nmtui`);
+- `guix`, `btrfs`, `cryptsetup`, `e2fsck`, `vi` (nvi), `nano`, `emacs`
+  (minimal), `rsync`, `scp`/`sftp`, `git`.
+
+The phone's system profile stays the mobile system's, so from the recovery:
+
+```sh
+guix system list-generations        # which ones exist
+sudo guix system roll-back          # back one generation
+sudo guix system switch-generation 355
+reboot
+```
+
+The U-Boot menu follows within seconds (pro1x-boot-menu runs in the recovery
+too).  It does not resume a hibernated session: that image is discarded.
+
+**Install or update it** from the PC, phone on USB (or a Tailscale address):
+
+```sh
+bash scripts/install-recovery.sh [host]
+```
+
+It builds the recovery (the kernel must already be in the PC's store, from
+CI), copies it, links it as `/var/lib/pro1x/recovery.conf` (a GC root; the
+one before stays as `recovery-previous.conf`), and the menu gets the line
+**Recovery, Linux …, pinned DATE**, after the previous generations.  The
+line needs a generation that knows it (from 2026-12-04); an older one,
+booted, drops it until a newer one runs again.
+
+**Remove it**: `rm /var/lib/pro1x/recovery.conf
+/var/guix/gcroots/pro1x-recovery` on the phone, then `herd restart
+pro1x-boot-menu`.
 
 ## No SSH over USB
 

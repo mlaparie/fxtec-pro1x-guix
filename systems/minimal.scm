@@ -1,6 +1,8 @@
-;;; systems/minimal.scm — the Pro¹x minimal system, as shipped
+;;; systems/minimal.scm — the Pro¹x minimal system: the recovery
 ;;;
-;;; The system itself is (fxtec-pro1x system minimal) in the channel.
+;;; The system itself is (fxtec-pro1x system minimal) in the channel.  It is
+;;; not deployed as a generation: scripts/install-recovery.sh pins it as the
+;;; Recovery entry of U-Boot's menu (systems/recovery.scm).
 
 (use-modules (gnu)
              (guix gexp)

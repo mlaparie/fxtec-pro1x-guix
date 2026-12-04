@@ -97,7 +97,8 @@
   #:export (pro1x-hardware-configuration
             pro1x-hardware-configuration?
             make-pro1x-hardware-configuration
-            pro1x-hardware-service-type))
+            pro1x-hardware-service-type
+            pro1x-clock-shepherd-service))
 
 (define-record-type* <pro1x-hardware-configuration>
   pro1x-hardware-configuration make-pro1x-hardware-configuration

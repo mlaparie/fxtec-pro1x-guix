@@ -407,6 +407,22 @@
         "confidence": "confirmed",
         "date": "2026-11-04",
         "source": "phone, 2026-11-04; git log device/boot/pro1x-boot-menu"
+      },
+      {
+        "title": "A second system on the same root: Guix's activation rewrites /etc/passwd, shadow and group from that system's accounts",
+        "general": "Booting another operating-system (a recovery) on the same root file system runs its activation, which writes /etc/passwd, /etc/shadow and /etc/group from its own declared accounts only (user+group-databases in gnu/build/accounts.scm keeps UIDs and passwords of declared names, drops the rest). The main system's service accounts and any extra user vanish, and come back at its next boot with newly allocated IDs or the template password. Order among activation snippets follows service-back-edges, not something to rely on; a boot program given as gnu.load can run before activation (the initrd primitive-loads it after switch-root), so it can save the files, and a Shepherd one-shot (after activation) can put them back. The second system's accounts must all exist in the main one.",
+        "instance": "Pro¹x recovery (systems/minimal.scm): pro1x-recovery-boot saves the files to /var/lib/pro1x/recovery-accounts, then loads the system's boot; pro1x-recovery-accounts restores them. Build-tested only.",
+        "confidence": "confirmed (source read: gnu/build/accounts.scm, gnu/build/linux-boot.scm); the fix is build-tested only",
+        "date": "2026-12-04",
+        "source": "modules/fxtec-pro1x/system/minimal.scm"
+      },
+      {
+        "title": "bootloader menu-entries are not a pinned entry, and operating-system-kernel-file follows the evaluating host",
+        "general": "Extra entries from bootloader-configuration menu-entries come right after the current system in the extlinux.conf Guix writes (extlinux-configuration-file appends them to the entries, before old generations), are rebuilt by each reconfigure, and are stored in each generation's parameters, so a roll-back to an older generation drops them. For an entry that deploys must not touch, keep it outside Guix's file: build operating-system-bootcfg-like output for the second system (its closure holds the system, so a GC root on it keeps everything) and add it from your own boot-menu tooling. When building that entry with `guix build --system=aarch64-linux -f`, operating-system-kernel-file gives bzImage on an x86_64 host (system-linux-image-file-name reads %current-system at call time, which guix build -f does not set); pass the target explicitly.",
+        "instance": "Pro¹x: systems/recovery.scm via pro1x-recovery-boot-entry; KERNEL first came out as .../bzImage, fixed with (system-linux-image-file-name \"aarch64-linux\"). pro1x-boot-menu reads /var/lib/pro1x/recovery.conf.",
+        "confidence": "confirmed (source read; built output)",
+        "date": "2026-12-04",
+        "source": "gnu/bootloader/extlinux.scm, gnu/system.scm (system-linux-image-file-name); modules/fxtec-pro1x/system/minimal.scm"
       }
     ],
     "licensing": [
