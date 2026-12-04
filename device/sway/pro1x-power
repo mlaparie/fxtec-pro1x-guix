@@ -439,11 +439,14 @@ status() {                      # the quick actions line
 }
 
 # ── The plot ──────────────────────────────────────────────────────────────
-# plot HOURS WIDTH HEIGHT: the log's last HOURS (0: all) as braille graphs,
-# the drain in mW above (negative while charging) and the battery in %
-# below, the screen's state as a strip, and the figures: the average drain
+# plot HOURS WIDTH HEIGHT: the log's last HOURS (0: all) as one braille
+# graph with two curves, the drain in mW (yellow, its scale on the left;
+# below zero while charging) and the battery in % (cyan, its scale on the
+# right), each scaled to its own range so that the variations show; the
+# screen's state as a strip below, and the figures first: the average drain
 # with the screen off and on, over the discharging samples.  gawk -b writes
-# the UTF-8 bytes itself, so no locale is needed.
+# the UTF-8 bytes itself, so no locale is needed; the colours are ANSI
+# (fzf --ansi in the viewer).
 plot() {
     local hours=${1:-6} cols=${2:-60} rows=${3:-30} since=0
     [ "$hours" != 0 ] && since=$(( EPOCHSECONDS - hours * 3600 ))
@@ -454,41 +457,38 @@ plot() {
             if (cp < 2048) return sprintf("%c%c", 192 + int(cp / 64), 128 + cp % 64)
             return sprintf("%c%c%c", 224 + int(cp / 4096), 128 + int(cp / 64) % 64, 128 + cp % 64) }
         function hhmm(t) { return strftime("%H:%M", t) }
-        function nice(x, step) { return (x >= 0 ? int(x / step + 0.999999) : -int(-x / step)) * step }
-        # panel(values by dot column, lo, hi, height in cells, unit): the
-        # rows of one graph, a label at the top and bottom edge.
-        function panel(val, lo, hi, h, unit,   c, y, py, yy, r, cc, bits, line, dots, lbl) {
-            dots = h * 4
-            delete grid
+        # A step that cuts the range into 2 to 10 parts, from the usual ones.
+        function step(span, unit,   k, st) {
+            split(unit, st, " ")
+            for (k = 1; k in st; k++) if (span / st[k] <= 10) return st[k]
+            return st[k - 1] }
+        function floor(x, st) { return (x >= 0 ? int(x / st) : -int(-x / st + 0.999999)) * st }
+        function ceil(x, st) { return (x >= 0 ? int(x / st + 0.999999) : -int(-x / st)) * st }
+        # fill(grid, values by dot column, lo, hi): the dots of one curve,
+        # each column joined to the one before so that it reads as a line.
+        function fill(g, val, lo, hi,   c, y, py, yy) {
             py = -1
             for (c = 0; c < px; c++) {
                 if (!(c in val)) { py = -1; continue }
                 y = int((hi - val[c]) / (hi - lo) * (dots - 1) + 0.5)
                 if (y < 0) y = 0; if (y >= dots) y = dots - 1
                 if (py < 0) py = y
-                # Join to the previous column: a line, not scattered dots.
-                if (py <= y) for (yy = py; yy <= y; yy++) grid[c, yy] = 1
-                else for (yy = y; yy <= py; yy++) grid[c, yy] = 1
-                py = y }
-            for (r = 0; r < h; r++) {
-                line = ""
-                for (cc = 0; cc < cols; cc++) {
-                    bits = 0
-                    if (grid[2 * cc, 4 * r]) bits += 1;      if (grid[2 * cc, 4 * r + 1]) bits += 2
-                    if (grid[2 * cc, 4 * r + 2]) bits += 4;  if (grid[2 * cc, 4 * r + 3]) bits += 64
-                    if (grid[2 * cc + 1, 4 * r]) bits += 8;  if (grid[2 * cc + 1, 4 * r + 1]) bits += 16
-                    if (grid[2 * cc + 1, 4 * r + 2]) bits += 32; if (grid[2 * cc + 1, 4 * r + 3]) bits += 128
-                    line = line utf8(10240 + bits) }
-                lbl = (r == 0 ? sprintf("%d", hi) : r == h - 1 ? sprintf("%d", lo) : "")
-                if (r == int(h / 2)) lbl = unit
-                printf "%6s %s%s\n", lbl, utf8(9474), line } }
+                if (py <= y) for (yy = py; yy <= y; yy++) g[c, yy] = 1
+                else for (yy = y; yy <= py; yy++) g[c, yy] = 1
+                py = y } }
+        function bits(g, cc, r,   x, y, b) {    # the braille bits of one cell
+            x = 2 * cc; y = 4 * r; b = 0
+            if (g[x, y]) b += 1;      if (g[x, y + 1]) b += 2;      if (g[x, y + 2]) b += 4;      if (g[x, y + 3]) b += 64
+            if (g[x + 1, y]) b += 8;  if (g[x + 1, y + 1]) b += 16; if (g[x + 1, y + 2]) b += 32; if (g[x + 1, y + 3]) b += 128
+            return b }
         NR == 1 || $1 < since || NF < 8 { next }
         # The drain as a positive number (mA is negative while discharging).
         { n++; t[n] = $1; st[n] = $2; mv[n] = $3; mw[n] = -$3 * $4 / 1000; pc[n] = $5; sc[n] = $8 }
         END {
             if (n < 2) { print "Not enough samples yet in this range."; exit }
-            lw = 8; if (cols < 20) cols = 20
-            cols -= lw; px = cols * 2
+            C1 = "\033[33m"; C2 = "\033[36m"; C0 = "\033[0m"; CB = "\033[2m"
+            lw = 7; if (cols < 24) cols = 24
+            cols -= 2 * lw; px = cols * 2
             t0 = t[1]; t1 = t[n]; span = t1 - t0; if (span < 60) span = 60
             for (k = 1; k <= n; k++) {
                 c = int((t[k] - t0) / span * (px - 1))
@@ -502,8 +502,8 @@ plot() {
             # The figures first: they are the point.
             printf "Power log, %s to %s, %d lines%s\n", strftime("%a %H:%M", t0), hhmm(t1), n,
                    (t1 - t0 > 86400 ? sprintf(" (%.1f days)", (t1 - t0) / 86400) : "")
-            # The drain while discharging, by screen state: mW, mA at
-            # the average voltage, %/h of the design capacity.
+            # The drain while discharging, by screen state: mW, mA at the
+            # average voltage, %/h of the design capacity.
             for (s = 0; s <= 1; s++) if (nd[s]) {
                 ma = d[s] / nd[s] / (v[s] / nd[s] / 1000)
                 printf "%-9s %d mW, %.0f mA, %.1f %%/h (%d lines)\n", (s ? "Screen on" : "Screen off"),
@@ -513,27 +513,39 @@ plot() {
             if (pc[1] != pc[n] && t1 > t0) printf ", %+.1f %%/h", (pc[n] - pc[1]) / (t1 - t0) * 3600
             print ""
             if (summary) exit
-            # Two panels: the drain and the battery.  mW below zero: charging.
-            mwlo = (lo1 < 0 ? nice(lo1 - 1, 100) : 0); mwhi = nice(hi1 + 1, (hi1 > 2000 ? 500 : 100))
-            if (mwhi <= mwlo) mwhi = mwlo + 100
-            pclo = int(lo2 / 5) * 5; pchi = nice(hi2 + 0.001, 5); if (pchi <= pclo) pchi = pclo + 5
-            if (pclo < 0) pclo = 0; if (pchi > 100) pchi = 100
-            h1 = int((rows - 8) * 0.6); h2 = rows - 8 - h1
-            if (h1 < 3) h1 = 3; if (h2 < 2) h2 = 2
+            # Each curve on its own scale, in steps that read well.
+            s1 = step(hi1 - lo1, "10 20 50 100 200 500 1000 2000 5000")
+            mlo = floor(lo1, s1); mhi = ceil(hi1, s1); if (mhi <= mlo) mhi = mlo + s1
+            s2 = step(hi2 - lo2, "1 2 5 10 20 50")
+            plo = floor(lo2, s2); phi = ceil(hi2, s2); if (phi <= plo) phi = plo + s2
+            if (plo < 0) plo = 0; if (phi > 100) phi = 100
+            h = rows - 8; if (h < 4) h = 4
+            dots = h * 4
+            fill(g1, amw, mlo, mhi); fill(g2, apc, plo, phi)
             print ""
-            panel(amw, mwlo, mwhi, h1, "mW")
-            printf "%6s %s", "", utf8(9492); for (cc = 0; cc < cols; cc++) printf "%s", utf8(9472); print ""
-            panel(apc, pclo, pchi, h2, "%")
-            printf "%6s %s", "", utf8(9492); for (cc = 0; cc < cols; cc++) printf "%s", utf8(9472); print ""
+            for (r = 0; r < h; r++) {
+                line = ""; cur = ""
+                for (cc = 0; cc < cols; cc++) {
+                    b1 = bits(g1, cc, r); b2 = bits(g2, cc, r)
+                    col = (b1 && b2 ? C0 : b1 ? C1 : b2 ? C2 : CB)
+                    if (col != cur) { line = line col; cur = col }
+                    line = line utf8(10240 + or(b1, b2)) }
+                # The labels: the top and bottom of each scale.
+                l1 = ""; l2 = ""
+                if (r == 0 || r == h - 1) { l1 = sprintf("%d", r ? mlo : mhi); l2 = sprintf("%d", r ? plo : phi) }
+                printf "%s%6s %s%s%s %s%-6s%s\n", C1, l1, utf8(9474), line, C0, C2, l2, C0 }
+            printf "%7s%s", "", utf8(9492); for (cc = 0; cc < cols; cc++) printf "%s", utf8(9472); print ""
             # The screen: a block where it was on for most of the cell.
             line = ""
             for (cc = 0; cc < cols; cc++) {
                 c = 2 * cc; k = cnt[c] + cnt[c + 1]
                 line = line (k && (son[c] + son[c + 1]) * 2 > k ? utf8(9608) : (k ? utf8(183) : " ")) }
             printf "%6s  %s\n", "screen", line
-            mid = hhmm(t0 + span / 2); r = hhmm(t1)
+            mid = hhmm(t0 + span / 2)
             printf "%6s  %-*s%s%*s\n", "", int(cols / 2) - int(length(mid) / 2), hhmm(t0), mid,
-                   cols - int(cols / 2) + int(length(mid) / 2) - length(mid), r
+                   cols - int(cols / 2) + int(length(mid) / 2) - length(mid), hhmm(t1)
+            printf "%s%s drain %d to %d mW%s   %s%s battery %d to %d %%%s   %s screen on\n",
+                   C1, utf8(9644), mlo, mhi, C0, C2, utf8(9644), plo, phi, C0, utf8(9608)
         }' "$tsv"
 }
 
@@ -580,7 +592,7 @@ reports_menu() {
 plot_view() {                   # plot_view HOURS
     local rows cols iv run refresher
     read -r rows cols < <(stty size 2>/dev/null || echo 40 60)
-    cols=$(( cols - 6 )); rows=$(( rows - 4 ))
+    cols=$(( cols - 6 )); rows=$(( rows - 3 ))
     if run=$(watch_running); then
         set -- $run; iv=$2; [ "$iv" -lt 5 ] && iv=5
         ( while sleep "$iv"; do
@@ -590,7 +602,7 @@ plot_view() {                   # plot_view HOURS
         refresher=$!
     fi
     "$0" --plot "$1" "$cols" "$rows" |
-        fzf --listen="$sock" --disabled --no-sort --layout=reverse-list --no-info \
+        fzf --listen="$sock" --disabled --no-sort --ansi --layout=reverse-list --no-info \
             --margin=1,2 --color=16,gutter:-1,fg+:-1,bg+:-1 --prompt='power log > ' \
             --header="← back${iv:+   redrawn every $iv s}" \
             --bind='left:abort' --bind='enter:abort' --bind='right:ignore' >/dev/null
