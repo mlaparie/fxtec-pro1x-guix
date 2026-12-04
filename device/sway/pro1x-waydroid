@@ -111,7 +111,7 @@ if [ "${1:-}" = info ]; then
                 "" \
                 "Bluetooth: the device is seen nearby (nothing connects), or connected.  E.g. a car with a phone key, a headset with its app." \
                 "" \
-                "Seen: a Bluetooth Low Energy device is heard in the phone's low-duty background scan; a classic one (a car's audio, a headset) is called once a minute while Android sleeps, up to 5 s of radio time taken from 2.4 GHz Wi-Fi." \
+                "Seen: a Bluetooth Low Energy device is heard in the phone's low-duty background scan; a classic one (a car's audio, a headset) is called every 3 min while Android sleeps (6, then 10 while it stays away): 5 s of radio time from 2.4 GHz Wi-Fi each, none while the network is busy (the Pause line).  No checks at all while Android runs or with no Bluetooth line on." \
                 "" \
                 "Wi-Fi: the network is in range (seen in NetworkManager's own scans), or connected." \
                 "" \
@@ -420,7 +420,23 @@ bt_paired() {
 # unpaired devices stay out (author, 2026-12-03).  Tab marks several lines;
 # Enter turns each marked one on or off, or the current one when none is
 # marked; Right chooses the current line's mode.
+# The "busy" setting of pro1x-waydroid-wake: classic Bluetooth pages wait
+# while Wi-Fi carries more than this.
+wake_busy() { awk -F'\t' '$1 == "busy" { print $2 }' "$wake_conf" 2>/dev/null | grep . || echo 1; }
+
+wake_busy_next() {              # off -> 1 -> 5 -> off
+    local next
+    case "$(wake_busy)" in off) next=1 ;; 1) next=5 ;; *) next=off ;; esac
+    mkdir -p "${wake_conf%/*}"
+    { grep -v '^busy	' "$wake_conf" 2>/dev/null; printf 'busy\t%s\n' "$next"; } > "$wake_conf.new"
+    mv -f "$wake_conf.new" "$wake_conf"
+}
+
 wake_lines() {
+    case "$(wake_busy)" in
+        off) printf 'busy\t\t  Pause BT checks while the network is busy: off\n' ;;
+        *) printf 'busy\t\t  Pause BT checks while the network is busy: above %s Mbit/s\n' "$(wake_busy)" ;;
+    esac
     # The ones on, at once, from the file (its lines carry the names).
     [ -r "$wake_conf" ] && awk -F'\t' '
         $1 == "charger" { print "charger\t\t● Charger plugged in" }
@@ -465,6 +481,7 @@ wake_menu() {
         fi
         printf '%s\n' "$choices" | while IFS=$'\t' read -r kind arg _; do
             case "$kind" in
+                busy) wake_busy_next ;;
                 charger) wake_toggle charger ;;
                 wifi) wake_toggle "wifi	$arg" ;;
                 bt) wake_toggle "bt	$arg" \

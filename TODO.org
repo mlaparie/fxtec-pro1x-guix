@@ -94,8 +94,10 @@ add/remove, one LE "seen" of the PC; the daemon end to end not seen waking Andro
 controller then heard no advertisement at all (rag-notes hardware/bluetooth).  To do: the
 author tries it near the car; check LE reception (btmon) when it fails.  Found on the way:
 btmgmt did nothing from the daemon (stdin at end of file), so the old "connected" LE wake never
-listed a device; bluetoothctl takes 30 s with 1600 known devices (the automation example
-bluetooth-hotspot-stream still uses it, with a 5 s timeout: it can never see "connected").
+listed a device; bluetoothctl took 30 s with 1600 known devices: pro1x-bt-cleanup (hourly
+timer) now forgets the devices only heard (1635 to 3, 2026-12-04), and the automation example
+reads BlueZ by D-Bus.  Classic pages: every 3 min, then 6 and 10 while absent, paused while
+Wi-Fi carries more than 1 Mbit/s (wake list's "Pause BT checks" line: off, 1 or 5).
 
 *** TODO [#A] Bluetooth in Waydroid (the Tesla app's phone key)
 2026-12-01: Test 4 of 2026-11-30 shows the flow up to the add-key message: scan, connection,
