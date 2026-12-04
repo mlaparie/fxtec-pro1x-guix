@@ -841,6 +841,17 @@ the hotspot on (NetworkManager's dnsmasq PID file); the bar's loops after a
 rotation (each restart of i3status-rs leaves the mobile block's dbus-monitor
 until ModemManager's next signal).  Left: about 13 forks/s from other shell
 loops polling with sleep (rag-notes guix desktop).
+*** WAIT [#B] Quick actions: no blank frame between screens; short hints (2026-12-04)
+Author: "every time I change page or sublist level in the QA, the content is cleared
+briefly".  Cause: fzf ends its own synchronized update before leaving the screen for
+execute(), so the old sync binds never held.  80a24ca: fzf/sync-screens (patched fzf,
+FZF_SYNC_SCREENS) and --sync in quick actions and its tools; lists from their last lines
+(choice lists, notification dock, Waydroid menu); hints through pro1x-hint (one sentence
+per line, 44 columns, below the list in portrait).  Recorded output stream in tmux at
+112x16 and 52x38 on the phone: blank frames 20 -> 0 over 13 transitions.  Waits for the
+author's look in the real window.  Deployed as generation 364 (80a24ca); the resident
+menu was restarted on it (hidden).  Not done: the launcher and the window
+switcher still use the old sync binds (same fzf issue).
 *** NEXT [#B] Sway: windows next to a fullscreen workspace not drawn (SwayFX 0.6 bug)
 The author (2026-12-01): with a heavy program running (Legcord, the game),
 footclient windows on other workspaces are often not visible until set

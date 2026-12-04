@@ -621,12 +621,12 @@
         "source": "commit: Lock screen: gtklock out before the panel turns; /run/user/1000/pro1x-gtklock.log"
       },
       {
-        "title": "Synchronized output (DEC 2026) hides the blank frame between fzf instances",
-        "general": "fzf leaves the alternate screen before execute(), so a sub-list shows a blank frame. Sending ?2026h before leaving and ?2026l after the next list drew removes it without rebuilding the menus as one fzf. fzf's option parsing eats backslashes in FZF_DEFAULT_OPTS, so pass the sequences by environment variable there.",
-        "instance": "Foot, fzf 0.74, quick actions, switcher and app menu; author: flash gone.",
-        "confidence": "confirmed",
-        "date": "2026-11-03",
-        "source": "commit: Menus: no blank frame into a sub-list and back"
+        "title": "Synchronized output (DEC 2026) hides the blank frame between fzf instances only if fzf keeps it open across its screen switch",
+        "general": "fzf leaves the alternate screen before execute(), so a sub-list shows a blank frame. Sending ?2026h from a bind before execute() does not hold: fzf wraps every frame in ?2026h...?2026l itself, including the one that disables its modes just before ?1049l, so the terminal shows the other (empty) screen until the next list draws. The same happens on the way back (fzf's full redraw sends its erase as a frame of its own), and when a script runs one fzf after another. What works: a patched fzf that, when FZF_SYNC_SCREENS is set, sends ?2026h with the screen switch and leaves the update open for the next frame to close (start, execute, return, exit, and the redraw's erase), plus --sync so that each list draws once all its lines are in. Text printed outside fzf after that has to send ?2026l itself, or it waits for the terminal's timeout (foot: 1 s). Measure with the output stream, not by eye: record it with `script -m advanced -B io -T timing` in a pty of the window's size, then replay it through a terminal model that renders only outside synchronized updates.",
+        "instance": "Foot 1.28 (sync timeout 1 s, erases the alternate screen on ?1049h), fzf 0.74.2, quick actions and its tools. Recorded in a 112x16 tmux pane over SSH with the session's environment, 2026-12-04: before, a blank frame on each of 13 transitions (17-155 ms) and half-filled lists for up to 0.8 s; after, none. The 2026-11-03 version of this note (sync_begin/sync_end binds, author: flash gone) was wrong for this fzf: the binds' ?2026h was ended by fzf's own next flush.",
+        "confidence": "confirmed (recorded output stream; on the phone's foot window not yet seen by the author)",
+        "date": "2026-12-04",
+        "source": "device/patches/fzf-sync-screens.patch; device/sway/sway-quick-actions; fzf src/tui/light.go flush(), foot csi.c and terminal.c"
       },
       {
         "title": "A touch on a Sway gap focuses the workspace",
