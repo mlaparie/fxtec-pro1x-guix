@@ -114,12 +114,18 @@ of the power key is its Enter, a long one closes it.  In quick actions:
 
 - Enter toggles a line (Wi-Fi, Bluetooth, torch…) or opens its choices
   (mobile data, operator, CPU mode, charge limit, keyboard layout…);
-- Right and Left step brightness and volume, Right opens the Wi-Fi and
-  Bluetooth tools;
+- Right and Left step brightness and volume, and turn airplane mode,
+  caffeine, torch and the on-screen keyboard on and off; Right opens the
+  Wi-Fi and Bluetooth tools; Left on another line closes quick actions;
 - the Notifications line opens them, with the text beside (landscape) or
   below (portrait); Del dismisses one;
 - the GPU monitor line opens nvtop (GPU load, clock, GPU time per app),
   and CPU mode's choices bpytop, each in its own window;
+- Power use measures the battery drain for 10 s, 30 s or 2 min and lists
+  what draws it (processes, CPU, GPU, radios, interrupts, wakeups, D-Bus);
+  "Log 10 min in the background" then locking the phone measures the idle
+  drain, read later under Logs (`~/.local/state/pro1x/power-*.log`).
+  Unplug first: on USB the battery current is zero;
 - Automations lists your own scripts in `~/.config/pro1x/automations`,
   which run in the background while they are on and start at login:
   Enter turns one on or off, C-e edits it with `$EDITOR`, "Add a new

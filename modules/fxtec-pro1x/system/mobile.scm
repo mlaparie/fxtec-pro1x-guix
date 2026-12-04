@@ -87,6 +87,7 @@
              (fxtec-pro1x services modem)
              (fxtec-pro1x services sensors)
              (fxtec-pro1x services fingerprint)
+             (fxtec-pro1x services geoclue)
              (fxtec-pro1x services waydroid)
              ;; Add (fxtec-pro1x services usb-video), (fxtec-pro1x services
              ;; fex) or (fxtec-pro1x services hangover) with its service
@@ -672,7 +673,9 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
                               ;; Its CPU mode line.
                               "/run/current-system/profile/bin/pro1x-cpu-mode, "
                               ;; Quick actions' charge limit.
-                              "/run/current-system/profile/bin/pro1x-charge-limit\n")))
+                              "/run/current-system/profile/bin/pro1x-charge-limit, "
+                              ;; Quick actions' Power use: the system bus's traffic.
+                              "/run/current-system/profile/bin/pro1x-power-admin\n")))
 
   ;; ── Services ──────────────────────────────────────────────────────────────
   (services
@@ -715,6 +718,9 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
      ;; `sudo waydroid init' (add `-s GAPPS' for Google's apps); D-Bus starts
      ;; the container.
      (service waydroid-service-type)
+     ;; Wi-Fi positioning for Android while it has no GPS fix, when quick
+     ;; actions' "Wi-Fi positioning" is on (off by default).
+     (service pro1x-geoclue-service-type)
      (service pro1x-rootfs-resize-service-type)
      ;; Snapshots of /home with btrbk, on a btrfs root.
      (service pro1x-snapshots-service-type)
@@ -959,6 +965,23 @@ Dracula palette, no kernel messages over the greeter.")
                (max-connection-interval 12)
                (scan-interval-auto-connect #x0800)
                (scan-window-auto-connect #x0030)))
+     ;; Keeping every device heard made 1636 in BlueZ (2026-12-04), and
+     ;; bluetoothctl took 30 s per call: those only heard are forgotten,
+     ;; hourly once there are more than 200 (pro1x-bt-cleanup).
+     (simple-service 'pro1x-bt-cleanup shepherd-root-service-type
+       (list (shepherd-service
+              (provision '(pro1x-bt-cleanup))
+              (requirement '(bluetooth))
+              (documentation "Forget the Bluetooth devices BlueZ only heard.")
+              (modules '((shepherd service timer)))
+              (start #~(make-timer-constructor
+                        (cron-string->calendar-event "17 * * * *")
+                        (command
+                         (list #$(file-append pro1x-sway-config
+                                              "/bin/pro1x-bt-cleanup")))
+                        #:log-file "/var/log/pro1x-bt-cleanup.log"))
+              (stop #~(make-timer-destructor))
+              (actions (list shepherd-trigger-action)))))
 
      ;; mDNS: GNOME Network Displays finds Chromecasts and Miracast
      ;; receivers on the network through it ("Failed to create avahi

@@ -36,6 +36,10 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     # A stream viewer waiting for approval (pro1x-stream-webrtc): a touch
     # allows it, where mako's default touch would dismiss (refuse).
     printf '\n[app-name="Stream"]\non-touch=invoke-default-action\non-button-left=invoke-default-action\n'
+    # A notification with neither summary nor body (Android's group
+    # summaries, through Waydroid) drew as a thin empty box beside the real
+    # one (author, 2026-12-03): hidden, and pro1x-notify dismisses it.
+    printf '\n[summary="" body=""]\ninvisible=1\n'
     # mako matches desktop entries whole: one section per Waydroid app.
     if [ -e "$muted" ]; then
         for f in "$apps"/waydroid.*.desktop; do
@@ -44,7 +48,26 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
         done
     fi
 } > "$conf"
+# A mako that is not ours (started by D-Bus activation, without this
+# config, when something notified before Sway ran this): it kept mako's
+# defaults, 5 in history and no on-notify, so older notifications fell out of
+# quick actions' list and Android's were neither muted nor noted (seen
+# 2026-12-03).  It is ended and ours started.
+ours() {
+    for p in $(pgrep -x mako); do
+        tr '\0' ' ' < "/proc/$p/cmdline" | grep -qF -- "-c $conf" && return 0
+    done
+    return 1
+}
+replace() {
+    for p in $(pgrep -x mako); do kill "$p"; done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x mako >/dev/null || break; sleep 0.2; done
+}
 if [ "${1:-}" = --reload ]; then
-    exec makoctl reload
+    ours && exec makoctl reload
+    replace
+    setsid mako -c "$conf" </dev/null >/dev/null 2>&1 &
+    exit 0
 fi
+ours || replace
 exec mako -c "$conf" "$@"

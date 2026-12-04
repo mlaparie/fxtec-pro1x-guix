@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# pro1x-waydroid-mediascan — Android sees at once the files added on the
+# phone's side of the shared folders.
+#
+# The shared folders (pro1x-waydroid-share: ~/Pictures as Android's
+# Pictures, and so on) are attached inside Android without going through
+# its storage, so Android's media index learns of a file only at its next
+# full scan (its boot, its idle maintenance): a screenshot taken on the
+# phone was missing from Android apps' pickers (author, 2026-12-03).  This
+# watches those folders (inotifywait) and asks Android to scan each file
+# created, written, moved or deleted there (MediaProvider's scan_file, also
+# for a deleted one: its entry goes), a second after the last change.
+# While Android is frozen or stopped, the changes wait; when it runs again,
+# one full scan of its storage (scan_volume).
+# The folders are read from the share's mounts (SOURCE on
+# /run/pro1x-waydroid-share/TARGET).  Started at login (desktop.conf), one
+# per session; it waits while no share is mounted.
+#
+# State (2026-12-03, on the phone): a file added to ~/Pictures was listed by
+# MediaStore seconds later, and gone from it once deleted.
+
+rt="${XDG_RUNTIME_DIR:-/tmp}"
+lock="$rt/pro1x-waydroid-mediascan.lock"
+pending="$rt/pro1x-waydroid-mediascan.pending"
+queue="$rt/pro1x-waydroid-mediascan.queue"
+
+exec 9>"$lock"
+flock -n 9 || exit 0
+
+# Android runs: its container exists and is not frozen.
+android_up() {
+    [ -d /sys/fs/cgroup/lxc.payload.waydroid ] &&
+        [ "$(cat /sys/fs/cgroup/lxc.payload.waydroid/cgroup.freeze 2>/dev/null)" = 0 ]
+}
+
+# "SOURCE<TAB>TARGET" per share; not /tmp, which churns and holds no media.
+shares() {
+    awk '$2 ~ "^/run/pro1x-waydroid-share/" && $1 != "/tmp" {
+             t = $2; sub("^/run/pro1x-waydroid-share/", "", t); print $1 "\t" t }' /proc/mounts
+}
+
+# waydroid shell needs root: pro1x-waydroid-admin, allowed by sudo.  Its
+# stdin from /dev/null: waydroid shell reads it, and ate inotifywait's
+# events and the queue's next paths.
+admin=/run/current-system/profile/bin/pro1x-waydroid-admin
+scan() {                        # scan ANDROID-PATH
+    timeout 20 sudo -n "$admin" media-scan "$1" </dev/null >/dev/null 2>&1
+}
+scan_all() {
+    timeout 120 sudo -n "$admin" media-scan all </dev/null >/dev/null 2>&1
+}
+
+# The queued paths scanned, or kept for one full scan while Android sleeps.
+flush() {
+    [ -s "$queue" ] || return 0
+    if android_up; then
+        sort -u "$queue" | while IFS= read -r p; do scan "$p"; done
+    else
+        : > "$pending"
+    fi
+    : > "$queue"
+}
+
+# Android back after changes made while it slept: one full scan.
+(
+    while :; do
+        if [ -e "$pending" ] && android_up; then
+            rm -f "$pending"
+            sleep 10            # let its storage come up after a start
+            scan_all
+        fi
+        sleep 15
+    done
+) &
+
+while :; do
+    map=$(shares)
+    if [ -z "$map" ]; then sleep 60; continue; fi
+    dirs=$(printf '%s\n' "$map" | cut -f1)
+    # PHONE-PATH lines, mapped to Android's paths as they come.  Without
+    # the lock's descriptor: a leftover inotifywait kept new instances out.
+    # shellcheck disable=SC2086
+    inotifywait -m -r -q -e close_write,moved_to,moved_from,delete,create \
+                --format '%e	%w%f' $dirs 2>/dev/null 9>&- |
+    while :; do
+        if IFS=$'\t' read -r -t 1 ev path; then
+            case "$ev" in *ISDIR*) continue ;; esac
+            # CREATE alone: the CLOSE_WRITE that follows is enough.
+            [ "$ev" = CREATE ] && continue
+            printf '%s\n' "$map" | while IFS=$'\t' read -r src tgt; do
+                case "$path" in
+                    "$src"/*) printf '/sdcard/%s/%s\n' "$tgt" "${path#"$src"/}" >> "$queue"; break ;;
+                esac
+            done
+        else
+            # A second without changes, or inotifywait gone (a share
+            # remounted): the queue scanned.
+            [ $? -gt 128 ] || break
+            flush
+        fi
+    done
+    flush
+    sleep 5
+done

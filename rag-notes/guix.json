@@ -707,6 +707,22 @@
         "confidence": "confirmed (the eeprom RUN rule is the working precedent); untested (the nci_cmd rule not yet run)",
         "date": "2026-11-27",
         "source": "modules/fxtec-pro1x/services/hardware.scm pro1x-udev-rules; device/udev/60-pro1x.rules (rfkill netdev); device/kernel/patches/pro1x-nfc-replay.patch"
+      },
+      {
+        "title": "btmgmt does nothing with stdin at end of file; bluetoothctl takes 30 s with many known devices",
+        "general": "btmgmt (BlueZ 5.79) run with stdin from /dev/null (a daemon, sudo from a Sway exec) prints nothing and does not run the command; hold stdin open (< <(sleep 10)) and bound it with timeout. bluetoothctl loads every BlueZ device object first: query properties with dbus-send (org.freedesktop.DBus.Properties.Get, or one GetManagedObjects) instead.",
+        "instance": "Pro¹x, BlueZ 5.79, 2026-12-03: btmgmt info </dev/null: no output; with an open pipe: 38 ms. 1632 device objects (left by Android's scans through waydroid-bt-host): bluetoothctl show/info/devices Paired 30 s each; dbus-send Get 20 ms, GetManagedObjects + awk 1 s. pro1x-waydroid-wake's LE auto-connect add never ran from the daemon before this fix.",
+        "confidence": "confirmed (on the device)",
+        "date": "2026-12-03",
+        "source": "device/sway/pro1x-bt-autoconnect, device/sway/pro1x-waydroid-wake, device/sway/pro1x-waydroid"
+      },
+      {
+        "title": "GeoClue as a D-Bus-activated system service on Guix: policy, TLS, schemas and an agent",
+        "general": "Guix's wrapped-dbus-service links only the package's etc/, so GeoClue 2.7's bus policy (share/dbus-1/system.d) is never loaded and every call is rejected. Started by dbus-daemon with an empty environment it has no GIO TLS module (HTTPS queries never answer) and no GSettings schemas for its proxy settings (it aborts with SIGTRAP). And GeoClue 2.7 queues GetClient until an agent of the caller's uid registers, even for apps marked system=true: without one the client waits forever. Add the policy dir as an extra D-Bus package, set GIO_EXTRA_MODULES, SSL_CERT_DIR, XDG_DATA_DIRS (gsettings-desktop-schemas) and GSETTINGS_BACKEND=memory in the wrapper, and run an agent (the demo agent, whitelisted) while querying.",
+        "instance": "Pro1X, geoclue 2.7.2, services/geoclue.scm, 2026-12-04: waydroid-geoclue-fix rejected by D-Bus, then 'waiting for agent for user ID 0', then 'received signal 5' ('No GSettings schemas are installed'); after the fixes a BeaconDB answer came back (only its 25 km IP fallback here: no known networks around).",
+        "confidence": "confirmed",
+        "date": "2026-12-04",
+        "source": "commit 3d5d7d7; /var/log/messages; geoclue src/gclue-service-manager.c"
       }
     ]
   }

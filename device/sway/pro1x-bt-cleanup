@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# pro1x-bt-cleanup — forget the Bluetooth devices BlueZ only heard, as root
+# (the pro1x-bt-cleanup timer, system/mobile.scm).
+#
+# BlueZ keeps every device it hears (temporary-timeout 0, system/mobile.scm,
+# so a phone key's car keeps its services between two approaches).  With
+# Android's scans that made 1636 devices on 2026-12-04, and bluetoothctl
+# took 30 s per call, loading them all first.  This removes (Adapter1
+# RemoveDevice, which also deletes its cache file) every device that is not
+# paired, bonded, trusted or connected, nor on a user's Waydroid wake list
+# (~/.config/pro1x/waydroid-wake), when BlueZ knows more than LIMIT devices.
+# Then it deletes the cache files older than 7 days of devices BlueZ no
+# longer knows and that are not paired: names heard before a restart.
+# A device used without pairing (a car's phone key) loses its cached
+# services, read again at its next connection (3.4 s); trusting it
+# (bluetoothctl trust ADDRESS) keeps it.
+#   pro1x-bt-cleanup [LIMIT]    LIMIT: 200 by default; 0 cleans always
+#
+# State: run by hand on the phone, 2026-12-04 (see the commit).
+set -u
+PATH=/run/current-system/profile/bin:$PATH
+limit=${1:-200}
+
+objects=$(dbus-send --system --print-reply --dest=org.bluez / \
+              org.freedesktop.DBus.ObjectManager.GetManagedObjects) || exit 0
+
+# Each device's path, and "keep" if paired, bonded, trusted or connected.
+devices=$(printf '%s\n' "$objects" | awk '
+    /object path "\/org\/bluez\/hci[0-9]+\/dev_[0-9A-F_]+"$/ {
+        d = $3; gsub(/"/, "", d); keep[d] += 0 }
+    /string "(Paired|Bonded|Trusted|Connected)"$/ {
+        getline; if ($3 == "true") keep[d] = 1 }
+    END { for (x in keep) print x, (keep[x] ? "keep" : "-") }')
+
+total=$(printf '%s\n' "$devices" | grep -c .)
+echo "BlueZ knows $total devices"
+
+wake=$(cat /home/*/.config/pro1x/waydroid-wake 2>/dev/null |
+           awk -F'\t' '$1 == "bt" { print toupper($2) }' | tr : _)
+
+if [ "$total" -gt "$limit" ]; then
+    removed=0
+    while read -r path flag; do
+        [ "$flag" = keep ] && continue
+        a=${path##*/dev_}
+        printf '%s\n' "$wake" | grep -qxF "$a" && continue
+        dbus-send --system --print-reply --dest=org.bluez "${path%/dev_*}" \
+            org.bluez.Adapter1.RemoveDevice objpath:"$path" >/dev/null 2>&1 &&
+            removed=$((removed + 1))
+    done <<< "$devices"
+    echo "removed $removed"
+fi
+
+# Old cache files of devices BlueZ forgot, not paired (no directory of its
+# own beside the cache).
+known=$(printf '%s\n' "$devices" | sed -n 's|.*/dev_\([0-9A-F_]*\) .*|\1|p' | tr _ :)
+for c in /var/lib/bluetooth/*/cache; do
+    [ -d "$c" ] || continue
+    find "$c" -maxdepth 1 -type f -mtime +7 -printf '%f\n' | while read -r a; do
+        [ -d "${c%/cache}/$a" ] && continue
+        printf '%s\n' "$known" | grep -qxF "$a" && continue
+        rm -f "$c/$a"
+    done
+done
+exit 0

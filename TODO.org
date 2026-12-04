@@ -9,6 +9,34 @@ States: =TODO=, =NEXT= (being done), =WAIT= (on the author's test or someone els
 requests; the author re-ranks.  Older dated notes are under History, newest first;
 TODO.md before 2026-11-11 is in git history.
 
+* Priorities (review 2026-12-04)
+Agent's review of the open headings; the author re-ranks.  Phone: generation 347, =main=.
+Low-hanging fruits (small, clear value):
+1. [#A] Mount pstore at boot: ramoops records, but /sys/fs/pstore is not mounted, so the
+   next freeze's log is lost: [[*Lock and suspend: once frozen on wake (author, 2026-11-20)]].
+2. [#A] One car trip, all deployed: [[*The car's HTTPS name with wl-cast: deploy branch car-wheel, bump the wl-cast pin, try in the car][wl-cast's HTTPS name]],
+   [[*Bluetooth in Waydroid (the Tesla app's phone key)][phone key]] (Test 4), [[*Waydroid wake: Bluetooth "seen nearby", per-trigger modes][Waydroid wake]],
+   [[*Hotspot beside a Wi-Fi network (Keep Wi-Fi)][Keep Wi-Fi hotspot]].
+3. [#A] One sitting with the phone in hand, all deployed: [[*Mute button in calls has no effect][mute]] (in a call),
+   [[*gtklock loses the typed password when the screen turns][gtklock keep-typed]], [[*A blanked screen lights again a few seconds later (author, 2026-11-20)][blank relight]],
+   [[*Tesla app's 3D car: seconds a frame tiled, not drawn untiled][Tesla 3D car]], [[*Camera: generation 67 to try (2026-11-17)][camera list]].
+4. [#B] [[*Measure Android's cost: running, frozen, off (CPU, battery current)]]: agent alone,
+   one evening; decides [[*Freeze when no Android window is shown]].
+5. [#C] [[*Haptics bursts from the chip's memory (script ready, not run)]]: agent alone.
+Important, larger:
+1. [#A] [[*Outgoing calls on 4G take 22-26 s and fall back to 3G]]: logger ready since
+   2026-11-25, nothing run since (NEXT in name only).
+2. [#A] [[*Lock and suspend: once frozen on wake (author, 2026-11-20)]]: kernel, after item 1 above.
+3. [#A] (was B) [[*Bootcount fallback; a pinned known-good boot entry]]: every kernel deploy
+   still needs the author's hands if it fails (AGENTS.md §3).
+4. [#B] Guix bump: branch =next= (Guix 49eebc7) closes [[*Drop json-c/pro1x's leak patch once the pinned Guix has c4a2ab4]];
+   the pin is of 2026-10-28.
+5. [#B] [[*A port branch on wl-cast instead of its own stream tools]]: the port still ships
+   pro1x-stream-webrtc beside wl-cast.
+Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, sensor power off when idle][fingerprint interrupt]] A to B (comfort);
+[[*Wi-Fi: 500 ms to the router on the home network's 2.4 GHz band][2.4 GHz Wi-Fi]] B to C (40 ms now); [[*Play Integrity for banking apps in Waydroid (they need DEVICE)][Play Integrity]] B to C (blocked);
+[[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user).
+
 * State on the phone
 - 2026-12-01: generation 301 (=main= ca1c134, deployed from the PC over Tailscale), same
   kernel as 300; userspace only (quick actions show the Wi-Fi band).  The home connection had
@@ -60,9 +88,15 @@ is in front), then retest both bands.
 hours after Waydroid froze mid-scan: router ping 420 ms, a download at 280 KiB/s;
 after restarting the bridge, 3.1 MB/s.  Fix: the bridge pauses guest scans while
 the container is frozen (waydroid-host-stack-pause-scans-while-frozen.patch).
-Next: a lower LE duty for discovery (BlueZ ScanIntervalDiscovery and
-ScanWindowDiscovery), and Inquiry only while Android pairs, if the guest's
-requests tell that apart.
+2026-12-02, phone to PC on 2.4 GHz (3 runs each): Bluetooth idle 37.6 Mbit/s,
+LE scan ~31, dual discovery ~14; a lower LE discovery duty (256/48) changed
+nothing, so it is not set.  The bridge now scans LE only; classic discovery
+for Android is an opt-in that turns itself off after 10 min (Waydroid menu
+and quick actions' Bluetooth list; waydroid-host-stack-classic-scan-opt-in
+.patch).  Tested: the flag file and its expiry on the phone (bridge log);
+LE vs dual transport by unit tests only (Android was frozen).
+check (review 2026-12-04): generation 347, 2.4 GHz at -76 dBm, LE discovery on, Android running:
+router ping 40 ms average, 126 ms worst (15 pings).  5 GHz not retested.
 ** Fingerprint
 *** DONE [#A] Fingerprint reader: enrol, unlock gtklock (2026-11-12)
 Works on generation 29 (author: "works very well").  Touches must cover the whole sensor;
@@ -80,7 +114,23 @@ probe, watch GPIO 97 again.
 *** TODO [#B] Recover a dead TA instance (restart the loader, then pro1x-fpd) by itself
 *** TODO [#C] Match rate (moWerk: about one touch in three)
 ** Waydroid
-*** TODO [#A] Bluetooth in Waydroid (the Tesla app's phone key)
+*** WAIT [#A] Waydroid wake: Bluetooth "seen nearby", per-trigger modes
+2026-12-03: each Bluetooth or Wi-Fi trigger is "seen" or "connected" (Right on its line);
+Bluetooth seen by default, Wi-Fi connected.  Only paired devices and networks used before are
+listed.  Also in quick actions' Bluetooth list.  LE devices: kernel report-only list, read
+from btmon -M; classic devices (the car's audio is one): paged once a minute while Android
+sleeps (l2ping, 5.2 s when absent).  Tested on the phone: ping (PC on and off), report-only
+add/remove, one LE "seen" of the PC; the daemon end to end not seen waking Android, because the
+controller then heard no advertisement at all (rag-notes hardware/bluetooth).  To do: the
+author tries it near the car; check LE reception (btmon) when it fails.  Found on the way:
+btmgmt did nothing from the daemon (stdin at end of file), so the old "connected" LE wake never
+listed a device; bluetoothctl took 30 s with 1600 known devices: pro1x-bt-cleanup (hourly
+timer) now forgets the devices only heard (1635 to 3, 2026-12-04), and the automation example
+reads BlueZ by D-Bus.  Classic pages: every 3 min, then 6 and 10 while absent, paused while
+Wi-Fi carries more than 1 Mbit/s (wake list's "Pause BT checks" line: off, 1 or 5).
+
+*** WAIT [#A] Bluetooth in Waydroid (the Tesla app's phone key)
+check (review 2026-12-04): 39a26b0 is on the phone (generation 347, bridge running); left: Test 4 at the car.
 2026-12-01: Test 4 of 2026-11-30 shows the flow up to the add-key message: scan, connection,
 whitelist query and session info all work; the 285-byte add-key write was lost in the guest HAL
 (ACL fragments not reassembled), so the car never asked for the key card.  Fixed in 39a26b0
@@ -130,6 +180,9 @@ injection (aireplay-ng --test).  Reported elsewhere, not verified: the firmware 
 frames and does not inject.  Fallback: a USB adapter (AR9271 ath9k_htc, MT7612U); the port
 gives 1 A on USB-C.
 *** TODO [#B] NFC: validate on the phone, then a quick-actions NFC sublist
+check (review 2026-12-04): nfc0 on generation 347; the kernel read a card (f0bbe25, sniffed NCI), the
+quick-actions scan and wallet exist (e70d6a6, f0bbe25), but the scan has not been seen
+catching a card; listen mode engages (9533094).
 2026-11-23: the controller answers on I2C1 at 0x28 (i2c-tools by hand): NCI 2.0, NXP,
 hardware 0x41, firmware 01.16; enable (GPIO 69) already high at boot.  Wiring from the
 vendor tree (LineageOS android_kernel_fxtec_sm6115, bengal-idp.dtsi nq@28).  Device-tree
@@ -241,12 +294,15 @@ pro1x-nfc reworked off its old nfctool/sysfs guesses.  Build-tested only (C -Wal
 applies, shell/python/scheme checked); NOT verified on device, and whether the PN557 presents a
 custom NFCID1 in listen mode is unconfirmed on any port.  Next: CI kernel, then the on-device
 test plan (set LA_NFCID1, listen-A, present to a reader; sniff the anticollision for the UID).
-*** TODO [#A] Location in Waydroid
+*** DONE [#A] Location in Waydroid
+Done in 2f7566f and 6420036 (the modem's fix into Android's test providers; docs/features.md).
+Not yet seen: an outdoor fix in an Android app.
 The host's GPS works (pro1x-gnss-unlock, 93a9b7f; Satellite sees satellites, author); a test
 indoors (2026-11-18) got no sentences, as expected without sky.  Android in Waydroid has no
 GNSS HAL and gets only network location, hence the poor accuracy.  Next: waydroid-host-stack's
 forwarder (host position into Android test providers), with the Bluetooth work.
 *** WAIT [#A] Tesla app's 3D car: seconds a frame tiled, not drawn untiled
+check (review 2026-12-04): deployed; the author's config.scm has gpu-multisample? #f and no untiled-apps.
 2026-11-27: cause found on the phone (logcat, FD_MESA_DEBUG=msgs).  Godot 3.2 (GLES2) renders
 the car with 4x MSAA through GL_EXT_multisampled_render_to_texture; the Adreno 610 has 132 KB
 of tile memory (kernel a6xx_catalog.c), so the multisampled pass is 289 tiles instead of 81 and
@@ -300,6 +356,7 @@ Only if the measurement shows it is worth it.  Android's own "Sleep when unused"
 login: =waydroid-configuration= =autostart?= (2026-11-12).
 ** Calls and modem
 *** NEXT [#A] Outgoing calls on 4G take 22-26 s and fall back to 3G
+check (review 2026-12-04): nothing on calls in git since 2026-11-25.
 The author wants calls fixed before the release (2026-11-05), asked again 2026-11-20; test calls
 to the author's other phone are allowed (number not in the repo).  2026-11-20: 81voltd and
 pro1x-volte-watch run, the IMS bearer comes back after restarts; IMSA answers InvalidOperation.
@@ -320,6 +377,9 @@ no retest after the fix.  To verify in a call (the author).
 *** WAIT [#B] MMS download helper: notify-send returns without waiting for an answer
 ** Streaming and hotspot
 *** WAIT [#B] The screen out of USB-C as a UVC webcam (author, 2026-11-27)
+check (review 2026-12-04): ran on the phone 2026-11-27 after this note (4e40f14, 5953e48: the PC lists
+"Pro1x screen", 30/25/20 fps); usb_f_uvc in the kernel of generation 347; the picture at
+2160x1080 not yet seen.
 No DisplayPort on the SoC, so the only driverless video out of the port is the USB Video Class:
 the phone as a composite gadget (ECM network, ACM serial, UVC camera), the camera fed with the
 screen as H.264 from Venus (pro1x-screencast) or MJPEG (wf-recorder).  Branch =usb-video=:
@@ -340,6 +400,8 @@ Miracast closed quick actions without doing anything.  Not looked at yet.
 Since then the stream menu changed a lot (zero-copy capture, DIRECT in Firefox, Moonlight,
 tests); the entry stays for catt and Miracast.
 *** WAIT [#B] Hotspot: devices with IP and name, stream to one; expel, ban, band, hidden name, auto-off, data used
+check (review 2026-12-04): in code since fa01f40 and d3745d9, deployed; "not yet run on the phone"
+(pro1x-hotspot's header).
 *** TODO [#B] Moonlight (Sunshine, owner's home config): try a session on a screen of its own
 Stream menu, Moonlight: client (the phone at the client's size, panel mirrors), multi (second
 screen) or panel (sideways: Sunshine does not turn the panel's buffer).  pro1x-virtual-screen
@@ -362,7 +424,9 @@ for its interface and gamepads: the port's own DIRECT stream already encodes in 
 Apollo (Sunshine fork) was considered too: its virtual displays and rotation are Windows-only
 (SudoVDA), its client Artemis Android-only; on Linux it is Sunshine.  A virtual monitor here:
 a Sway headless output for Sunshine's output_name.
-*** TODO [#B] Interactive stream: the Pro¹x's screen in a browser (car first), low delay
+*** DONE [#B] Interactive stream: the Pro¹x's screen in a browser (car first), low delay
+Done: used from a browser since 2026-11-18, 70 ms on the LAN (2026-11-20); what is left is in
+the A/V sync, wallpaper and wl-cast entries.
 Plan in docs/interactive-stream.md (branch =streaming=, 2026-11-18): headless output,
 hardware H.264 and Opus by WebRTC, input back over a data channel, over the
 hotspot; keeps streaming while driving (author).  First step M0 in the car.
@@ -410,7 +474,9 @@ hotspot (as tesla-carplay does).  The author's setup for that is
 private (hook, certificate service).  On another device's hotspot
 the car reaches nothing on the phone (ERR_CONNECTION_REFUSED, no
 packet arrives), though the phone pings the car.
-*** WAIT [#B] Automations in quick actions (author, 2026-11-20)
+*** DONE [#B] Automations in quick actions (author, 2026-11-20)
+Done in 5bb6b32; on the phone the car script is ~/.config/pro1x/automations/tesla-stream, no
+longer in the Sway config (review 2026-12-04).
 Done in 5bb6b32, tested on the PC only; waits for a deploy.  Then: move the author's car
 script from the Sway config into ~/.config/pro1x/automations.
 The author's car script (Bluetooth connected: hotspot and stream; private, started from the
@@ -506,9 +572,12 @@ hotspot and the stream).
 *** TODO [#A] A/V sync for films in the browser stream, maybe a preset (as Tesor)
 The best stream (DIRECT, zero copy) must play a video with sound in sync on the client.
 *** WAIT [#B] Wallpaper missing in the stream (author, 2026-11-20)
+check (review 2026-12-04): =output * bg= in desktop.conf, deployed; left: a look in a stream.
 It was set on DSI-1 only; now on every output.  Tried live on a headless output; waits for a
 deploy.
-*** TODO [#A] Tests at the root of quick actions; analyse test 1
+*** CANCELLED [#A] Tests at the root of quick actions; analyse test 1
+Tests at the root done in 7f3cc05.  Test 1 measured the old pro1x-stream path; wl-cast replaces
+it (DIRECT by WebSocket by default, wl-cast 29bee3e): measure again there if needed (review 2026-12-04).
 Moved (7f3cc05, not deployed).  Tests 2 and 3 need IPv6 on the other hotspot (author).  Test 1
 (2026-11-20 20:46-20:48, Tesla browser on the phone's hotspot, phone on mobile data): page by
 Funnel, media by WebRTC, but ICE paired over TCP (prflx/tcp/10.42.0.196 <-> host/tcp/
@@ -516,7 +585,8 @@ the phone's Tailscale address), not UDP to 10.42.0.1.  Screen of its own 1600x12
 delay 180-490 ms (110-220 ms on the panel just before), 4-6 frames/s encoded, 0-5 shown,
 frame age up to 1.8 s, RTT 3-350 ms, audio buffer 0.9-1.7 s, 60-65 °C.  To find: why no UDP
 pair (server-side ICE log), and why encoding the larger screen takes twice as long.
-*** NEXT [#A] The car's HTTPS name with wl-cast: deploy branch car-wheel, bump the wl-cast pin, try in the car
+*** WAIT [#A] The car's HTTPS name with wl-cast: deploy branch car-wheel, bump the wl-cast pin, try in the car
+check (review 2026-12-04): shipped (469e0a9, 364ab0f, 7109188), wl-cast and https.conf on the phone; left: the car.
 Found 2026-11-27 (phone, generation 283): the car automation starts `pro1x-stream --wlcast',
 which never ran a certificate script; /var/lib/wl-cast did not exist, so wl-cast served its
 self-signed certificate; no nft redirect after the reboot; no sudoers line for wl-cast-cert;
@@ -531,7 +601,9 @@ To ship: move the wl-cast pin to the car-wheel commits, deploy, then in the car 
 hotspot up: open the https://NAME/ link (the key box, or the link with ?k=), check
 /var/log/wl-cast-cert.log and `nft list table ip wl_cast' first.  Only the car shows whether
 its browser follows the 443 redirect and trusts the chain, as it did with the legacy stream.
-*** TODO [#B] wl-cast "max perf" mode, from Tesor's settings (author, 2026-11-25)
+*** DONE [#B] wl-cast "max perf" mode, from Tesor's settings (author, 2026-11-25)
+Done in wl-cast 7306482 (HEVC), 23f5cec and 29bee3e (Tesor's 15 fps and 5 Mbit/s, headless screens
+at rate, DIRECT by default).  Not done: the CPU governor while streaming.
 The author finds Tesor (Android, Tesla browser) much smoother and more direct than wl-cast.
 Its settings (screenshots 2026-11-25): HEVC on, 10 Mbps (default 5), dynamic FPS up to 15
 (lower when little moves), a virtual display of its own at 220 DPI independent of the phone's
@@ -542,6 +614,8 @@ one at a time, measured with the page's INFO: HEVC through v4l2h265enc where the
 WebCodecs decodes hvc1 (H.264 otherwise); client/multi mode at the car's size, panel off;
 frames sent only on change (damage), up to 30; CPU governor performance while streaming.
 *** TODO [#C] wl-cast README: DIRECT mode's figures (author, 2026-11-22)
+check (review 2026-12-04): its Performance table was measured again (wl-cast 6ea21ca), mode not named;
+its "2.4 GHz: 500 ms" line predates the Bluetooth cause (40 ms now).
 Measure near the router (5 GHz): INFO's latency to drawn and its parts,
 fps, skipped frames, CPU; add a DIRECT column or rows to the Performance
 table.  The frame age is right only since a5b53f2 (clock offset).
@@ -580,7 +654,8 @@ Then in a port branch (dev-wl-cast):
    approval by tap and fingerprint, HTTPS name, Funnel, the read-only stream, the car
    automation, Moonlight's screen; new: the buttons file, three fingers, swipes.
 
-*** TODO [#B] pro1x-screencast as its own project (author)
+*** DONE [#B] pro1x-screencast as its own project (author)
+Done as wl-cast-capture in wl-cast (codeberg.org/mlaparie/wl-cast), packaged in wl-cast.scm.
 Zero-copy wlr-screencopy to V4L2 M2M (Venus) H.264: maybe its own repository, a Guix package and
 CI for other distributions.  Check alternatives first (gpu-screen-recorder, wf-recorder with
 h264_v4l2m2m, OBS) before calling it unique.
@@ -594,18 +669,53 @@ looks rare: Qualcomm Venus phones (postmarketOS), the Raspberry Pi's bcm2835 enc
 own project: find the encoder by capability instead of the first /dev/video that takes NV12,
 the output by option (DSI-1 default), ext-image-copy-capture beside wlr-screencopy, a plain
 H.264 output beside the PXSC framing, a Meson build.  Repository and name: the author's call.
+** TODO [#C] Clicks Communicator (MediaTek MT8883): port plan
+The author (2026-12-02) wants this port on the Clicks Communicator once it
+ships (deliveries from late January 2027), with the agent taking part in the
+mainlining.  Known from clicks.tech (2026-12-02): MediaTek Dimensity 8300
+sold as MT8883 ("5G IoT"), 12 GB RAM, 4.03" 1080x1200 AMOLED, Android 17.
+Not known: bootloader unlocking, GPU and modem details, any mainline device
+tree (none seen for mt8883; check a kernel checkout), any postmarketOS port.
+Plan, each step a gate for the next:
+1. Bootloader: unlockable?  Without it, stop.  Back up every partition
+   first (as backup-stock.sh does here; never write persist or modem ones).
+2. Hardware inventory from the stock Android: SoC revision, GPU (likely a
+   Mali-G615, Panthor), modem (integrated, CCCI: not QMI), audio codec, panel,
+   touch, keyboard controller, sensors, Wi-Fi/Bluetooth chip; dump the
+   vendor device tree (/sys/firmware/devicetree) and kernel config.
+3. Prior art: mainline arm64 dts/mediatek (mt8195/mt8188 Chromebooks, Genio
+   IoT boards: MediaTek's IoT line gets Collabora/BayLibre upstream work),
+   postmarketOS MediaTek ports, the vendor kernel source (GPL request if
+   not published).
+4. First boot: mainline kernel with a minimal device tree (UART or USB
+   gadget console, eMMC/UFS, simple framebuffer), Guix initrd; reuse
+   flash.sh/deploy.sh and the U-Boot/extlinux approach if a chainloader
+   exists for MediaTek's bootloader.
+5. Device tree and drivers in order: display and touch, USB gadget networking
+   (so deploy.sh works), keyboard, Wi-Fi/Bluetooth, GPU (Panthor/PanVK),
+   audio, battery and charging, sensors, camera, modem last.
+6. Userspace: reuse the port as is (Guix services, Sway and scripts, Waydroid,
+   the Bluetooth bridge, FEX/Hangover/Steam, deploy and CI); move what is
+   Pro1x-specific behind a device record (panel, keyboard map, audio UCM,
+   modem stack) so one channel serves both phones.
+7. Upstreaming: device tree and drivers to the kernel with the author's
+   review (Assisted-by tag, author signs off), as AGENTS.md says.
+Expected: a usable Linux phone without calls is feasible if step 1 passes;
+calls, SMS and mobile data depend on the CCCI modem, which nothing in
+mainline or ModemManager supports today (inferred, 2026-12-02).
 ** x86 programs and Steam
 *** DONE [#C] Steam: compare with chadmed/steam-aarch64 and Scrumpper/Steam-ARM
 chadmed's is a thin FEX launcher (its two FEX settings taken).  Steam-ARM
 runs Valve's ARM64 client, which needs Armv8.1 atomics: the SM6115 has none
 (Armv8.0), so x86 Steam under FEX stays the route.  Its client-window and
 per-game FEX techniques went into pro1x-steam (steam-pro1x-launcher, cab651d).
-*** NEXT [#B] Steam: pro1x-steam on the phone
+*** WAIT [#B] Steam: pro1x-steam on the phone
+check (review 2026-12-04): Steam never started on the phone (no Steam data); needs the author's sign-in.
 Check: Steam starts and stays signed in; the stand-in survives Steam's
 start (Steam verifies its files and may put its launch wrapper back);
 -cef-disable-gpu or not, by start time and the window's CPU use; a game's
 first runs logged (pro1x-steam --report).
-*** NEXT [#B] Steam: test the Hangover compatibility tool with a Windows game
+*** WAIT [#B] Steam: test the Hangover compatibility tool with a Windows game
 steam-hangover is deployed (605a559); not yet run with a game.
 ** Sway session
 *** TODO [#C] Sway: windows on other workspaces sometimes not drawn while a heavy app runs
@@ -631,17 +741,22 @@ in a frame) and never checked that a tap was short, so a grip while the phone mo
 Fixed in the commit after this note: decided at the release, one finger, at most 250 ms and
 60 units.  Built on the PC; waits for a deploy and the author's handling.
 *** TODO [#A] Lock and suspend: once frozen on wake (author, 2026-11-20)
+check (review 2026-12-04): ramoops is in the kernel since hibernate-debug and registers at boot, but pstore
+is not mounted (/sys/fs/pstore empty): mount it at boot, read it after the next freeze.
 gtklock frozen, the sleep LED still on, a hard reboot needed; a second try worked.
 Logs (2026-11-20, boot before 20:21): suspend at 20:00:37 aborted (smp2p-sleepstate; the
 camera's dw9800 timed out on I2C in that resume), pro1x-sleep retried 4 s later, and the log
 ends at that "PM: suspend entry (s2idle)": a hang inside the kernel's suspend or resume, after
 user space froze, so nothing more was written.  Next: the kernel's pstore/ramoops, or a serial
 console, to see where; whether a retry right after an abort is what hangs.
-*** WAIT [#B] Quick actions: notifications stay until the dock is opened (30f0d12)
-Deployed; the resident quick actions takes it after a new login.*** DONE [#B] Auto-sleep quick action (1-60 min locked) and config.scm =auto-sleep=
+*** DONE [#B] Quick actions: notifications stay until the dock is opened (30f0d12)
+Deployed; the resident quick actions takes it after a new login.  Done; revised in 9009e78 (review 2026-12-04).
+*** DONE [#B] Auto-sleep quick action (1-60 min locked) and config.scm =auto-sleep=
 In the deployed quick actions (checked 2026-11-20).
-*** WAIT [#B] Back line in every sublist; Wi-Fi networks sublist; portrait bar with the hotspot
+*** DONE [#B] Back line in every sublist; Wi-Fi networks sublist; portrait bar with the hotspot
+Done in b5fee87, a38b7af, and the hotspot block of i3status-portrait.toml; deployed since 2026-11-10.
 *** WAIT [#B] gtklock loses the typed password when the screen turns
+check (review 2026-12-04): keep-typed-module.so is on the phone; not yet tried.
 Cause: gtklock dies when the panel turns under it ("Error 71"), so pro1x-lock --rotate starts a
 new one, empty.  Fix (2026-11-20, not yet tried): a gtklock module, keep-typed, saves the
 field's text on SIGUSR2 (to $XDG_RUNTIME_DIR, user-only, deleted at once by the next gtklock,
@@ -649,9 +764,12 @@ which puts it back); pro1x-lock --rotate sends it before the swap.  Deployed (ge
 not tried.  The screen turns while
 locked as before (holding the turns was tried first, and reverted: the author preferred this).
 *** TODO [#C] Menu slides jump at the start (what is ruled out: History, Smaller things)
-*** TODO [#C] keyd segfaulted once (2026-11-09), cause unknown
+*** CANCELLED [#C] keyd segfaulted once (2026-11-09), cause unknown
+Not seen again: no keyd segfault in /var/log/messages, 2026-11-08 to 2026-12-04 (review 2026-12-04).
 ** Boot, storage, release
-*** TODO [#A] Full backup of the phone's home, overnight (author, 2026-11-20)
+*** DONE [#A] Full backup of the phone's home, overnight (author, 2026-11-20)
+Done: /mnt/backups/mobile-linux/pro1x-guix/pro1x-backup-2026-11-22.tar on the PC (7.5 GB, Waydroid
+data in it).  The PC's / has 31 GB free (review 2026-12-04).
 The last one is =~/pro1x-backup-2026-11-11.tar=, from before Waydroid.  Run
 =scripts/backup-phone.sh backup= at night with =PRO1X_WAYDROID=all= and Waydroid's session
 stopped; check free space on the PC first (54 GB on 2026-11-20).
@@ -678,6 +796,8 @@ Not on the boot of 2026-11-20 20:21 (/var/log/messages): ath10k's firmware at 26
 in NetworkManager at 34 s, associated at 39.7 s, 5 s after wlan0 appeared.  Reopen with a
 boot log if it comes back.
 *** TODO [#C] Drop json-c/pro1x's leak patch once the pinned Guix has c4a2ab4
+check (review 2026-12-04): branch =next= (2fa3fa0, fea664b) bumps Guix to 49eebc7 and takes Guix's fix;
+not merged; the phone runs 8b96d76.
 Guix fixed it upstream on 2026-11-09 (PR 12277); keep our locale patch.  Not yet: the pin
 (8b96d76) is of 2026-10-28, the fix of 2026-11-08 (checked 2026-11-20); at the next bump.
 *** DONE Rename =dev-fingerprint= to =dev= (2026-11-11)
@@ -695,7 +815,9 @@ shutter keeps the newest raw frame, pro1x-develop makes the JPEG.  Rear 12 MP in
 the view froze after one frame and photos were green (0025 kept the 2 buffers of libcamerasrc's
 first, 48 MP validation); fixed in 61 (d3e884f): rear and front 16-19 fps, ceiling photo neutral.
 Not yet tried in light by the author; Night and flash with it not run.
-*** WAIT [#B] Camera: lens shading from the module EEPROM (rear: CCI bus 2, 0x50)
+*** DONE [#B] Camera: lens shading from the module EEPROM (rear: CCI bus 2, 0x50)
+Done for photos: nvmem 2-00502 on the phone (generation 347), pro1x-develop applies it (2e4d76d).
+The viewfinder still has none (review 2026-12-04).
 Done in pro1x-develop and the app (2e4d76d), tested with the dump on a ceiling frame; kernel
 node (pro1x-camera-eeprom.patch) on CI run 44087402084 (branch ci-eeprom), then deploy.  The
 viewfinder (libcamera's shader) still has no shading.
@@ -704,7 +826,9 @@ viewfinder (libcamera's shader) still has no shading.
 211-287: about two stops of vignetting), 0x70f AF, 0x71f PDAF.  No room for QSC.  Plan: an at24
 node with the sensor's supplies (nvmem), then pro1x-develop (and later the shader) applies it.
 Dump kept out of git (per unit).
-*** TODO [#B] Camera: stacked night photos (author, 2026-11-17)
+*** DONE [#B] Camera: stacked night photos (author, 2026-11-17)
+Done in fcf9dfa (8 frames aligned and averaged, headless test on the phone) and e1ebd9e (32 and
+64); not yet run from the app.
 A burst of ~8 raw frames at a shorter exposure, aligned (whole-frame shift, then tiles as
 HDR+) and merged with a robust average in pro1x-develop: about 1.5 stops less noise without
 Night's blur.  Measure the CPU time per photo first.
@@ -718,6 +842,7 @@ Works since generation 59 plus 9adf958 (7936x5952, two buffers, any shape): fram
 the switch in the app, 4.6 s headless; 0.73 GB in use.  Colour blotches in low light (gain 16),
 cause unknown (not QSC from the EEPROM).
 *** TODO [#C] Camera: white balance presets
+check (review 2026-12-04): the AWB lock is done (libcamera 0022, the camera app); presets are left.
 libcamera's software AWB has no manual mode.  Inverting its generic colour temperature estimate
 gives gains that are not monotonic with temperature: presets need the vendor's AWB reference
 points (refPt in com.qti.tuned.lce_imx582.bin, stored transformed, not decoded) or a
@@ -730,10 +855,15 @@ moWerk's autofocus series (0005-0018) does not apply: 0.8.0 renamed src/ipa/simp
 src/ipa/softisp and moved AWB and CCM to libipa.  Rebase it, or wait for the series' next version.
 The AWB fix alone (7ebae537) conflicts with 0006/0010 in swstats_cpu.cpp.
 *** DONE Colour matrices for both cameras, from the stock calibration (2026-11-16)
-*** TODO [#B] libcamera: VBLANK follows the exposure (steps 2-3 of the plan in History)
+*** DONE [#B] libcamera: VBLANK follows the exposure (steps 2-3 of the plan in History)
+Step 1 in device/libcamera/af/0018, step 2 in 2d2ac45 (Night button); step 3, moWerk's notes, is
+a read for the next entry.
 *** TODO [#C] Night button; our own Qt camera app with moWerk's camerabin patches
+check (review 2026-12-04): the Night button is done (2d2ac45); the Qt app is left.
 ** Sensors and hardware
 *** WAIT [#C] External screen over USB-C (author asked for DP Alt Mode, 2026-11-22)
+check (review 2026-12-04): CONFIG_DRM_GUD and CONFIG_DRM_UDL are modules in generation 347's kernel;
+ms912x not packaged.
 Not possible: SM6115 has no DisplayPort controller and a USB-only PHY (rag-notes display,
 2026-11-22).  Plan if wanted: CONFIG_DRM_GUD (and CONFIG_DRM_UDL) in the kernel config, a
 Raspberry Pi Zero 2 W or Pico with the GUD gadget firmware as a USB-to-HDMI adapter, then
@@ -761,17 +891,61 @@ kernel/wifi/display entries of 2026-11-22.
 The Pro1's port moved it into disable because it timed out on MSM8998; ours drops the error.
 Log accum_err in boe_bf060y8m_aj0_off() once (rag-notes display, 2026-11-22).
 *** TODO [#A] Hibernation: saved and restored, the session does not survive (2026-11-19)
-Off in this branch: no power menu line, no low-battery hibernation.  The work and its status:
-branch dev-hibernate, docs/hibernation.md.  Next is kernel work: what hangs after an ADSP stop
-and start on a running phone.
-*** TODO [#B] Proximity (screen off in calls); light and gyroscope work (author, 2026-11-12)
+Off in =main=: no power menu line, no low-battery hibernation.  The work and its status:
+branch dev-hibernate, docs/hibernation.md.
+2026-12-04 (research only, no device test; rag-notes hardware kernel, same date):
+- Branch: one commit (the doc) on e927c8a; =main= is 449 commits ahead.  Merging it brings
+  only the doc.  The code is in c5d2aa5, which =main= removed: its revert applies to
+  pro1x-sleep, common.scm, misc.scm and configure.md, and conflicts in pro1x-power-menu,
+  hardware.scm and TODO.org.  The doc is stale on two points: the work already ran on 7.3.0
+  (not 7.1), and the three kernel patches are still in =main='s kernel (generation 347).  The
+  phone still boots with the resume arguments and an 8 GiB swap file.
+- Read again from /var/log/messages.2.zst on the phone (confirmed):
+  - Restore with every driver loaded (10:16): Wi-Fi QMI -110, mac80211 "Hardware became
+    unavailable", Bluetooth HCI timeouts, the camera PMIC PM8008 at -ENXIO (dw9800 restore
+    fails), the PM6125 ADC returning invalid data, an RCU stall, IPA GSI timeouts, then the
+    temperature alarm storm.
+  - ADSP stop and start (10:49): the q6afe clocks of the LPASS macros fail while the ADSP
+    stops; SoundWire and wcd937x errors loop.  The ADSP comes back up and the log ends while
+    APR re-adds the audio services.  Suspect (inferred): the audio stack touching LPASS
+    without the ADSP's clocks.
+- Upstream 7.3 has no hibernation callbacks in remoteproc, glink, smem, fastrpc, q6 audio,
+  SPMI arbiter, temperature alarm or ADC.  No other mainline Qualcomm phone port is known to
+  hibernate.
+- Plan, smallest first.  None of steps 1-4 changes the kernel or the boot; a freeze needs
+  the author's long press, not the boot menu:
+  1. No hibernation: unload the audio stack (snd_soc_sm8250, the LPASS macros, SoundWire,
+     LPI pinctrl, q6*, apr) and stop hexagonrpcd, then stop and start the ADSP, then reload
+     the drivers.  If it survives, the cause is audio and the DSPs can be stopped before the
+     image.  Author: present, ready to long-press.
+  2. The same with the CDSP and fastrpc, then the sound and sensors checks (a test sound,
+     =ssccli=).
+  3. Hibernate with the full teardown: services (PipeWire, hexagonrpcd, iio-sensor-proxy,
+     fingerprint), audio, fastrpc, Wi-Fi, Bluetooth, temperature alarm, ADC, PM8008 and the
+     cameras, IPA; ADSP and CDSP stopped; the modem in low-power mode but running (§2).
+     After the restore: restart the modem, then reload everything.  Restarting the modem is
+     the author's exception of 2026-11-18, to confirm again.  Author: present.
+  4. If step 3 still hangs at "Restarting tasks", the modem link is what is left.  Add
+     hang detectors first (step 5), then use the modem's own logs.
+  5. Kernel, CI build only: lockup and hung-task detectors, a panic timeout (a warm reboot
+     keeps ramoops; moWerk's method).  Then a q6v5_pas restore callback that recovers each
+     DSP in the kernel.  Later, restore callbacks for the temperature alarm, the ADC and
+     PM8008, to stop unloading them.  Each of these boots a new kernel: the author must be
+     there to pick the boot menu entry.
+  A smaller goal, if the modem cannot come back: hibernation with the modem left dead
+  after the restore (no calls until a reboot).
+*** DONE [#B] Proximity (screen off in calls); light and gyroscope work (author, 2026-11-12)
+Done in 4f9aefa and 390017e (pro1x-call-watch); the sensor answers on generation 347
+(monitor-sensor: near 0).  Not tried again in a call (review 2026-12-04).
 *** TODO [#C] Haptics bursts from the chip's memory (script ready, not run)
-*** TODO [#C] Notification LED through feedbackd
+*** DONE [#C] Notification LED through feedbackd
+Done in 26bd986 (notification-leds, a feedbackd theme) and b72c5d0 (battery) (review 2026-12-04).
 *** DONE [#C] Video decoding on Venus in mpv
 /dev/video13: v4l2h264dec 1080p at 67 fps; mpv's hwdec=v4l2m2m-copy is in the port's mpv.conf
 (1.3 s of CPU against 4.1 s), and the author's mpv.conf includes it (2026-11-20).  Browsers: not
 done.
-*** TODO [#C] GPS apps; fingerprint app beyond quick actions
+*** DONE [#C] GPS apps; fingerprint app beyond quick actions
+Done: Satellite (beb1613); fingers in GNOME Settings through pro1x-fprintd (52d37b4) (review 2026-12-04).
 *** CANCELLED [#C] Moonlight fork
 Sunshine instead, in the owner's home config; Apollo's extras are Windows-only (2026-11-20).
 *** TODO [#C] Sign the channel (author's key)

@@ -86,7 +86,8 @@
                "waydroid-host-stack-scan-duplicate-data.patch"
                "waydroid-host-stack-scan-refresh.patch"
                "waydroid-host-stack-le-only-while-connected.patch"
-               "waydroid-host-stack-pause-scans-while-frozen.patch")))))
+               "waydroid-host-stack-pause-scans-while-frozen.patch"
+               "waydroid-host-stack-classic-scan-opt-in.patch")))))
     (build-system cargo-build-system)
     (arguments
      (list

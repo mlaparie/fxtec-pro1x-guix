@@ -22,6 +22,11 @@
 ;;;     pro1x-charge-control).  USB keeps powering the phone meanwhile.
 ;;;     The percentage is estimated from voltage, which drops when charging
 ;;;     stops: keep the gap wider than that drop (not measured yet);
+;;;   • charger feedback: plugging a charger
+;;;     buzzes once when it charges, twice when the charge limit holds it
+;;;     off; the charge-limit service, through pro1x-vibrate (no session or
+;;;     feedbackd needed, so Sway and Phosh alike; Phosh 0.56 does not buzz
+;;;     on its own).  Not in suspend, where nothing runs;
 ;;;   • light or dark themes: not here; Phosh sets them in dconf, Sway reuses it;
 ;;;   • lock screen keyboard (lock-keyboard, 'dark or 'light): /etc/pro1x/lock.conf;
 ;;;   • on-screen keyboard: word completion dictionaries (keyboard-languages),
@@ -992,7 +997,7 @@ esac
   (program-file
    "pro1x-charge-limit"
    #~(begin
-       (use-modules (ice-9 rdelim))
+       (use-modules (ice-9 popen) (ice-9 rdelim))
        ;; The charger's switch: our patch's module parameter (7.1, Y/N) or
        ;; the driver's charging_enabled attribute (moWerk's 7.3 series,
        ;; 1/0); both take 1 and 0.
@@ -1003,6 +1008,51 @@ esac
        (define capacity "/sys/class/power_supply/battery/capacity")
        (define (read-file file)
          (false-if-exception (call-with-input-file file read-line)))
+       ;; Charger feedback: the usb supply's online file, looked at on each
+       ;; power_supply uevent between the limit's passes (the charger
+       ;; driver sends one about 1.5 s after a plug, measured).  A charger
+       ;; plugged in buzzes once if it charges, twice if the limit holds
+       ;; charging off.
+       (define (plugged?)
+         (equal? (read-file "/sys/class/power_supply/usb/online") "1"))
+       (define was-plugged? (plugged?))
+       (define (charger-feedback)
+         ;; Let the battery's status settle: its driver looks again 2 s
+         ;; after a plug.
+         (usleep 2000000)
+         (let ((enabled? (or (not (file-exists? param))
+                             (member (read-file param) '("Y" "1"))))
+               (status (read-file "/sys/class/power_supply/battery/status")))
+           (format #t "~a%: charger plugged, ~a~%" (read-file capacity)
+                   (if enabled? status "held off by the limit"))
+           (force-output)
+           (cond ((not enabled?)
+                  (system* #$(file-append pro1x-vibrate "/bin/pro1x-vibrate")
+                           "60" "140" "60"))
+                 ((member status '("Charging" "Full"))
+                  (system* #$(file-append pro1x-vibrate "/bin/pro1x-vibrate")
+                           "120")))))
+       (define events
+         (open-pipe* OPEN_READ #$(file-append eudev "/bin/udevadm")
+                     "monitor" "--kernel" "--subsystem-match=power_supply"))
+       ;; Wait SECONDS, or less: #t as soon as a charger is plugged in, for
+       ;; the limit's pass to run before the feedback.
+       (define (watch-charger seconds)
+         (let ((end (+ (current-time) seconds)))
+           (let wait ()
+             (let ((left (- end (current-time))))
+               (and (> left 0)
+                    (begin
+                      (when (pair? (car (select (list events) '() '() left)))
+                        (let drain ()
+                          (if (eof-object? (read-line events))
+                              (error "udevadm monitor ended")
+                              (when (char-ready? events) (drain)))))
+                      (let* ((now? (plugged?))
+                             (new? (and now? (not was-plugged?))))
+                        (set! was-plugged? now?)
+                        (or new? (wait)))))))))
+       (define plugged-now? #f)
        (define (set-charging! on?)
          (call-with-output-file param
            (lambda (port) (display (if on? "1" "0") port)))
@@ -1022,7 +1072,9 @@ esac
                      param)
              (force-output)
              ;; Stay up (no respawn loop) and do nothing.
-             (let idle () (sleep 3600) (idle)))
+             (let idle ()
+               (when (watch-charger 3600) (charger-feedback))
+               (idle)))
            ;; config.scm's limits, unless quick actions override them until
            ;; reboot (pro1x-charge-limit: "LIMIT RESUME" or "off" in
            ;; /run/pro1x-charge-limit).  Read on each pass: an override
@@ -1044,7 +1096,8 @@ esac
                       (unless on? (set-charging! #t)))
                      ((and on? (>= pct limit)) (set-charging! #f))
                      ((and (not on?) (<= pct resume)) (set-charging! #t))))
-             (sleep 60)
+             (when plugged-now? (charger-feedback))
+             (set! plugged-now? (watch-charger 60))
              (loop))))))
 
 (define (pro1x-charge-limit-shepherd-service config)
