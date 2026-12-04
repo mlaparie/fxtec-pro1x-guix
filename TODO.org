@@ -9,32 +9,32 @@ States: =TODO=, =NEXT= (being done), =WAIT= (on the author's test or someone els
 requests; the author re-ranks.  Older dated notes are under History, newest first;
 TODO.md before 2026-11-11 is in git history.
 
-* Priorities (review 2026-12-04)
-Agent's review of the open headings; the author re-ranks.  Phone: generation 347, =main=.
+* Priorities (review 2026-12-04, with the author's answers of the same day)
+Agent's review of the open headings, re-ranked with the author's answers.  Phone: generation
+347, =main=.  Settled by the author on 2026-12-04: wl-cast's HTTPS name, the phone key (app
+awake), Keep Wi-Fi hotspot, blank relight, the Tesla 3D car, the charger vibrations.
 Low-hanging fruits (small, clear value):
-1. [#A] Mount pstore at boot: ramoops records, but /sys/fs/pstore is not mounted, so the
-   next freeze's log is lost: [[*Lock and suspend: once frozen on wake (author, 2026-11-20)]].
-2. [#A] One car trip, all deployed: [[*The car's HTTPS name with wl-cast: deploy branch car-wheel, bump the wl-cast pin, try in the car][wl-cast's HTTPS name]],
-   [[*Bluetooth in Waydroid (the Tesla app's phone key)][phone key]] (Test 4), [[*Waydroid wake: Bluetooth "seen nearby", per-trigger modes][Waydroid wake]],
-   [[*Hotspot beside a Wi-Fi network (Keep Wi-Fi)][Keep Wi-Fi hotspot]].
-3. [#A] One sitting with the phone in hand, all deployed: [[*Mute button in calls has no effect][mute]] (in a call),
-   [[*gtklock loses the typed password when the screen turns][gtklock keep-typed]], [[*A blanked screen lights again a few seconds later (author, 2026-11-20)][blank relight]],
-   [[*Tesla app's 3D car: seconds a frame tiled, not drawn untiled][Tesla 3D car]], [[*Camera: generation 67 to try (2026-11-17)][camera list]].
-4. [#B] [[*Measure Android's cost: running, frozen, off (CPU, battery current)]]: agent alone,
-   one evening; decides [[*Freeze when no Android window is shown]].
-5. [#C] [[*Haptics bursts from the chip's memory (script ready, not run)]]: agent alone.
+1. [#A] [[*Waydroid wake: Bluetooth "seen nearby", per-trigger modes][Waydroid wake]] near the car: not confirmed yet.
+2. [#A] One sitting with the phone in hand, all deployed: [[*Mute button in calls has no effect][mute]] (in a call),
+   [[*gtklock loses the typed password when the screen turns][gtklock keep-typed]], [[*Camera: generation 67 to try (2026-11-17)][camera list]].
+3. [#B] [[*Measure Android's cost: running, frozen, off (CPU, battery current)]]: approved by the
+   author, one night; decides [[*Freeze when no Android window is shown]].
 Important, larger:
 1. [#A] [[*Outgoing calls on 4G take 22-26 s and fall back to 3G]]: logger ready since
    2026-11-25, nothing run since (NEXT in name only).
-2. [#A] [[*Lock and suspend: once frozen on wake (author, 2026-11-20)]]: kernel, after item 1 above.
-3. [#A] (was B) [[*Bootcount fallback; a pinned known-good boot entry]]: every kernel deploy
-   still needs the author's hands if it fails (AGENTS.md §3).
-4. [#B] Guix bump: branch =next= (Guix 49eebc7) closes [[*Drop json-c/pro1x's leak patch once the pinned Guix has c4a2ab4]];
-   the pin is of 2026-10-28.
-5. [#B] [[*A port branch on wl-cast instead of its own stream tools]]: the port still ships
+2. [#A] [[*Lock and suspend: once frozen on wake (author, 2026-11-20)]]: pstore is mounted at
+   boot from a52b043 (to deploy); read =/var/log/pstore= after the next freeze.
+3. [#A] [[*Hibernation: saved and restored, the session does not survive (2026-11-19)][Hibernation]]: steps 2 and 3 of the plan allowed
+   (the modem restart too); step 1 later, ask the author again.
+4. [#A] [[*Guix bump: merge =next= with the newest Guix pin, once tested][Guix bump]]: the author wants =next= merged with the newest
+   pin, once tested; closes [[*Drop json-c/pro1x's leak patch once the pinned Guix has c4a2ab4]].
+5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (they need DEVICE)][Play Integrity]]: the author wants Boursorama.
+6. [#B] [[*A port branch on wl-cast instead of its own stream tools]]: the port still ships
    pro1x-stream-webrtc beside wl-cast.
+7. [#C] (was A) [[*Bootcount fallback; a pinned known-good boot entry]]: the author sees U-Boot at
+   each boot; it matters only for kernel deploys while the author is away.
 Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, sensor power off when idle][fingerprint interrupt]] A to B (comfort);
-[[*Wi-Fi: 500 ms to the router on the home network's 2.4 GHz band][2.4 GHz Wi-Fi]] B to C (40 ms now); [[*Play Integrity for banking apps in Waydroid (they need DEVICE)][Play Integrity]] B to C (blocked);
+[[*Wi-Fi: 500 ms to the router on the home network's 2.4 GHz band][2.4 GHz Wi-Fi]] B to C (40 ms now);
 [[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user).
 
 * State on the phone
@@ -115,6 +115,7 @@ probe, watch GPIO 97 again.
 *** TODO [#C] Match rate (moWerk: about one touch in three)
 ** Waydroid
 *** WAIT [#A] Waydroid wake: Bluetooth "seen nearby", per-trigger modes
+2026-12-04, author: waking Android on Bluetooth not confirmed yet.
 2026-12-03: each Bluetooth or Wi-Fi trigger is "seen" or "connected" (Right on its line);
 Bluetooth seen by default, Wi-Fi connected.  Only paired devices and networks used before are
 listed.  Also in quick actions' Bluetooth list.  LE devices: kernel report-only list, read
@@ -129,8 +130,10 @@ timer) now forgets the devices only heard (1635 to 3, 2026-12-04), and the autom
 reads BlueZ by D-Bus.  Classic pages: every 3 min, then 6 and 10 while absent, paused while
 Wi-Fi carries more than 1 Mbit/s (wake list's "Pause BT checks" line: off, 1 or 5).
 
-*** WAIT [#A] Bluetooth in Waydroid (the Tesla app's phone key)
+*** DONE [#A] Bluetooth in Waydroid (the Tesla app's phone key)
 check (review 2026-12-04): 39a26b0 is on the phone (generation 347, bridge running); left: Test 4 at the car.
+2026-12-04, author: the phone key works while the Tesla app is awake.  Waking Android for it:
+[[*Waydroid wake: Bluetooth "seen nearby", per-trigger modes]].
 2026-12-01: Test 4 of 2026-11-30 shows the flow up to the add-key message: scan, connection,
 whitelist query and session info all work; the 285-byte add-key write was lost in the guest HAL
 (ACL fragments not reassembled), so the car never asked for the key card.  Fixed in 39a26b0
@@ -301,8 +304,10 @@ The host's GPS works (pro1x-gnss-unlock, 93a9b7f; Satellite sees satellites, aut
 indoors (2026-11-18) got no sentences, as expected without sky.  Android in Waydroid has no
 GNSS HAL and gets only network location, hence the poor accuracy.  Next: waydroid-host-stack's
 forwarder (host position into Android test providers), with the Bluetooth work.
-*** WAIT [#A] Tesla app's 3D car: seconds a frame tiled, not drawn untiled
+*** TODO [#C] Tesla app's 3D car: seconds a frame tiled, not drawn untiled
 check (review 2026-12-04): deployed; the author's config.scm has gpu-multisample? #f and no untiled-apps.
+2026-12-04, author: the car shows fine; it may still be a bit hard on the GPU.  Left: measure
+the GPU's load and clock while the car is shown.
 2026-11-27: cause found on the phone (logcat, FD_MESA_DEBUG=msgs).  Godot 3.2 (GLES2) renders
 the car with 4x MSAA through GL_EXT_multisampled_render_to_texture; the Adreno 610 has 132 KB
 of tile memory (kernel a6xx_catalog.c), so the multisampled pass is 289 tiles instead of 81 and
@@ -328,7 +333,8 @@ not seen on screen (locked).  Nuisance found: the launcher's Google feed gets it
 not written yet.  Property restored to false; takes effect at Android's next restart.
 *** DONE [#A] Waydroid 1.6.3: first start, the quick-actions menu, Freeze and Resume
 Runs with GAPPS and Google Play (2026-11-20, session and container running).
-*** WAIT [#B] Play Integrity for banking apps in Waydroid (they need DEVICE)
+*** WAIT [#A] Play Integrity for banking apps in Waydroid (they need DEVICE)
+2026-12-04, author: important; the author wants Boursorama.
 2026-11-27, agent, all on the phone: the native verdict fails BASIC, DEVICE and STRONG (Play
 Integrity API Checker).  Official Magisk v31.1 runs in the container when set up live the
 way Magisk's =scripts/avd_setup.sh= does (binaries from the release APK, SHA-256
@@ -349,7 +355,8 @@ coordinator.  Everything removed from the phone (backup in =/root/wd-integrity-b
 the spoofed read-only properties stay in memory until Waydroid restarts.  Side finding:
 =stop=/=start= and zygote restarts do not work in the container (cgroups read-only, init
 cannot kill process groups); see rag-notes.
-*** TODO [#B] Measure Android's cost: running, frozen, off (CPU, battery current)
+*** NEXT [#B] Measure Android's cost: running, frozen, off (CPU, battery current)
+2026-12-04: approved by the author, one night; run the night of 2026-12-04.
 *** TODO [#C] Freeze when no Android window is shown
 Only if the measurement shows it is worth it.  Android's own "Sleep when unused"
 (=persist.waydroid.suspend=) freezes it already, after its screen timeout.  Start at
@@ -490,7 +497,8 @@ chafa sixel in the hotspot tool, text elsewhere (2026-11-20).
 *** DONE [#B] 5 GHz hotspot
 The author makes 5 GHz hotspots (2026-11-20); on channels 149 and 36 with no Wi-Fi network in
 use.  Beside a 5 GHz network: next entry.
-*** WAIT [#A] Hotspot beside a Wi-Fi network (Keep Wi-Fi)
+*** DONE [#A] Hotspot beside a Wi-Fi network (Keep Wi-Fi)
+2026-12-04, author: works, with Wi-Fi on 2.4 GHz and the hotspot on 5 GHz.
 The WCN3990 allows an AP and a client on one channel: with Keep Wi-Fi on (44de9a5, off by
 default) the hotspot runs on ap0 on the network's channel and shares it.  Run by hand and by
 pro1x-hotspot beside a 2.4 GHz network (channel 11, 2026-11-20); no device joined it yet.
@@ -585,8 +593,9 @@ the phone's Tailscale address), not UDP to 10.42.0.1.  Screen of its own 1600x12
 delay 180-490 ms (110-220 ms on the panel just before), 4-6 frames/s encoded, 0-5 shown,
 frame age up to 1.8 s, RTT 3-350 ms, audio buffer 0.9-1.7 s, 60-65 °C.  To find: why no UDP
 pair (server-side ICE log), and why encoding the larger screen takes twice as long.
-*** WAIT [#A] The car's HTTPS name with wl-cast: deploy branch car-wheel, bump the wl-cast pin, try in the car
+*** DONE [#A] The car's HTTPS name with wl-cast: deploy branch car-wheel, bump the wl-cast pin, try in the car
 check (review 2026-12-04): shipped (469e0a9, 364ab0f, 7109188), wl-cast and https.conf on the phone; left: the car.
+2026-12-04, author: the stream on the HTTPS name works in the car.  Latency: [[*Car stream: measure and lower the end-to-end latency (over 250 ms)]].
 Found 2026-11-27 (phone, generation 283): the car automation starts `pro1x-stream --wlcast',
 which never ran a certificate script; /var/lib/wl-cast did not exist, so wl-cast served its
 self-signed certificate; no nft redirect after the reboot; no sudoers line for wl-cast-cert;
@@ -601,6 +610,10 @@ To ship: move the wl-cast pin to the car-wheel commits, deploy, then in the car 
 hotspot up: open the https://NAME/ link (the key box, or the link with ?k=), check
 /var/log/wl-cast-cert.log and `nft list table ip wl_cast' first.  Only the car shows whether
 its browser follows the 443 redirect and trusts the chain, as it did with the legacy stream.
+*** TODO [#C] Car stream: measure and lower the end-to-end latency (over 250 ms)
+2026-12-04, author: over 250 ms between the phone and the car's screen.  Likely most of it
+between a frame on the phone and the frame drawn by the client (capture, encode, network,
+decode, draw), not measured.  First measure each stage, then lower the largest.
 *** DONE [#B] wl-cast "max perf" mode, from Tesor's settings (author, 2026-11-25)
 Done in wl-cast 7306482 (HEVC), 23f5cec and 29bee3e (Tesor's 15 fps and 5 Mbit/s, headless screens
 at rate, DIRECT by default).  Not done: the CPU governor while streaming.
@@ -729,7 +742,8 @@ the first output or WL_CAST_PANEL, a wl-cast front end, a Makefile, the car exam
 builds on x86_64; on the phone the server served its page and wl-cast start/status/stop ran.
 Remotes: Codeberg (origin), GitHub, sr.ht.  The port still ships its own copies; switching
 it to a wl-cast package comes later.
-*** WAIT [#A] A blanked screen lights again a few seconds later (author, 2026-11-20)
+*** DONE [#A] A blanked screen lights again a few seconds later (author, 2026-11-20)
+2026-12-04, author: no issue any more.
 Unless the proximity sensor is covered.  It should stay dark until a double tap, the power
 button, Esc or the keyboard slide; a fingerprint should wait for a lit screen, not light it.
 2026-11-21 00:23: one idle blank logged (input devices, Sway output events): dark 2.5 min,
@@ -742,6 +756,8 @@ Fixed in the commit after this note: decided at the release, one finger, at most
 60 units.  Built on the PC; waits for a deploy and the author's handling.
 *** TODO [#A] Lock and suspend: once frozen on wake (author, 2026-11-20)
 check (review 2026-12-04): ramoops is in the kernel since hibernate-debug and registers at boot, but pstore
+2026-12-04: pstore mounted at boot (a52b043, below); after the next freeze, if the reset kept the
+RAM, the log is in =/var/log/pstore=.
 is not mounted (/sys/fs/pstore empty): mount it at boot, read it after the next freeze.
 gtklock frozen, the sleep LED still on, a hard reboot needed; a second try worked.
 Logs (2026-11-20, boot before 20:21): suspend at 20:00:37 aborted (smp2p-sleepstate; the
@@ -749,6 +765,12 @@ camera's dw9800 timed out on I2C in that resume), pro1x-sleep retried 4 s later,
 ends at that "PM: suspend entry (s2idle)": a hang inside the kernel's suspend or resume, after
 user space froze, so nothing more was written.  Next: the kernel's pstore/ramoops, or a serial
 console, to see where; whether a retry right after an abort is what hangs.
+*** DONE [#A] Mount pstore at boot (a52b043)
+pro1x-pstore (common.scm, both systems): a boot one-shot mounts =/sys/fs/pstore=, copies the
+records gzipped to =/var/log/pstore/<n>-<time>/=, erases them, keeps the ten newest copies.
+The kernel side was there: ramoops 2 MiB at 0x88000000 (console 1 MiB, 128 KiB dump records,
+no pmsg), PSTORE_RAM and PSTORE_CONSOLE built in.  Script tested on the PC with fake records;
+not deployed yet (phone offline on 2026-12-04).
 *** DONE [#B] Quick actions: notifications stay until the dock is opened (30f0d12)
 Deployed; the resident quick actions takes it after a new login.  Done; revised in 9009e78 (review 2026-12-04).
 *** DONE [#B] Auto-sleep quick action (1-60 min locked) and config.scm =auto-sleep=
@@ -790,11 +812,16 @@ ext4 rootfs (a locally built image is ext4).
 The phone runs btrfs since 2026-11-08; no one else installed the port (author).
 *** TODO [#B] Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)
 *** WAIT [#B] After the reflash: a reboot test, the new U-Boot entry
-*** TODO [#B] Bootcount fallback; a pinned known-good boot entry
+*** TODO [#C] Bootcount fallback; a pinned known-good boot entry
+2026-12-04, author: maybe not needed while U-Boot shows at boot; it matters only for kernel
+deploys while the author is away.
 *** DONE [#C] Wi-Fi takes about 100 s to connect after a boot
 Not on the boot of 2026-11-20 20:21 (/var/log/messages): ath10k's firmware at 26-34 s, wlan0
 in NetworkManager at 34 s, associated at 39.7 s, 5 s after wlan0 appeared.  Reopen with a
 boot log if it comes back.
+*** NEXT [#A] Guix bump: merge =next= with the newest Guix pin, once tested
+2026-12-04, author: merge =next= into =main= with the newest pin, once tested.  =next= pins
+Guix 49eebc7; =main='s pin is of 2026-10-28.
 *** TODO [#C] Drop json-c/pro1x's leak patch once the pinned Guix has c4a2ab4
 check (review 2026-12-04): branch =next= (2fa3fa0, fea664b) bumps Guix to 49eebc7 and takes Guix's fix;
 not merged; the phone runs 8b96d76.
@@ -934,10 +961,14 @@ branch dev-hibernate, docs/hibernation.md.
      there to pick the boot menu entry.
   A smaller goal, if the modem cannot come back: hibernation with the modem left dead
   after the restore (no calls until a reboot).
+2026-12-04, author: steps 2 and 3 allowed, step 3's modem restart after the restore included
+(confirmed again); step 1 later, ask again then.
 *** DONE [#B] Proximity (screen off in calls); light and gyroscope work (author, 2026-11-12)
 Done in 4f9aefa and 390017e (pro1x-call-watch); the sensor answers on generation 347
 (monitor-sensor: near 0).  Not tried again in a call (review 2026-12-04).
-*** TODO [#C] Haptics bursts from the chip's memory (script ready, not run)
+*** CANCELLED [#C] Haptics bursts from the chip's memory (script ready, not run)
+2026-12-04: the vibrations are fine (author: charger feedback OK), and bursts from the chip's
+memory would bring nothing visible; reopen if a pattern needs them.
 *** DONE [#C] Notification LED through feedbackd
 Done in 26bd986 (notification-leds, a feedbackd theme) and b72c5d0 (battery) (review 2026-12-04).
 *** DONE [#C] Video decoding on Venus in mpv
