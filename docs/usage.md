@@ -146,7 +146,8 @@ limit) unless the line says otherwise; the lasting ones are in
 Calls (GNOME Calls), SMS and MMS (Chatty) work.  In a call, the mute
 button does nothing yet (the other side still hears you).  On 4G, calls go
 through VoLTE (81voltd), which networks without 2G/3G fallback for calls
-need; outgoing ones often fall back to 3G and take 20–40 s to ring.
+need.  Without the IMS bearer (81voltd down) a call falls back to 3G and
+rings after about 6 s.
 
 MMS need your operator's MMS settings in Chatty (MMSC, MMS APN, proxy with
 its port).  Most operators use the data APN for MMS too; check before

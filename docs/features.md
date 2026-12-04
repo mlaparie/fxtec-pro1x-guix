@@ -201,7 +201,7 @@ suspend, deep sleep, charging (it goes above the charge limit).
 
 ## Not yet
 
-Mute in calls, outgoing VoLTE calls, headphones, NFC, an external screen
+Mute in calls, headphones, NFC, an external screen
 over USB-C (no DisplayPort in the SoC; USB display adapters are planned).  Details: [README](../README.md#what-works),
 [TODO.org](../TODO.org).
 

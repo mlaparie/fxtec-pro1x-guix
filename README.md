@@ -1,6 +1,6 @@
 > **Developer preview.**  Calls, SMS, MMS, mobile data, Wi-Fi, audio,
-> cameras, sensors, GPS and suspend work; mute in calls and outgoing
-> VoLTE calls do not yet.  Do not flash this on a device you depend on.
+> cameras, sensors, GPS and suspend work; mute in calls does not yet.
+> Do not flash this on a device you depend on.
 
 # Guix System on the F(x)tec Pro¹x (QX1050)
 
@@ -29,7 +29,7 @@ Speaker, earpiece, microphones   Working
 Headphones                       Untested
 Vibration motor                  Working
 Calls                            Partial    both directions, earpiece and speaker; mute has no effect yet
-VoLTE                            Partial    incoming calls on 4G; outgoing ones fall back to 3G after 22-26 s
+VoLTE                            Working    both directions on 4G (2026-12-04); one silent call seen once
 SMS, MMS                         Working    Chatty
 Mobile data                      Working    3G and 4G
 Rear and front cameras           Partial    photos; focus, colours and the camera app are early
