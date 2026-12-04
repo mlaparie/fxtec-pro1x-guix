@@ -2036,6 +2036,7 @@ window opened by a sway key binding.")
           ("pro1x-screen-rescue" "bin/")
           ("pro1x-bt-log" "bin/")
           ("pro1x-bt-autoconnect" "bin/")
+          ("pro1x-bt-cleanup" "bin/")
           ("pro1x-automations" "bin/")
           ("automations" "share/pro1x-sway/automations")
           ("pro1x-alarm-watch" "bin/")
@@ -2226,6 +2227,8 @@ window opened by a sway key binding.")
                 (chmod (string-append #$output "/bin/pro1x-bt-log") #o755)
                 ;; Also by sudo, its own PATH (btmgmt, bluetoothctl).
                 (chmod (string-append #$output "/bin/pro1x-bt-autoconnect") #o755)
+                ;; Root's timer (system/mobile.scm); its own PATH (dbus-send).
+                (chmod (string-append #$output "/bin/pro1x-bt-cleanup") #o755)
                 ;; wl-mirror: the panel shows the screen (client mode).
                 (let ((vs (string-append #$output "/bin/pro1x-virtual-screen")))
                   (chmod vs #o755)
