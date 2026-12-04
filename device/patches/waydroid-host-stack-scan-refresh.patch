@@ -13,6 +13,8 @@ device with an RSSI (BlueZ keeps one only for devices heard in the
 current discovery and clears them when it stops) goes again to the
 matching sessions.  Ours (fxtec-pro1x-guix, 2026-11-27), on d9a316e
 (MIT), after waydroid-host-stack-scan-duplicate-data.patch.
+The repeat is now made without D-Bus reads by
+waydroid-host-stack-scan-from-signals.patch (2026-12-04).
 
 --- a/host/src/bluez/mod.rs	2026-11-27 20:31:00.942644579 +0100
 +++ b/host/src/bluez/mod.rs	2026-11-27 20:31:20.003463549 +0100

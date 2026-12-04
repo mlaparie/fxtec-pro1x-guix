@@ -17,6 +17,10 @@ devices heard in the last 60 s whose last report is 2 s old go again,
 from what we keep, with no D-Bus call.  Ours (fxtec-pro1x-guix,
 2026-12-04), on d9a316e (MIT), after the other host-stack patches.
 
+On the phone (generation 351): D-Bus Get calls 678/s to 0; dbus-daemon,
+bluetoothd, the bridge and Android's Bluetooth 102 % to 2 % of a core.
+Not yet checked at the car.
+
 --- a/host/src/bluez/mod.rs
 +++ b/host/src/bluez/mod.rs
 @@ -4,13 +4,17 @@ pub mod mgmt;

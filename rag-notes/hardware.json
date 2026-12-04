@@ -913,6 +913,14 @@
     "confidence": "confirmed",
     "date": "2026-12-04",
     "source": "ssh root@pro1x: top, /proc/PID/stat deltas, dbus-monitor --system 5 s, /sys/class/wakeup, /sys/power/suspend_stats, /sys/class/devfreq/5900000.gpu/trans_stat, /sys/bus/platform/devices/*/power/runtime_status; waydroid-host-stack d9a316e (modules/fxtec-pro1x/packages/waydroid-bt.scm)"
+   },
+   {
+    "title": "Waydroid's Bluetooth bridge from BlueZ's signals instead of property reads: D-Bus Get calls 678/s to 0, the four processes 102 % to 2 % of a core",
+    "general": "A bridge that must repeat scan results (apps expect repeated reports of a steady advertiser) should repeat them from values it keeps, updated from the daemon's PropertiesChanged signals, not by reading every object's properties back on a timer. bluer's discover_devices_with_changes drops the changed values, so code built on it reads all properties again on each signal; subscribe to Device::events() instead, which carries them. Reading each object once when it appears remains a burst at every discovery start, proportional to the number of objects the daemon knows, so a cleanup of stale objects still matters.",
+    "instance": "Pro¹x, waydroid-host-stack d9a316e with device/patches/waydroid-host-stack-scan-from-signals.patch (commit 35cbdd7), generation 351, Android running with one filtered LE scan (Fast Pair service data), BlueZ discovering (LE), 642-686 known devices, 10 with an RSSI. Before (old bridge, 30 s /proc stat deltas): dbus-daemon 40 %, bluetoothd 26 %, waydroid-bt-host 22 %, droid.bluetooth 14 % of a core; 6775 Get calls to org.bluez in 10 s. After, steady state: 2 %, 0 %, 0 %, 0 %; 6 Get calls in 10 s. In the first minute after the bridge restart (two discovery starts, each reading every known device once): 17 %, 11 %, 12 %, 6 %. BlueZ signals with DuplicateData: 5-6 in 10-20 s here. Not verified: that Android receives repeated reports (its only scan matched no nearby device: 0 results); the Tesla car flow untested.",
+    "confidence": "confirmed (CPU and D-Bus counts measured on the device); Android reception not verified",
+    "date": "2026-12-04",
+    "source": "device/patches/waydroid-host-stack-scan-from-signals.patch; /tmp/bt-measure.sh-style /proc/PID/stat deltas and dbus-monitor --system counts over ssh; waydroid shell dumpsys bluetooth_manager; bluer-0.17.4 src/adapter.rs discover_devices_with_changes"
    }
   ]
  }

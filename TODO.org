@@ -132,6 +132,9 @@ Wi-Fi carries more than 1 Mbit/s (wake list's "Pause BT checks" line: off, 1 or 
 
 *** DONE [#A] Bluetooth in Waydroid (the Tesla app's phone key)
 check (review 2026-12-04): 39a26b0 is on the phone (generation 347, bridge running); left: Test 4 at the car.
+2026-12-04: the bridge's scan repeat no longer reads BlueZ properties (35cbdd7, generation 351):
+D-Bus Get calls 678/s to 0; dbus-daemon, bluetoothd, bridge and Android Bluetooth 102 % to 2 %
+of a core.  Next at the car: the phone key still finds the car (repeat from kept data, every 2 s).
 2026-12-04, author: the phone key works while the Tesla app is awake.  Waking Android for it:
 [[*Waydroid wake: Bluetooth "seen nearby", per-trigger modes]].
 2026-12-01: Test 4 of 2026-11-30 shows the flow up to the add-key message: scan, connection,
