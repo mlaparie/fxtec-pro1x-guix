@@ -767,6 +767,17 @@ first runs logged (pro1x-steam --report).
 *** WAIT [#B] Steam: test the Hangover compatibility tool with a Windows game
 steam-hangover is deployed (605a559); not yet run with a game.
 ** Sway session
+*** DONE [#B] Bar without a process per refresh; GPU half awake on a static screen (2026-12-04)
+bc1418d: the port's bar blocks are persistent pro1x-status loops; native blocks
+every 5 s, the clock on the minute.  Measured on the phone: i3status-rs with
+children 34-35 % of a core -> 0.9 %, system forks 25 -> 15-19/s; panel on,
+GPU awake 28 % -> 6 % (the old bar redrew several times a second).  SwayFX
+blur and dimming: no measurable cost on a static screen; panel off: GPU
+asleep.  Running session switched to it.  Not yet run: the hotspot block with
+the hotspot on (NetworkManager's dnsmasq PID file); the bar's loops after a
+rotation (each restart of i3status-rs leaves the mobile block's dbus-monitor
+until ModemManager's next signal).  Left: about 13 forks/s from other shell
+loops polling with sleep (rag-notes guix desktop).
 *** TODO [#C] Sway: windows on other workspaces sometimes not drawn while a heavy app runs
 The author (2026-12-01): with a heavy program running (Legcord, the game),
 footclient windows on other workspaces are often not visible until set

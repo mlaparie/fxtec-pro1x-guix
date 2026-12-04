@@ -921,6 +921,14 @@
     "confidence": "confirmed (CPU and D-Bus counts measured on the device); Android reception not verified",
     "date": "2026-12-04",
     "source": "device/patches/waydroid-host-stack-scan-from-signals.patch; /tmp/bt-measure.sh-style /proc/PID/stat deltas and dbus-monitor --system counts over ssh; waydroid shell dumpsys bluetooth_manager; bluer-0.17.4 src/adapter.rs discover_devices_with_changes"
+   },
+   {
+    "title": "The Adreno 610 runtime-suspends between frames: on a static screen its awake time follows how often a client redraws, not the compositor's effects; with the panel off it stays asleep",
+    "general": "For the msm GPU, device/power/runtime_active_time and runtime_suspended_time give the share of time the GPU is awake; devfreq's trans_stat counts only awake time, so its frequency residency alone does not show idleness. A static screen leaves the GPU suspended almost all the time; a high awake share with nothing moving points to a client committing frames (here a status bar redrawing several times a second), not to blur or dimming. With the output powered off (swaymsg output power off) nothing is composited and the GPU stays suspended. SwayFX's blur keeps damage tracking: on a static screen it costs nothing measurable.",
+    "instance": "Pro¹x, Linux 7.3.0, generation 353, SwayFX 0.6 with blur (2 passes, radius 4) behind foot at alpha 0.9 and default_dim_inactive 0.05, 200 ms open/close animations; portrait, Legcord, foot and Calls tiled, plugged in. 45 s each, GPU awake share from runtime PM: old bar (several status lines a second) 28 % with effects, 29 % with blur off and dim 0; new bar (a line every 1-2 s) 5-6 % with effects, 6 % blur off, 5 % blur off and dim 0, 1 % with the bar hidden (no client drawing); panel off 0 %, sway 0 % CPU. The 41-55 % awake (at 680-950 MHz) seen earlier with only a terminal on screen came from the old bar's redraws. The battery was charging during all runs, so no current-based power figure.",
+    "confidence": "confirmed",
+    "date": "2026-12-04",
+    "source": "phone, 2026-12-04 17:25-17:40: /sys/class/devfreq/5900000.gpu/device/power/runtime_*_time and cur_freq sampled each second, swaymsg blur disable / default_dim_inactive 0 / bar mode invisible at runtime, restored afterwards; commit bc1418d"
    }
   ]
  }
