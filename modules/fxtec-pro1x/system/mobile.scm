@@ -551,26 +551,11 @@ the disk (services/fde.scm)."
 
   ;; ── Kernel ────────────────────────────────────────────────────────────────
   (kernel linux-pro1x)
+  ;; Shared with the recovery system (system common).
   (kernel-arguments
-   (append
-    (list
-     ;; No console=ttyMSM0: this phone has no UART device (/dev/ttyMSM0 is
-     ;; absent), and Guix's serial getty (term-console) on that console
-     ;; failed and was respawned every 10 s (2026-10-30).
-     "console=tty1"
-     ;; Text console (tuigreet) in landscape, like sway (keyboard out).
-     "fbcon=rotate:1"
-     ;; 16x32 console font from the start (kernel CONFIG_FONT_TER16x32);
-     ;; before, early boot used 8x16 until setfont ran.
-     "fbcon=font:TER16x32"
-     "loglevel=4"
-     "g_cdc.host_addr=02:50:31:e8:00:01"
-     "g_cdc.dev_addr=02:50:31:e8:00:02")
-    %default-kernel-arguments))
-
-  (initrd-modules
-   '("goodix_ts" "hid-multitouch"))
-  (initrd (pro1x-fde-initrd %pro1x-fde-mapped-devices))
+   (append %pro1x-kernel-arguments %default-kernel-arguments))
+  (initrd-modules %pro1x-initrd-modules)
+  (initrd %pro1x-initrd)
 
   ;; ── Firmware ──────────────────────────────────────────────────────────────
   ;; firmware-fxtec-qx1050-mafp: the fingerprint trusted app (proprietary).

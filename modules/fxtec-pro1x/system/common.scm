@@ -19,6 +19,7 @@
 
 (define-module (fxtec-pro1x system common)
   #:use-module (fxtec-pro1x services channels)
+  #:use-module (fxtec-pro1x services fde)
   #:use-module (gnu packages linux)        ; procps, util-linux
   #:use-module (gnu packages glib)         ; dbus
   #:use-module (gnu packages compression)  ; gzip
@@ -26,12 +27,41 @@
   #:use-module (gnu services shepherd)
   #:use-module (gnu system file-systems)
   #:use-module (guix gexp)
-  #:export (pro1x-root-file-system
+  #:export (%pro1x-kernel-arguments
+            %pro1x-initrd-modules
+            %pro1x-initrd
+            pro1x-root-file-system
             pro1x-root-authorized-keys
             pro1x-root-key-skeletons
             pro1x-user-config-service
             pro1x-reload-bus-service
             pro1x-pstore-service))
+
+;; The kernel command line and initrd of every Pro¹x system: the mobile
+;; system and the recovery (system minimal) boot the same way, so the
+;; recovery unlocks the encrypted root with the same passphrase prompt.
+(define %pro1x-kernel-arguments
+  (list
+   ;; No console=ttyMSM0: this phone has no UART device (/dev/ttyMSM0 is
+   ;; absent), and Guix's serial getty (term-console) on that console
+   ;; failed and was respawned every 10 s (2026-10-30).
+   "console=tty1"
+   ;; Text console (tuigreet) in landscape, like sway (keyboard out).
+   "fbcon=rotate:1"
+   ;; 16x32 console font from the start (kernel CONFIG_FONT_TER16x32);
+   ;; before, early boot used 8x16 until setfont ran.
+   "fbcon=font:TER16x32"
+   "loglevel=4"
+   "g_cdc.host_addr=02:50:31:e8:00:01"
+   "g_cdc.dev_addr=02:50:31:e8:00:02"))
+
+(define %pro1x-initrd-modules
+  '("goodix_ts" "hid-multitouch"))
+
+;; Opens the encrypted root of the layout scripts/flash.sh writes, and
+;; boots a plain one as well (services/fde.scm).
+(define %pro1x-initrd
+  (pro1x-fde-initrd %pro1x-fde-mapped-devices))
 
 (define (pro1x-root-authorized-keys keys)
   "Return openssh authorized-keys entries letting root in with KEYS, a list
