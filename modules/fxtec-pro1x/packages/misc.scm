@@ -1415,25 +1415,29 @@ screen, for entering the password without a hardware keyboard.")
 (define with-json-c/pro1x
   (package-input-rewriting `((,json-c . ,json-c/pro1x)) #:deep? #f))
 
+;; SwayFX 0.6.1 (Guix has 0.6): with animations on, 0.6 left the workspace
+;; shown after leaving or entering a fullscreen window transparent, its
+;; windows not drawn until set fullscreen themselves (upstream 663cf66).
 ;; Ours: Super and a finger drag move floating windows, as with a mouse
-;; (the touch went to the app).  Upstream's 0.6.1 fix: with animations on,
-;; the workspace shown after leaving or entering a fullscreen window stayed
-;; transparent (its windows not drawn until set fullscreen themselves).
+;; (the touch went to the app).
 (define-public swayfx/pro1x
   (with-json-c/pro1x
    (package
      (inherit swayfx)
+     (version "0.6.1")
      (source
       (origin
-        (inherit (package-source swayfx))
+        (method git-fetch)
+        (uri (git-reference
+              (url "https://github.com/WillPower3309/swayfx")
+              (commit version)))
+        (file-name (git-file-name "swayfx" version))
+        (sha256
+         (base32 "1b2gav6nn6237j7lsvs12w2pc51ybfi0mnbzdl3vrpqyrxcfz1l0"))
         (patches
-         (cons* (local-file
-                 (repository-file "device/patches/swayfx-touch-floating-modifier.patch")
-                 "swayfx-touch-floating-modifier.patch")
-                (local-file
-                 (repository-file "device/patches/swayfx-fullscreen-workspace-alpha.patch")
-                 "swayfx-fullscreen-workspace-alpha.patch")
-                (origin-patches (package-source swayfx)))))))))
+         (list (local-file
+                (repository-file "device/patches/swayfx-touch-floating-modifier.patch")
+                "swayfx-touch-floating-modifier.patch"))))))))
 (define-public sway/pro1x (with-json-c/pro1x sway))
 
 ;;; xdg-desktop-portal-wlr with one frame at a time on ext-image-copy-capture:
