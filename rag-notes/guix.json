@@ -715,6 +715,14 @@
         "confidence": "confirmed (on the device)",
         "date": "2026-12-03",
         "source": "device/sway/pro1x-bt-autoconnect, device/sway/pro1x-waydroid-wake, device/sway/pro1x-waydroid"
+      },
+      {
+        "title": "GeoClue as a D-Bus-activated system service on Guix: policy, TLS, schemas and an agent",
+        "general": "Guix's wrapped-dbus-service links only the package's etc/, so GeoClue 2.7's bus policy (share/dbus-1/system.d) is never loaded and every call is rejected. Started by dbus-daemon with an empty environment it has no GIO TLS module (HTTPS queries never answer) and no GSettings schemas for its proxy settings (it aborts with SIGTRAP). And GeoClue 2.7 queues GetClient until an agent of the caller's uid registers, even for apps marked system=true: without one the client waits forever. Add the policy dir as an extra D-Bus package, set GIO_EXTRA_MODULES, SSL_CERT_DIR, XDG_DATA_DIRS (gsettings-desktop-schemas) and GSETTINGS_BACKEND=memory in the wrapper, and run an agent (the demo agent, whitelisted) while querying.",
+        "instance": "Pro1X, geoclue 2.7.2, services/geoclue.scm, 2026-12-04: waydroid-geoclue-fix rejected by D-Bus, then 'waiting for agent for user ID 0', then 'received signal 5' ('No GSettings schemas are installed'); after the fixes a BeaconDB answer came back (only its 25 km IP fallback here: no known networks around).",
+        "confidence": "confirmed",
+        "date": "2026-12-04",
+        "source": "commit 3d5d7d7; /var/log/messages; geoclue src/gclue-service-manager.c"
       }
     ]
   }
