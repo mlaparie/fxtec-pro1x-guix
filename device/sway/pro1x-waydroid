@@ -59,6 +59,11 @@ case "${FZF_DEFAULT_OPTS:-}" in
     *--with-shell=*) ;;
     *) export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:+$FZF_DEFAULT_OPTS }--with-shell='sh -c'" ;;
 esac
+# One list to the next without a blank frame between them (fzf/sync-screens,
+# see sway-quick-actions), each drawn once its lines are all read (--sync);
+# text printed outside fzf ends the update first.
+export FZF_SYNC_SCREENS=1
+case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
 
 rt="${XDG_RUNTIME_DIR:-/tmp}"
 sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
@@ -106,65 +111,41 @@ state() {
 if [ "${1:-}" = info ]; then
     case "${2:-}" in
         classic)
-            printf '%s\n' \
-                "BLE only (default): Android finds Bluetooth Low Energy devices: a car's phone key, trackers, most gadgets." \
-                "" \
-                "All, for 10 minutes: Android also finds classic devices, e.g. to pair a headset and change its EQ in the maker's Android app.  Meanwhile it takes radio time from 2.4 GHz Wi-Fi, and can halve its bandwidth." \
-                "" \
-                "Devices already paired keep working either way." ;;
+            echo "BLE only: phone keys, trackers, gadgets."
+            echo "All, 10 min: headsets too, for their apps."
+            echo "All slows 2.4 GHz Wi-Fi meanwhile." ;;
         wake)
-            printf '%s\n' \
-                "Android, frozen when unused, is resumed while one of these holds:" \
-                "" \
-                "Bluetooth: the device is seen nearby (nothing connects), or connected.  E.g. a car with a phone key, a headset with its app." \
-                "" \
-                "Seen: a Bluetooth LE device heard in a low-duty background scan; a classic one (car audio, headset) called every 3 to 10 min while Android sleeps, 5 s of 2.4 GHz Wi-Fi radio time each, none while the network is busy.  No checks while Android runs." \
-                "" \
-                "Wi-Fi: the network is in range (seen in NetworkManager's own scans), or connected." \
-                "" \
-                "Charger: plugged in." \
-                "" \
-                "Enter: on or off; Tab marks several; Right: seen or connected.  A stopped Android is not started." ;;
+            echo "Resumes a frozen Android while one holds."
+            echo "Enter on or off, Tab marks several."
+            echo "Right: seen nearby, or connected." ;;
         busy)
-            printf '%s\n' \
-                "Pauses the classic Bluetooth checks while Wi-Fi carries more than this: each check takes 5 s of 2.4 GHz radio time from Wi-Fi." \
-                "" \
-                "Enter: 1 Mbit/s (default), 5 Mbit/s, off (never paused)." ;;
-        freeze)
-            printf '%s\n' "Android stops running, its memory kept; it resumes when shown.  Wake triggers leave it frozen." ;;
-        sleep)
-            printf '%s\n' "Frozen, and its memory written to swap: RAM for the phone, a slower resume." ;;
-        multi)
-            printf '%s\n' "One window per app opened from Apps…, instead of one Android screen.  Changing it restarts Android." ;;
-        idle)
-            printf '%s\n' "Android freezes after its screen timeout while none of its apps is shown.  Changing it restarts Android." ;;
+            echo "No classic Bluetooth checks above this."
+            echo "Each takes 5 s of 2.4 GHz Wi-Fi time." ;;
+        freeze) echo "Memory kept; it resumes when shown." ;;
+        sleep) echo "Memory to swap: RAM back, slower resume." ;;
+        multi) echo "One window per app."; echo "Changing it restarts Android." ;;
+        idle) echo "Freezes after its screen timeout."; echo "Changing it restarts Android." ;;
         profiles)
-            printf '%s\n' \
-                "Several Androids side by side, each with its own image, apps and data; one runs at a time." \
-                "" \
-                "E.g. the usual Android 13, and an Android 11 for banking apps: on Android 11, Play Integrity's BASIC level is within reach, which they accept." \
-                "" \
-                "Switching stops Android and starts the other; nothing is lost either side." ;;
+            echo "Several Androids, one running at a time."
+            echo "E.g. Android 11 for banking apps."
+            echo "Switching loses nothing either side." ;;
         add)
-            printf '%s\n' \
-                "A new Android from one of the known images (about 1 GB each).  Picking one downloads it in the background (an interrupted download resumes), checks its SHA-256 and makes the profile: then switch to it from the list." \
-                "" \
-                "It starts empty: its own apps, accounts and settings." ;;
+            echo "Downloads an image (about 1 GB), then"
+            echo "makes the profile.  It starts empty." ;;
         set:*)
             sudo -n "$admin" profile known 2>/dev/null |
                 awk -F'\t' -v s="${2#set:}" '$1 == s { print $7 }' ;;
         dl:*)
-            printf '%s\n' "A download in progress.  Enter: its progress; from there q leaves it running, c cancels it." ;;
+            echo "Enter: its progress; q leaves, c cancels." ;;
         back) ;;
         *)                      # a profile's ID: its details
             sudo -n "$admin" profile list 2>/dev/null |
                 awk -F'\t' -v i="${2:-}" '$1 == i {
-                    printf "%s\nAndroid %s, %s%s.\n\n", $2, $3,
-                           ($5 == "GAPPS" ? "with Google Play" : "without Google"),
-                           ($4 == "active" ? "; the Android in use" : "")
-                    if ($6 == "legacy") print "The Android that was here before profiles; it keeps updating its image."
-                    else if ($6 ~ /18\.1/) print "LineageOS 18.1, pinned (no image updates).  A certified Pixel 5 identity is set (Play Integrity BASIC).  No Bluetooth in Android with this image."
-                    else print "Pinned to its image set (no image updates)." }' ;;
+                    printf "Android %s, %s.\n", $3,
+                           ($5 == "GAPPS" ? "with Google Play" : "without Google")
+                    if ($6 == "legacy") print "From before profiles; its image updates."
+                    else if ($6 ~ /18\.1/) print "LineageOS 18.1, pinned.  Play Integrity BASIC; no Bluetooth."
+                    else print "Pinned to its image set." }' ;;
     esac
     exit
 fi
@@ -188,17 +169,19 @@ fi
 
 trap 'rm -f "$rt/pro1x-tool.done"' EXIT
 
-clear_screen() { printf '\033[H\033[2J\033[3J'; }
-pause() { printf '\nPress any key to go back.\n'; read -rsn1; }
+clear_screen() {                # the clear and the text after it, shown together
+    printf '\033[?2026h\033[H\033[2J\033[3J'; (sleep 0.05; printf '\033[?2026l') &
+}
+pause() { printf '\033[?2026l\nPress any key to go back.\n'; read -rsn1; }
 
 menu() {                        # menu PROMPT: tab-separated lines on stdin
-    # A preview only for the lines that have one (info, below), in the
-    # right half, as in quick actions' lists.
+    # A hint only for the lines that have one (info, above): right in
+    # landscape, below the list in portrait (pro1x-hint).
     fzf --listen="$sock" --bind='left:abort' --bind='right:accept' --delimiter='\t' --with-nth=2 --prompt="$1 > " \
         --layout=reverse-list --no-info --cycle --margin=1,2 \
         --color=16,gutter:-1 --bind='load:pos(2)+unbind(load)' \
-        --preview="pro1x-waydroid info {1}" --preview-window='right,50%,wrap,border-left,hidden' \
-        --bind='focus:transform:[ -n "$(pro1x-waydroid info {1})" ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview' | cut -f1
+        --preview="pro1x-waydroid info {1} | pro1x-hint" --preview-window='hidden,right,48,wrap-word,border-left' \
+        --bind='focus:transform:pro1x-hint pane "$(pro1x-waydroid info {1})"' | cut -f1
 }
 
 gapps() {
@@ -693,14 +676,14 @@ wake_menu() {
         choices=$({ printf 'back\t\t← back\n'; wake_lines; } |
             fzf --listen="$sock" --bind='left:abort' --expect=right \
                 --multi --bind='tab:toggle+down' \
-                --header='Assembling the list…' \
+                --no-sync --header='Assembling the list…' \
                 --bind='load:pos(2)+change-header()' \
                 --delimiter='\t' --with-nth=3 --prompt="Auto-wake triggers > " \
                 --layout=reverse-list --no-info --cycle --margin=1,2 \
                 --color=16,gutter:-1 \
-                --preview="[ {1} = busy ] && $0 info busy || $0 info wake" \
-                --preview-window=right,50%,wrap,border-left \
-                --bind='focus:transform:echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)"')
+                --preview="{ [ {1} = busy ] && $0 info busy || $0 info wake; } | pro1x-hint" \
+                --preview-window=hidden,right,48,wrap-word,border-left \
+                --bind="focus:transform:pro1x-hint pane \"\$([ {1} = busy ] && $0 info busy || $0 info wake)\"")
         [ -n "$choices" ] || return
         key=$(printf '%s\n' "$choices" | head -1)
         choices=$(printf '%s\n' "$choices" | tail -n +2)
@@ -753,7 +736,11 @@ toggle_notif() {
     pro1x-mako --reload >/dev/null 2>&1
 }
 
-# The main menu's lines for state ST, from the cache: at once.
+# The main menu's lines for state ST, from the cache: at once.  They take
+# almost a second (the profiles, the limits), so the menu shows the lines of
+# its last opening in that state first, and swaps in the new ones if they
+# changed (author, 2026-12-04: no blank, no wait between screens).
+menu_cache="$rt/pro1x-waydroid-menu"
 menu_lines() {
     case "$1" in
         "not set up")
@@ -805,7 +792,7 @@ menu_lines() {
 
 # The running menu's lines again once its properties are read (fzf's reload
 # keeps the cursor where it is).
-[ "${1:-}" = lines ] && { trap - EXIT; menu_lines "${2:-}"; exit; }
+[ "${1:-}" = lines ] && { trap - EXIT; menu_lines "${2:-}" | tee "$menu_cache.${2// /-}"; exit; }
 [ "${1:-}" = props-refresh ] && { trap - EXIT; props_refresh; exit; }
 
 while :; do
@@ -818,8 +805,23 @@ while :; do
                    -d "reload(pro1x-waydroid lines running)"; } >/dev/null 2>&1 &
         bg=$!
     fi
-    choice=$(menu_lines "$st" | menu "Waydroid: $st")
+    mc="$menu_cache.${st// /-}" bg2=
+    if [ -s "$mc" ]; then
+        { menu_lines "$st" > "$mc.new.$$"
+          if cmp -s "$mc.new.$$" "$mc"; then rm -f "$mc.new.$$"
+          else
+              mv -f "$mc.new.$$" "$mc"
+              for _ in 1 2 3 4 5; do
+                  curl -sf -m 2 --unix-socket "$sock" -X POST http://localhost \
+                       -d "reload-sync(cat '$mc')" && break
+                  sleep 0.2
+              done
+          fi; } >/dev/null 2>&1 </dev/null &
+        bg2=$!
+    else menu_lines "$st" > "$mc"; fi
+    choice=$(menu "Waydroid: $st" < "$mc")
     [ -z "$bg" ] || kill "$bg" 2>/dev/null
+    [ -z "$bg2" ] || { kill "$bg2" 2>/dev/null; rm -f "$mc.new.$$"; }
     if [ "$st" = "not set up" ]; then
         case "$choice" in
             GAPPS|VANILLA) download "$choice"; continue ;;

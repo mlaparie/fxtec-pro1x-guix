@@ -1050,7 +1050,7 @@ Dracula palette, no kernel messages over the greeter.")
      ;; On-screen bar for volume and brightness (pro1x-osd).
      wob
      gtklock gtklock-virtkb-module
-     sway-launcher-desktop pro1x-sway-config fzf jq
+     sway-launcher-desktop pro1x-sway-config fzf/sync-screens jq
      ;; On-screen keyboard in Sway (Phosh starts it by store path).
      stevia
      ;; Event sounds for feedbackd (ringtone, messages): only alsa and gnome

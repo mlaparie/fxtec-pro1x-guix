@@ -38,6 +38,11 @@ case "${FZF_DEFAULT_OPTS:-}" in
     *--with-shell=*) ;;
     *) export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:+$FZF_DEFAULT_OPTS }--with-shell='sh -c'" ;;
 esac
+# One list to the next without a blank frame between them (fzf/sync-screens,
+# see sway-quick-actions), each drawn once its lines are all read (--sync);
+# text printed outside fzf ends the update first.
+export FZF_SYNC_SCREENS=1
+case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
 
 rt="${XDG_RUNTIME_DIR:-/tmp}"
 sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
@@ -45,7 +50,9 @@ wallet="$HOME/.config/pro1x/nfc-wallet"
 
 trap 'rm -f "$rt/pro1x-tool.done"; poll_stop' EXIT
 
-clear_screen() { printf '\033[H\033[2J\033[3J'; }
+clear_screen() {                # the clear and the text after it, shown together
+    printf '\033[?2026h\033[H\033[2J\033[3J'; (sleep 0.05; printf '\033[?2026l') &
+}
 # The screens' questions are small fzf lists under the text, on the tool's
 # socket, so that the volume and power keys answer them as in the other
 # lists (pro1x-menu key; author, 2026-11-23); touch and the keyboard too.
@@ -74,7 +81,7 @@ menu() {
 
 ask_name() {
     local name
-    read -r -e -p "Name: " -i "$1" name
+    printf '\033[?2026l'; read -r -e -p "Name: " -i "$1" name
     printf '%s' "${name:-$1}" | tr -d '\t\n'
 }
 

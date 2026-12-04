@@ -68,6 +68,18 @@ case "${FZF_DEFAULT_OPTS:-}" in
     *--with-shell=*) ;;
     *) export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:+$FZF_DEFAULT_OPTS }--with-shell='sh -c'" ;;
 esac
+# No blank frame between a list and the list or tool it opens, nor on the way
+# back (author, 2026-11-03 and 2026-12-04: "the content is cleared briefly").
+# fzf ended its own synchronized update just before it left the screen for
+# execute(), so the terminal showed the empty other screen until the next
+# list drew (30 to 150 ms, every time).  Our fzf (fzf/sync-screens) keeps the
+# update open across the switch when FZF_SYNC_SCREENS is set: the old list
+# stays on screen until the new one is drawn whole.  Every list also reads
+# all its lines before it draws (--sync), so none shows half filled; the
+# tools inherit both.  Text printed outside fzf (the PIN prompt) ends the
+# update itself (\033[?2026l), or it would wait for foot's 1 s timeout.
+export FZF_SYNC_SCREENS=1
+case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
 
 torch=/sys/class/leds/white:flash-0/brightness
 # Run from SSH, without the session's environment: the phone's own Sway
@@ -97,11 +109,6 @@ airplane_state="$statedir/airplane"     # on or off
 airplane_saved="$statedir/airplane-saved"   # lines: RADIO BEFORE AT-ENTRY
 airplane_keep="$statedir/airplane-keep"     # Wi-Fi and Bluetooth set in flight
 self=$0
-# No blank frame between a list and its sub-list (author, 2026-11-03): the
-# terminal holds its drawing (synchronized output) from just before fzf
-# leaves the screen until the next list has drawn.
-sync_begin="execute-silent[printf '\\033[?2026h' >/dev/tty]"
-sync_end="execute-silent[(sleep 0.03; printf '\\033[?2026l' >/dev/tty) &]"
 
 osk() {                         # osk true|false: stevia, if it runs
     gdbus call --session --dest sm.puri.OSK0 --object-path /sm/puri/OSK0 \
@@ -504,47 +511,25 @@ operator_do_scan() {            # in this terminal; the list again afterwards
 # open); the current one marked; the pick applied (author: sub choices as
 # options, like the window switcher's, so the lines stay short enough for
 # portrait).
-# What a choice of LIST does, for its preview (only those that need one).
+# What a choice of LIST does, for its preview: one to three short lines,
+# nothing where the line says enough (author, 2026-12-04; pro1x-hint lays
+# them out).
 choice_info() {                 # choice_info LIST CHOICE
     case "$1:$2" in
         wifi:powersave)
-            printf '%s\n' \
-                "Power saving: the Wi-Fi chip sleeps between the access point's beacons and wakes for what waits.  Less battery, but replies come later and what the phone sends can stutter." \
-                "" \
-                "Off: steadier and quicker, more battery.  Streams turn it off while they run (the stream page's Wi-Fi setting), and back as it was after." \
-                "" \
-                "Now: $(iw dev wlan0 get power_save 2>/dev/null | awk '{ print $3 }')." ;;
-        bluetooth:classic)
-            # Kept the same as pro1x-waydroid's (info classic).
-            pro1x-waydroid info classic ;;
-        bluetooth:wake) pro1x-waydroid info wake ;;
-        location:on|location:always|location:off)
-            printf '%s\n' \
-                "On (always): the satellite receiver keeps searching, so a fix is taken whenever the sky allows (outdoors, by a window) and kept as the last position.  Costs battery: the receiver stays powered." \
-                "" \
-                "On (Waydroid running): the receiver searches only while Waydroid runs or Satellite is open." \
-                "" \
-                "Off: no satellite search, no position." \
-                "" \
-                "Now: $(location_label "$(location_now)")." ;;
+            echo "Less battery, but replies come later."
+            echo "Streams turn it off while they run."
+            echo "Now: $(iw dev wlan0 get power_save 2>/dev/null | awk '{ print $3 }')." ;;
+        # Kept the same as pro1x-waydroid's.
+        bluetooth:classic|bluetooth:wake) pro1x-waydroid info "$2" ;;
+        location:always) echo "Searches all the time: costs battery." ;;
+        location:on) echo "Searches while Waydroid or Satellite runs." ;;
         location:wifipos)
-            printf '%s\n' \
-                "While Android runs without a satellite fix, its position from the Wi-Fi networks around (GeoClue), to tens of metres." \
-                "" \
-                "Privacy: while on, the Wi-Fi networks seen (their hardware addresses and signal) are sent to BeaconDB (beacondb.net), once a minute, from this phone's address." \
-                "" \
-                "Off by default; nothing is sent while off, or while Location is off." ;;
-        x86:*)
-            printf '%s\n' \
-                "Which emulator runs x86 programs (32 and 64-bit), for the whole phone." \
-                "" \
-                "FEX: fast.  Runs x86 programs, but Guix cannot build x86 packages with it: guix install, guix shell, guix home or a system reconfigure with an x86 package (--system=x86_64-linux or i686-linux) fail when something has to be built on the phone." \
-                "" \
-                "QEMU: much slower to run, but Guix builds of x86 packages work." \
-                "" \
-                "Both: install or build with QEMU on, then switch to FEX to run.  What was built stays in the store, so the same packages need no build again, and run with FEX on." \
-                "" \
-                "Now: $(x86-emulator).  A reboot turns FEX back on." ;;
+            echo "Android's position from the Wi-Fi around."
+            echo "Sends the networks seen to beacondb.net."
+            echo "Nothing is sent while off." ;;
+        x86:fex) echo "Guix cannot build x86 packages with it." ;;
+        x86:qemu) echo "A reboot goes back to FEX." ;;
     esac
 }
 
@@ -621,8 +606,8 @@ qa_pick() {                     # qa_pick PROMPT
         fzf --listen="${XDG_RUNTIME_DIR:-/tmp}/pro1x-quick-actions-ask.sock" \
             --delimiter='\t' --with-nth=2 --prompt="$1 > " --layout=reverse-list \
             --no-info --cycle --margin=1,2 --color=16,gutter:-1 \
-            --bind="load:pos(2)+$sync_end" --bind="enter,right:$sync_begin+accept" \
-            --bind="esc,left:$sync_begin+abort" | cut -f1 | sed '/^back$/d'
+            --bind="load:pos(2)" --bind="enter,right:accept" \
+            --bind="esc,left:abort" | cut -f1 | sed '/^back$/d'
 }
 # Changes only: an addition drops a removal of the same app, a removal
 # drops an addition and, for a default, is kept as "-ID".
@@ -665,10 +650,9 @@ bt_autooff_pick() {
     esac
 }
 
-choose() {
-    # The line, kept: the charge entry's `set --' replaces $1, and the
-    # choice was then applied to no line at all (2026-11-02).
-    line=$1
+# choose_opts KEY: the list's title, current choice and options (title, cur,
+# opts; home and homename for the operator).
+choose_opts() {
     case "$1" in
         wwan)
             # Its modes, then roaming, operator and SIM (author, 2026-11-19).
@@ -806,42 +790,67 @@ choose() {
             title="orientation (fixes it)"
             cur=$(orientation)
             opts=$(printf 'portrait\tportrait\nlandscape\tlandscape\n') ;;
-        *) return ;;
+        *) return 1 ;;
     esac
+}
+# choose_input KEY: the list as fzf takes it, after two lines: its title
+# and the line the cursor starts on (the current choice; "back" first, as
+# the author asked).
+choose_input() {
+    choose_opts "$1" || return 1
+    printf '%s\n' "$title"
+    printf '%s\n' "$opts" |
+        awk -F'\t' -v cur="$cur" '$1 == cur { at = NR + 1; exit } END { print at ? at : 1 }'
+    printf 'back\t← back\n'
+    printf '%s\n' "$opts" |
+        awk -F'\t' -v cur="$cur" '{ print $1 "\t" ($1 == cur ? "● " : "  ") $2 }'
+}
+
+# The lists open from the lines of their last opening, kept in
+# XDG_RUNTIME_DIR, and their options are read again behind them and swapped
+# in if they changed (author, 2026-12-04: a list should draw at once, as
+# going back does).  Reading them took 0.2 to 0.6 s (the modem, BlueZ,
+# NetworkManager).  The operator's list always reads first: its choices
+# need the SIM's home network.
+choose() {
+    # The line, kept: the charge entry's `set --' replaces $1, and the
+    # choice was then applied to no line at all (2026-11-02).
+    line=$1
     asksock="${XDG_RUNTIME_DIR:-/tmp}/pro1x-quick-actions-ask.sock"
-    # A preview for the choices that need one (choice_info: Wi-Fi's power
-    # saving, Bluetooth's classic discovery for Android), shown only while
-    # such a line is highlighted.
-    pvcmd=: pvfocus=hide-preview
-    if [ "$line" = wifi ]; then
-        pvcmd="$self --choice-info $line {1}"
-        pvfocus='transform:[ {1} = powersave ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview'
-    elif [ "$line" = bluetooth ]; then
-        pvcmd="$self --choice-info $line {1}"
-        pvfocus='transform:case {1} in classic|wake) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
-    elif [ "$line" = location ]; then
-        pvcmd="$self --choice-info $line {1}"
-        pvfocus='transform:case {1} in on|always|off|wifipos) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
-    elif [ "$line" = x86 ]; then
-        pvcmd="$self --choice-info $line {1}"
-        pvfocus='transform:[ {1} = back ] && echo hide-preview || echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview"'
+    ccache="$rt/pro1x-qs-choose.$line" bg=
+    if [ -s "$ccache" ] && [ "$line" != operator ]; then
+        ( choose_input "$line" > "$ccache.new.$$" || exit
+          if cmp -s "$ccache.new.$$" "$ccache"; then rm -f "$ccache.new.$$"; exit; fi
+          mv -f "$ccache.new.$$" "$ccache"
+          # The cursor stays where it is (reload-sync keeps the line).
+          for _ in 1 2 3 4 5; do
+              curl -sf -m 2 --unix-socket "$asksock" -X POST http://localhost \
+                   -d "reload-sync(tail -n +3 '$ccache')" && break
+              sleep 0.2
+          done ) >/dev/null 2>&1 </dev/null &
+        bg=$!
+    else
+        choose_input "$line" > "$ccache" || { rm -f "$ccache"; return; }
     fi
-    # "back" first (author: back to the main menu); the cursor starts on
-    # the current choice.
-    at=$(printf '%s\n' "$opts" | awk -F'\t' -v cur="$cur" '$1 == cur { print NR + 1; exit }')
-    pick=$({ printf 'back\t← back\n'
-             printf '%s\n' "$opts" |
-                 awk -F'\t' -v cur="$cur" '{ print $1 "\t" ($1 == cur ? "● " : "  ") $2 }'; } |
+    { read -r title; read -r at; } < "$ccache"
+    # A hint for the choices that need one (choice_info), shown only while
+    # such a line is highlighted: right in landscape, below in portrait.
+    pvcmd="$self --choice-info $line {1}"
+    pick=$(tail -n +3 "$ccache" |
                fzf --listen="$asksock" --delimiter='\t' --with-nth=2 \
                    --prompt="$title > " --layout=reverse-list --no-info --cycle \
                    --margin=1,2 --color=16,gutter:-1 \
-                   --preview="$pvcmd" --preview-window=hidden,right,50%,wrap,border-left \
-                   --bind="focus:$pvfocus" \
-                   --bind="load:pos(${at:-1})+$sync_end" \
-                   --bind="enter,right:$sync_begin+accept" \
-                   --bind="esc,left:$sync_begin+abort" |
+                   --preview="$pvcmd | pro1x-hint" --preview-window=hidden,right,48,wrap-word,border-left \
+                   --bind="focus:transform:case {1} in
+                             powersave|classic|wake|always|on|wifipos|fex|qemu) pro1x-hint pane \"\$($pvcmd)\" ;;
+                             *) echo hide-preview ;;
+                           esac" \
+                   --bind="load:pos(${at:-1})+unbind(load)" \
+                   --bind="enter,right:accept" \
+                   --bind="esc,left:abort" |
                cut -f1)
     rm -f "$asksock"
+    [ -z "$bg" ] || { kill "$bg" 2>/dev/null; rm -f "$ccache.new.$$"; }
     case "$pick" in ""|back) return ;; esac
     case "$line" in
         wwan)
@@ -933,7 +942,6 @@ choose() {
                 else sudo -n "$a" classic-scan off; fi
                 choose bluetooth
             elif [ "$pick" = wake ]; then
-                printf '\033[?2026l'
                 "$self" --tool waydroid-wake
                 choose bluetooth
             elif [ "$pick" = tool ]; then
@@ -941,7 +949,6 @@ choose() {
                 [ "$(state_of "$line")" = on ] || set_to "$line" on
                 if [ "$line" = wifi ]; then
                     # In this window, and back to this list after it.
-                    printf '\033[?2026l'
                     "$self" --tool wifi
                     choose wifi
                 else step "$line" +; fi
@@ -1072,10 +1079,9 @@ audio_choose() {
             --prompt="audio outputs > " --layout=reverse-list --no-info --cycle \
             --no-sort --margin=1,2 --color=16,gutter:-1 \
             --header="Return: select single    Tab: multi-select" \
-            --bind="load:$sync_end" \
-            --bind="esc,left:$sync_begin+abort" \
+            --bind="esc,left:abort" \
             --bind="enter,right:transform:case {1} in
-                      back) echo \"$sync_begin+accept\" ;;
+                      back) echo \"accept\" ;;
                       *) echo \"execute-silent($self --audio-only {1})+reload-sync($self --audio-lines)\" ;;
                     esac" \
             --bind="tab:transform:case {1} in
@@ -1172,10 +1178,9 @@ dict_choose() {
         fzf --listen="$asksock" --delimiter='\t' --with-nth=2 \
             --prompt="dictionaries > " --layout=reverse-list --no-info --cycle \
             --no-sort --margin=1,2 --color=16,gutter:-1 \
-            --bind="load:$sync_end" \
-            --bind="esc,left:$sync_begin+abort" \
+            --bind="esc,left:abort" \
             --bind="enter,right:transform:case {1} in
-                      back) echo \"$sync_begin+accept\" ;;
+                      back) echo \"accept\" ;;
                       *) echo \"execute-silent($self --dict-toggle {1})+reload-sync($self --dict-lines)\" ;;
                     esac" >/dev/null
     rm -f "$asksock"
@@ -1379,12 +1384,13 @@ qa_save() {                     # qa_save < "KEY<TAB>shown|hidden" lines
 }
 qa_edit_lines() {               # the editor's lines: KEY<TAB>mark label
     printf 'reset\t↺ Reset to default\n'
-    tab=$(printf '\t')
-    qa_order | while IFS=$tab read -r k st; do
-        label=$(grep -m1 "^$k " "$cache" | cut -c13-38 | sed 's/ *$//')
-        [ "$st" = shown ] && m="✓" || m=" "
-        printf '%s\t%s %s\n' "$k" "$m" "$label"
-    done
+    # One awk for all the lines: a grep, cut and sed per line took 1 s, and
+    # the editor waited for them (2026-12-04).
+    qa_order | awk -F'\t' -v cache="$cache" '
+        BEGIN { while ((getline l < cache) > 0) {
+                    split(l, w, " "); if (!(w[1] in lab)) {
+                        t = substr(l, 13, 26); sub(/ +$/, "", t); lab[w[1]] = t } } }
+        { print $1 "\t" ($2 == "shown" ? "✓" : " ") " " lab[$1] }'
 }
 qa_toggle() {                   # qa_toggle KEY: shown <-> hidden
     qa_order | awk -F'\t' -v k="$1" -v OFS='\t' \
@@ -1400,7 +1406,6 @@ qa_move() {                     # qa_move KEY -1|+1: one place up or down
         }' | qa_save
 }
 qa_edit() {                     # the editor, in this window
-    printf '\033[?2026l'
     qa_edit_lines |
         fzf --delimiter='\t' --with-nth=2 --track --id-nth=1 --no-sort \
             --prompt="edit list > " --layout=reverse-list --no-info --cycle \
@@ -1522,7 +1527,7 @@ refresh_swap() {
         mv "$cache.new.$$" "$cache"
         [ -e "$tr" ] && echo "$EPOCHREALTIME refresh swap" >> "$tr"
         curl -s -m 5 --unix-socket "$sock" -X POST http://localhost \
-             -d "$sync_begin+reload-sync($self --cached)+$sync_end" >/dev/null 2>&1
+             -d "reload-sync($self --cached)" >/dev/null 2>&1
     fi
     rm -f "$cache.new.$$"
     rmdir "$cache.lock"
@@ -1931,6 +1936,7 @@ step() {                        # Right (+) and Left (-)
 # kind id urgency app summary time (tab-separated), newest first; kind new
 # = still shown by mako (actions possible), old = history (read-only).  The
 # time is when it came (author, 2026-11-12), the date too if not today.
+notif_cache="$rt/pro1x-qs-notif.lines"   # the dock's last lines
 notif_lines() {
     printf 'back\t-\t← back\n'
     sway-notifications list 2>/dev/null |
@@ -2038,18 +2044,35 @@ notif_dock() {
                 printf "change-preview-window(down,60%%,wrap,border-top)"
             fi
             test "$FZF_POS" -gt 1 || printf "+pos(2)"'
-    notif_lines |
-        fzf --listen="${XDG_RUNTIME_DIR:-/tmp}/pro1x-quick-actions-notif.sock" \
+    # The lines shown last time at once, read again behind them and swapped
+    # in if they changed (reading them takes half a second, and the dock
+    # waited for it; author, 2026-12-04).
+    nsock="${XDG_RUNTIME_DIR:-/tmp}/pro1x-quick-actions-notif.sock"
+    if [ -s "$notif_cache" ]; then
+        ( notif_lines > "$notif_cache.new.$$"
+          if cmp -s "$notif_cache.new.$$" "$notif_cache"; then rm -f "$notif_cache.new.$$"
+          else
+              mv "$notif_cache.new.$$" "$notif_cache"
+              # fzf may not listen yet: a few tries.
+              for _ in 1 2 3 4 5; do
+                  curl -sf -m 2 --unix-socket "$nsock" -X POST http://localhost \
+                       -d "reload-sync(cat $notif_cache)" && break
+                  sleep 0.2
+              done
+          fi ) >/dev/null 2>&1 </dev/null &
+    else notif_lines > "$notif_cache"; fi
+    cat "$notif_cache" |
+        fzf --listen="$nsock" \
             --prompt="notifications > " --layout=reverse --no-sort --cycle \
             --delimiter='\t' --with-nth=3 \
             --header='Enter open · Tab action · Del dismiss · ^X clear all · PgUp/PgDn scroll · Esc back' \
             --preview="$self --notif-preview {1} {2}" \
             --preview-window=down,60%,wrap,border-top \
-            --bind="load:transform~$layout~+$sync_end" \
+            --bind="load:transform~$layout~" \
             --bind="resize:transform:$layout" \
-            --bind="esc,left:$sync_begin+abort" \
+            --bind="esc,left:abort" \
             --bind="enter,right:transform:case {1} in
-                      back) echo \"$sync_begin+accept\" ;;
+                      back) echo \"accept\" ;;
                       *) echo \"execute-silent($self --notif-default {1} {2})+reload($self --notif-lines)\" ;;
                     esac" \
             --bind="tab:execute($self --notif-pick {1} {2})+reload($self --notif-lines)" \
@@ -2057,14 +2080,6 @@ notif_dock() {
             --bind="ctrl-x:execute-silent($self --notif-clear)+reload($self --notif-lines)" \
             --bind='pgup:preview-page-up,pgdn:preview-page-down' >/dev/null
     rm -f "${XDG_RUNTIME_DIR:-/tmp}/pro1x-quick-actions-notif.sock"
-}
-
-# Fixed help in a preview, reflowed narrower than the pane, so that it
-# reads as a column rather than wrapped at its edge (author, 2026-11-25).
-narrow() {
-    w=$(( ${FZF_PREVIEW_COLUMNS:-64} - 4 ))
-    [ "$w" -gt 60 ] && w=60; [ "$w" -lt 20 ] && w=20
-    fmt -w "$w"
 }
 
 case "${1:-}" in
@@ -2115,7 +2130,6 @@ case "${1:-}" in
     # networks (author, 2026-11-20; only the long power press has its own
     # window).  After an action quick actions hides; Cancel comes back.
     --power)
-        printf '\033[?2026l'
         pro1x-power-menu --menu && [ -n "${QS_RESIDENT:-}" ] && qs_hide
         exit 0 ;;
     --choose)
@@ -2133,10 +2147,10 @@ case "${1:-}" in
     --audio-toggle) audio_toggle "$2"; exit ;;
     --audio-only) audio_apply "$2"; exit ;;
     --step) step "$2" "$3" >/dev/null 2>&1; exit ;;
-    --choice-info) choice_info "$2" "$3" | narrow; exit ;;
+    --choice-info) choice_info "$2" "$3"; exit ;;
     --sim) sim_unlock; exit ;;
     --notif) notif_dock; exit ;;
-    --notif-lines) notif_lines; exit ;;
+    --notif-lines) notif_lines | tee "$notif_cache"; exit ;;
     --notif-summary)            # preview of the Notifications line
         # Their full text (author, 2026-11-02; never on the lock screen,
         # which shows counts only): sway-notifications list writes it.
@@ -2203,7 +2217,12 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
          else
              echo "change-preview-window(down,50%,wrap,border-top)+show-preview"
          fi'
-{ refresh_lines; overlay < "$cache"; } |
+# The last lines at once if there are any (a restart of the menu), read
+# again behind it; else read first (each fzf draws once its lines are in).
+if [ -r "$cache" ]; then
+    (sleep 1; refresh_swap) >/dev/null 2>&1 </dev/null &
+fi
+cached_lines |
     # Same layout and colours as the launcher and window switcher: list
     # from the top, prompt at the bottom.  Notification preview on the right
     # in landscape, below in portrait (under 70 columns; author).
@@ -2216,10 +2235,10 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
         --bind="resize:transform:$preview" \
         --bind="enter:transform:case {1} in
                   hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
-                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
-                  sim) echo \"$sync_begin+execute($self --choose sim)+reload($self --lines)+$sync_end\" ;;
-                  notif) echo \"$sync_begin+execute($self --notif)+reload($self --lines)+$sync_end\" ;;
-                  edit) echo \"$sync_begin+execute($self --edit)+reload($self --cached)+$sync_end\" ;;
+                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"execute($self --choose {1})+reload-sync($self --refreshed {1})\" ;;
+                  sim) echo \"execute($self --choose sim)+reload($self --lines)\" ;;
+                  notif) echo \"execute($self --notif)+reload-sync($self --refreshed notif)\" ;;
+                  edit) echo \"execute($self --edit)+reload($self --cached)\" ;;
                   power) echo \"execute($self --power)+reload($self --cached)\" ;;
                   *) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
                 esac" \
@@ -2227,14 +2246,14 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
                   bright|volume) echo \"reload($self --step-cached {1} +)\" ;;
                   caffeine|torch|airplane|osk) echo \"execute-silent($self --act-to {1} on)+reload($self --cached)\" ;;
                   hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
-                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
-                  sim) echo \"$sync_begin+execute($self --choose sim)+reload($self --lines)+$sync_end\" ;;
-                  notif) echo \"$sync_begin+execute($self --notif)+reload($self --lines)+$sync_end\" ;;
-                  edit) echo \"$sync_begin+execute($self --edit)+reload($self --cached)+$sync_end\" ;;
+                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"execute($self --choose {1})+reload-sync($self --refreshed {1})\" ;;
+                  sim) echo \"execute($self --choose sim)+reload($self --lines)\" ;;
+                  notif) echo \"execute($self --notif)+reload-sync($self --refreshed notif)\" ;;
+                  edit) echo \"execute($self --edit)+reload($self --cached)\" ;;
                   power) echo \"execute($self --power)+reload($self --cached)\" ;;
                   *) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
                 esac" \
-        --bind="ctrl-e:$sync_begin+execute($self --edit)+reload($self --cached)+$sync_end" \
+        --bind="ctrl-e:execute($self --edit)+reload($self --cached)" \
         --bind="left:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} -)\" ;;
                   caffeine|torch|airplane|osk|nfc) echo \"execute-silent($self --act-to {1} off)+reload($self --cached)\" ;;
@@ -2242,12 +2261,12 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
                 esac" \
         --bind="f1:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} +)\" ;;
-                  feedback|wwan|operator|orient|cpu|charge|rotation|layout|audio|dicts) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
+                  feedback|wwan|operator|orient|cpu|charge|rotation|layout|audio|dicts) echo \"execute($self --choose {1})+reload-sync($self --refreshed {1})\" ;;
                   wifi|bluetooth|airplane|caffeine|osk|torch|roaming|touchpad) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
                 esac" \
         --bind="f2:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} -)\" ;;
-                  feedback|wwan|operator|orient|cpu|charge|rotation|layout|audio|dicts) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
+                  feedback|wwan|operator|orient|cpu|charge|rotation|layout|audio|dicts) echo \"execute($self --choose {1})+reload-sync($self --refreshed {1})\" ;;
                   wifi|bluetooth|airplane|caffeine|osk|torch|roaming|touchpad) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
                 esac" \
         --bind="f3:transform:case {1} in

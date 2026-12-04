@@ -14,6 +14,11 @@ case "${FZF_DEFAULT_OPTS:-}" in
     *--with-shell=*) ;;
     *) export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:+$FZF_DEFAULT_OPTS }--with-shell='sh -c'" ;;
 esac
+# One list to the next without a blank frame between them (fzf/sync-screens,
+# see sway-quick-actions), each drawn once its lines are all read (--sync);
+# text printed outside fzf ends the update first.
+export FZF_SYNC_SCREENS=1
+case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
 
 # The volume and power keys drive the list through fzf's socket, as in
 # the menus (pro1x-menu key, window qs-tool; author, 2026-11-06); once it
@@ -44,6 +49,7 @@ picked=$(nmcli -f 'bssid,in-use,ssid,signal,bars,freq,rate,security' \
 ssid=${picked##*$'\n'}
 case "$ssid" in ""|back) exit ;; esac
 echo "Please wait while connecting to network $ssid…"
+printf '\033[?2026l'                # shown now, not when fzf would draw
 nmcli device wifi connect ${ssid} ifname wlan0 2> /dev/null || err=1
 if [[ "$err" = 1 ]]; then
   printf "SSID "

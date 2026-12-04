@@ -1173,6 +1173,7 @@ measure_menu() {
     case "$pick" in
         M-*) printf '\033[H\033[2J\033[3J'
              printf 'Measuring for %s s…\nKeep using the phone as usual, or leave it.\n' "${pick#M-}"
+             printf '\033[?2026l'   # shown now (FZF_SYNC_SCREENS, quick actions)
              ( measure "${pick#M-}" ) > "$rt/pro1x-power.report"
              view "$rt/pro1x-power.report" ;;
     esac

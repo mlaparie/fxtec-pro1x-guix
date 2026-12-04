@@ -1859,6 +1859,24 @@ keyboard, sensors and cell broadcast alerts.")
     (license license:gpl3+)))
 
 ;;; ---------------------------------------------------------------------------
+;;; fzf, with a patch for menus that open sub-menus through execute(): with
+;;; FZF_SYNC_SCREENS set, the switch to the other screen and the next frame
+;;; reach the terminal as one synchronized update, so no blank frame shows
+;;; between a menu and its sub-menu.  Unset, it is Guix's fzf.  Quick actions
+;;; and the tools in its window set it.  Same name, so that the inputs below
+;;; still find it as "fzf".
+(define-public fzf/sync-screens
+  (package
+    (inherit fzf)
+    (source
+     (origin
+       (inherit (package-source fzf))
+       (patches
+        (list (local-file
+               (repository-file "device/patches/fzf-sync-screens.patch")
+               "fzf-sync-screens.patch")))))))
+
+;;; ---------------------------------------------------------------------------
 ;;; sway-launcher-desktop — fzf launcher for .desktop entries and commands
 ;;; Run in a floating terminal from the sway config (Super+d).  The script's
 ;;; awk uses BEGINFILE, so it needs gawk; it is wrapped with fzf, gawk, sed,
@@ -1924,6 +1942,7 @@ window opened by a sway key binding.")
 ;;;   bin/sway-autorotate                rotation from iio-sensor-proxy
 ;;;   bin/sway-quick-actions            Phosh-like toggles in fzf (Super+q)
 ;;;   bin/sway-notifications             mako's notifications for its dock
+;;;   bin/pro1x-hint                     the menus' hints, laid out alike
 ;;;   bin/pro1x-osk-slider               no on-screen keyboard while slid out
 ;;;   bin/pro1x-sim-prompt               the SIM PIN prompt at login, if locked
 ;;;   bin/pro1x-agps                     A-GPS: XTRA orbits for the modem's GNSS
@@ -1991,7 +2010,7 @@ window opened by a sway key binding.")
     (source (local-file (repository-file "device/sway") "pro1x-sway"
                         #:recursive? #t))
     (build-system copy-build-system)
-    (inputs (list bash certbot chafa coreutils curl e2fsprogs evtest ffmpeg font-dejavu foot fzf gawk grep
+    (inputs (list bash certbot chafa coreutils curl e2fsprogs evtest ffmpeg font-dejavu foot fzf/sync-screens gawk grep
                   grim guile-3.0 imagemagick inotify-tools iw jq libnotify lisgd nftables procps
                   python python-evdev
                   mobile-broadband-provider-info qrencode sed slurp swayidle
@@ -2021,6 +2040,7 @@ window opened by a sway key binding.")
           ("pro1x-idle" "bin/")
           ("sway-autorotate" "bin/")
           ("sway-quick-actions" "bin/")
+          ("pro1x-hint" "bin/")
           ("sway-notifications" "bin/")
           ("pro1x-osk-slider" "bin/")
           ("pro1x-sim-prompt" "bin/")
@@ -2107,6 +2127,7 @@ window opened by a sway key binding.")
                               (string-append (assoc-ref inputs p) "/bin"))
                             '("coreutils" "foot" "fzf" "jq")))))
                 (chmod dim #o755)
+                (chmod (string-append #$output "/bin/pro1x-hint") #o755)
                 (wrap-program dim
                   `("PATH" ":" prefix
                     (,(string-append (assoc-ref inputs "coreutils")

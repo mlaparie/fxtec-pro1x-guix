@@ -841,11 +841,20 @@ the hotspot on (NetworkManager's dnsmasq PID file); the bar's loops after a
 rotation (each restart of i3status-rs leaves the mobile block's dbus-monitor
 until ModemManager's next signal).  Left: about 13 forks/s from other shell
 loops polling with sleep (rag-notes guix desktop).
-*** TODO [#C] Sway: windows on other workspaces sometimes not drawn while a heavy app runs
+*** NEXT [#B] Sway: windows next to a fullscreen workspace not drawn (SwayFX 0.6 bug)
 The author (2026-12-01): with a heavy program running (Legcord, the game),
 footclient windows on other workspaces are often not visible until set
-fullscreen.  Not Sway's fullscreen stacking (other workspaces); maybe SwayFX
-or its animations.  Low priority.
+fullscreen.  2026-12-04, author: whenever a window is fullscreen on a
+workspace, a non-fullscreen window on another workspace does not show.
+Cause, confirmed: SwayFX 0.6's workspace fade (animation_duration_ms 200)
+is skipped when either workspace has a fullscreen window, and the workspace
+switched to keeps the alpha 0 of its last fade-out (upstream issues #618,
+#569).  Reproduced over IPC: foot fullscreen on 10, Legcord on 5 visible in
+get_tree, not in grim.  Not load.  Fix: upstream commit 663cf66 (0.6.1) as a
+patch on swayfx/pro1x, commit 3e17676; deployed (generation 363).  Checked
+in a headless SwayFX on the phone, same steps: the old binary draws only the
+background, the patched one the window.  Next: the author logs out and back
+in (new Sway), then checks the same steps.
 2026-11-21: started as wl-cast (author's name), ../wl-cast, commit 1e65621, not pushed:
 capture, server, virtual screen, certificate and DNS hooks renamed from the port's, the panel
 the first output or WL_CAST_PANEL, a wl-cast front end, a Makefile, the car example.  Capture
