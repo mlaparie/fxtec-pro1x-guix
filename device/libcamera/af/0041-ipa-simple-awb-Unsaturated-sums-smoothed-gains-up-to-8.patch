@@ -1,0 +1,104 @@
+From: mlaparie <mlaparie@users.noreply.github.com>
+Date: Thu, 4 Dec 2026 18:00:00 +0100
+Subject: [PATCH] ipa: simple: awb: Unsaturated sums, smoothed gains, gains up to 8
+
+The grey world estimate uses the sums without saturated samples and
+their count; all saturated, the gains stay.  Each update moves the
+gains half way to the new estimate, so a passing object or a flicker
+does not swing the colours of the view (the first estimate, from unit
+gains, is taken whole).  The gain limit is 8 instead of 4: blue is at
+2.4 already under a 3700 K room light on the IMX582, and a warm lamp
+needs more.
+
+Pro1X port (fxtec-pro1x-guix), LGPL-2.1-or-later like libcamera.
+---
+  src/ipa/simple/algorithms/awb.cpp | 33 +++++++++++++++++++++++++--------
+  1 file changed, 25 insertions(+), 8 deletions(-)
+
+diff --git a/src/ipa/simple/algorithms/awb.cpp b/src/ipa/simple/algorithms/awb.cpp
+index d7c554f..1655ea3 100644
+--- a/src/ipa/simple/algorithms/awb.cpp
++++ b/src/ipa/simple/algorithms/awb.cpp
+@@ -30,6 +30,9 @@ static constexpr float kLocusR0 = 1.386f;	/* ln 4.0, a lamp's red gain */
+ static constexpr float kLocusB0 = 0.148f;	/* ln 1.16, its blue gain */
+ static constexpr float kLocusSlope = -0.74f;
+ static constexpr float kLocusSpread = 0.3f;
++static constexpr float kGainMax = 8.0f;
++/* The share of the way to a new estimate the gains move at each update */
++static constexpr float kSmoothing = 0.5f;
+ 
+ int Awb::init(IPAContext &context, [[maybe_unused]] const ValueNode &tuningData)
+ {
+@@ -84,7 +87,6 @@ void Awb::process(IPAContext &context,
+ 		  const SwIspStats *stats,
+ 		  ControlList &metadata)
+ {
+-	const SwIspStats::Histogram &histogram = stats->yHistogram;
+ 	const uint8_t blackLevel = context.activeState.blc.level;
+ 
+ 	metadata.set(controls::ColourGains, { frameContext.gains.r(),
+@@ -94,13 +96,19 @@ void Awb::process(IPAContext &context,
+ 	if (!stats->valid || !enabled_)
+ 		return;
+ 
++	/*
++	 * The sums leave out the saturated samples (a clipped channel gives a
++	 * colour of its own); all saturated, the gains stay.
++	 */
++	const uint64_t nPixels = stats->numPixels_;
++	if (!nPixels)
++		return;
++
+ 	/*
+ 	 * Black level must be subtracted to get the correct AWB ratios, they
+ 	 * would be off if they were computed from the whole brightness range
+ 	 * rather than from the sensor range.
+ 	 */
+-	const uint64_t nPixels = std::accumulate(
+-		histogram.begin(), histogram.end(), uint64_t(0));
+ 	const uint64_t offset = blackLevel * nPixels;
+ 	const uint64_t minValid = 1;
+ 	/*
+@@ -111,13 +119,14 @@ void Awb::process(IPAContext &context,
+ 
+ 	/*
+ 	 * Calculate red and blue gains for AWB.
+-	 * Clamp max gain at 4.0, this also avoids 0 division.
++	 * Clamp max gain at kGainMax, this also avoids 0 division.
+ 	 */
+ 	auto &gains = context.activeState.awb.gains;
++	const RGB<float> previous = gains;
+ 	gains = { {
+-		sum.r() <= sum.g() / 4 ? 4.0f : static_cast<float>(sum.g()) / sum.r(),
++		sum.r() * kGainMax <= sum.g() ? kGainMax : static_cast<float>(sum.g()) / sum.r(),
+ 		1.0,
+-		sum.b() <= sum.g() / 4 ? 4.0f : static_cast<float>(sum.g()) / sum.b(),
++		sum.b() * kGainMax <= sum.g() ? kGainMax : static_cast<float>(sum.g()) / sum.b(),
+ 	} };
+ 
+ 	/*
+@@ -128,14 +137,22 @@ void Awb::process(IPAContext &context,
+ 	 * daylight r 2.0 b 1.6, indoor r 1.6 b 2.3); red is kept within
+ 	 * kRedMin..4 and blue within kLocusSpread of that line.
+ 	 */
+-	const float r = std::clamp(gains.r(), kRedMin, 4.0f);
++	const float r = std::clamp(gains.r(), kRedMin, kGainMax);
+ 	const float locus = kLocusB0 + kLocusSlope * (std::log(r) - kLocusR0);
+ 	const float lb = std::clamp(std::log(gains.b()), locus - kLocusSpread,
+ 				    locus + kLocusSpread);
+ 	if (r != gains.r() || lb != std::log(gains.b()))
+ 		LOG(IPASoftAwb, Debug)
+ 			<< "gains " << gains << " kept near the light sources";
+-	gains = { { r, 1.0f, std::clamp(std::exp(lb), 1.0f, 4.0f) } };
++	gains = { { r, 1.0f, std::clamp(std::exp(lb), 1.0f, kGainMax) } };
++
++	/*
++	 * Towards the estimate by steps, so that a passing object or a
++	 * flicker does not swing the colours of the view; the first estimate
++	 * (from unit gains) is taken whole.
++	 */
++	if (previous.r() != 1.0f || previous.b() != 1.0f)
++		gains = previous + (gains - previous) * kSmoothing;
+ 
+ 	RGB<double> rgbGains{ { 1 / gains.r(), 1 / gains.g(), 1 / gains.b() } };
+ 	context.activeState.awb.temperatureK = estimateCCT(rgbGains);

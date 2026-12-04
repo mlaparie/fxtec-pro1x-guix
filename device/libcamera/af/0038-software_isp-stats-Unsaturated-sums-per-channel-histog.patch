@@ -1,0 +1,155 @@
+From: mlaparie <mlaparie@users.noreply.github.com>
+Date: Thu, 4 Dec 2026 18:00:00 +0100
+Subject: [PATCH] software_isp: stats: Unsaturated sums, per-channel histograms
+
+The colour sums leave out the samples with any channel at 95% or more
+of the range, and numPixels_ counts the rest, as upstream commit
+7ebae537 (Laurent Pinchart, 'Exclude saturated pixels from AWB
+statistics'): a clipped channel gives a colour of its own and skewed
+the white balance.  Beside the luminance histogram, a 64-bin histogram
+per channel, for the exposure to see which channel clips after the
+colour gains.
+
+Pro1X port (fxtec-pro1x-guix), LGPL-2.1-or-later like libcamera.
+---
+  .../libcamera/internal/software_isp/swisp_stats.h  | 10 ++++
+  src/libcamera/software_isp/swstats_cpu.cpp         | 56 +++++++++++++++++-----
+  2 files changed, 53 insertions(+), 13 deletions(-)
+
+diff --git a/include/libcamera/internal/software_isp/swisp_stats.h b/include/libcamera/internal/software_isp/swisp_stats.h
+index 5573c4c..2bf3dc7 100644
+--- a/include/libcamera/internal/software_isp/swisp_stats.h
++++ b/include/libcamera/internal/software_isp/swisp_stats.h
+@@ -31,6 +31,10 @@ struct SwIspStats {
+ 	 * \brief Sums of colour channels of all the sampled pixels
+ 	 */
+ 	RGB<uint64_t> sum_;
++	/**
++	 * \brief Number of pixels summed up in sum_ (the unsaturated ones)
++	 */
++	uint64_t numPixels_;
+ 	/**
+ 	 * \brief Number of bins in the yHistogram
+ 	 */
+@@ -43,6 +47,12 @@ struct SwIspStats {
+ 	 * \brief A histogram of luminance values of all the sampled pixels
+ 	 */
+ 	Histogram yHistogram;
++	/**
++	 * \brief Histograms of the red, green and blue values of all the
++	 *        sampled pixels, kYHistogramSize bins each, for the clipping
++	 *        of each channel
++	 */
++	std::array<Histogram, 3> rgbHistogram;
+ 	/**
+ 	 * \brief A variance value for the autofocus algorithm
+ 	 */
+diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
+index 4fe6ba8..ec5c170 100644
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -167,6 +167,16 @@ SwStatsCpu::SwStatsCpu(const CameraManager &cm)
+ 			<< "Failed to create shared memory for statistics";
+ }
+ 
++/*
++ * Hardcode the AWB stats saturation threshold to 95% of the maximum value.
++ * Saturated pixels have a different colour (unless they clip on all three
++ * channels) and skew the per-channel means; they stay out of the sums.
++ *
++ * \todo Investigate if this should be made dynamic, based on sensor
++ * (non-)linearity and noise level.
++ */
++static constexpr unsigned int kSaturationThreshold = 0.95 * 256;
++
+ static constexpr unsigned int kRedYMul = 77; /* 0.299 * 256 */
+ static constexpr unsigned int kGreenYMul = 150; /* 0.587 * 256 */
+ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
+@@ -177,22 +187,32 @@ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
+                                           \
+ 	uint64_t sumR = 0;                \
+ 	uint64_t sumG = 0;                \
+-	uint64_t sumB = 0;
+-
+-#define SWSTATS_ACCUMULATE_LINE_STATS(div) \
+-	sumR += r;                         \
+-	sumG += g;                         \
+-	sumB += b;                         \
+-                                           \
+-	yVal = r * kRedYMul;               \
+-	yVal += g * kGreenYMul;            \
+-	yVal += b * kBlueYMul;             \
+-	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++;
++	uint64_t sumB = 0;                \
++	uint64_t nSamples = 0;
++
++#define SWSTATS_ACCUMULATE_LINE_STATS(div)      \
++	if (r < kSaturationThreshold * (div) && \
++	    g < kSaturationThreshold * (div) && \
++	    b < kSaturationThreshold * (div)) { \
++		sumR += r;                      \
++		sumG += g;                      \
++		sumB += b;                      \
++		nSamples++;                     \
++	}                                       \
++                                                \
++	yVal = r * kRedYMul;                    \
++	yVal += g * kGreenYMul;                 \
++	yVal += b * kBlueYMul;                  \
++	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++; \
++	stats.rgbHistogram[0][r * SwIspStats::kYHistogramSize / (256 * (div))]++; \
++	stats.rgbHistogram[1][g * SwIspStats::kYHistogramSize / (256 * (div))]++; \
++	stats.rgbHistogram[2][b * SwIspStats::kYHistogramSize / (256 * (div))]++;
+ 
+ #define SWSTATS_FINISH_LINE_STATS() \
+ 	stats.sum_.r() += sumR;     \
+ 	stats.sum_.g() += sumG;     \
+-	stats.sum_.b() += sumB;
++	stats.sum_.b() += sumB;     \
++	stats.numPixels_ += nSamples;
+ 
+ void SwStatsCpu::statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats)
+ {
+@@ -432,11 +452,14 @@ void SwStatsCpu::startFrame(uint32_t frame)
+ 
+ 	for (auto &s : stats_) {
+ 		s.sum_ = RGB<uint64_t>({ 0, 0, 0 });
++		s.numPixels_ = 0;
+ 		s.variance = 0.0;
+ 		s.varianceSamples = 0;
+ 		s.spotSum = 0;
+ 		s.spotSamples = 0;
+ 		s.yHistogram.fill(0);
++		for (auto &h : s.rgbHistogram)
++			h.fill(0);
+ 	}
+ }
+ 
+@@ -453,19 +476,26 @@ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
+ 
+ 	if (valid) {
+ 		sharedStats_->sum_ = RGB<uint64_t>({ 0, 0, 0 });
++		sharedStats_->numPixels_ = 0;
+ 		sharedStats_->variance = 0.0;
+ 		sharedStats_->varianceSamples = 0;
+ 		sharedStats_->spotSum = 0;
+ 		sharedStats_->spotSamples = 0;
+ 		sharedStats_->yHistogram.fill(0);
++		for (auto &h : sharedStats_->rgbHistogram)
++			h.fill(0);
+ 		for (const auto &s : stats_) {
+ 			sharedStats_->sum_ += s.sum_;
++			sharedStats_->numPixels_ += s.numPixels_;
+ 			sharedStats_->variance += s.variance;
+ 			sharedStats_->varianceSamples += s.varianceSamples;
+ 			sharedStats_->spotSum += s.spotSum;
+ 			sharedStats_->spotSamples += s.spotSamples;
+-			for (unsigned int j = 0; j < SwIspStats::kYHistogramSize; j++)
++			for (unsigned int j = 0; j < SwIspStats::kYHistogramSize; j++) {
+ 				sharedStats_->yHistogram[j] += s.yHistogram[j];
++				for (unsigned int c = 0; c < 3; c++)
++					sharedStats_->rgbHistogram[c][j] += s.rgbHistogram[c][j];
++			}
+ 		}
+ 
+ 		sharedStats_->sum_ >>= sumShift_;

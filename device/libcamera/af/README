@@ -73,6 +73,32 @@ github.com/moWerk/sailfishos-pro1x-mainline, patches/libcamera/, commit
   within 0.3): a TV-lit room came out yellowish with red held at 1.3.
 - 0037 (ours, 2026-11-18): Saturation above 1 is vibrance, applied by the
   GPU shaders, so the viewfinder shows the camera app's VIBRANCE (author).
+- 0038 (ours, 2026-12-04): the statistics leave saturated samples (any
+  channel at 95% or more) out of the colour sums and count the rest
+  (numPixels_, as upstream 7ebae537), and keep a 64-bin histogram per
+  channel beside the luminance one.
+- 0039 (ours, 2026-12-04): the autofocus scan rewritten in the simple
+  IPA (libipa's hill climbing is no longer used here).  Measured on the
+  phone: the sharpness of the frame after a move was still the previous
+  position's, so libipa's scan attributed values to the wrong steps, its
+  fine pass covered only 8% below the coarse best, and it locked at 503
+  with 59% of the peak's sharpness (the peak at ~525, from a manual sweep).
+  Now each move is followed by settleFrames skipped measurements, the
+  coarse pass stops once the sharpness fell coarseDrop below its best,
+  the fine pass covers coarseStep/2 + fineStep on each side of it and
+  the peak is interpolated by a parabola; a held focus whose sharpness
+  stays maxChange below its reference for refocusFrames measurements is
+  searched nearby first (+-coarseStep), the whole range only if the
+  best lies at an edge.  Tuning keys in ../imx582.yaml.
+- 0040 (ours, 2026-12-04): the highlight limit counts, per channel, the
+  samples that clip after the colour gains (from 95% of the channel's
+  output range) and takes the worst channel, instead of a luminance
+  proxy that missed a sky or a lamp clipping on one channel; the target
+  drops from 1% clipped (was 2%), by up to 1.5 bins (was 1).
+- 0041 (ours, 2026-12-04): the white balance uses 0038's unsaturated
+  sums, moves half way to each new estimate (no swing from a passing
+  object), and the gains may reach 8 (was 4; blue is 2.4 already under a
+  3700 K room light on the IMX582).
 Their 0001 (old kernel headers) and 0002/0003 (sensor helpers, ours are
 ../s5k4h7-sensor.patch and ../imx582-sensor.patch) are not used.
 Licence: libcamera is LGPL-2.1-or-later; these patches modify it.  The

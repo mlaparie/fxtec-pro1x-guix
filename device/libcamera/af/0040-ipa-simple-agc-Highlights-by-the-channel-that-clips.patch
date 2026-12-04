@@ -1,0 +1,114 @@
+From: mlaparie <mlaparie@users.noreply.github.com>
+Date: Thu, 4 Dec 2026 18:00:00 +0100
+Subject: [PATCH] ipa: simple: agc: Highlights by the channel that clips
+
+The highlight limit counted the samples above a luminance proxy of the
+white point; a sky or a lamp clipping on one channel only went
+uncounted and the area came out white (author: areas still
+overexposed).  With the per-channel histograms, each channel is counted
+from the raw level that clips after its colour and digital gains (95%
+of the output range: the shaders fade to neutral from 90% and the
+colour matrix amplifies further) and the worst channel decides.  The
+target drops from 1% clipped (was 2%), 20 bins per unit of excess as
+before, by up to 1.5 bins (was 1).
+
+Pro1X port (fxtec-pro1x-guix), LGPL-2.1-or-later like libcamera.
+---
+  src/ipa/simple/algorithms/agc.cpp | 73 +++++++++++++++++++++++----------------
+  1 file changed, 43 insertions(+), 30 deletions(-)
+
+diff --git a/src/ipa/simple/algorithms/agc.cpp b/src/ipa/simple/algorithms/agc.cpp
+index a06bfb3..b975917 100644
+--- a/src/ipa/simple/algorithms/agc.cpp
++++ b/src/ipa/simple/algorithms/agc.cpp
+@@ -41,18 +41,18 @@ static constexpr float kExposureOptimal = kExposureBinsCount / 2.0;
+ static constexpr float kExposureSatisfactory = 0.2;
+ 
+ /*
+- * Highlights: above this share of the samples that come out white, the
+- * target is lowered, at most kMaxHighlightDrop bins (two stops), so that a
+- * lamp in a dim room is not left white while the rest of the scene still
+- * shows.
++ * Highlights: above this share of the samples clipping on some channel
++ * after the colour gains, the target is lowered, kHighlightSlope bins per
++ * unit of the excess and at most kMaxHighlightDrop bins, so that a lamp in
++ * a dim room, a window or a sky is not left white while the rest of the
++ * scene still shows.  A channel counts as clipped from kClipLevel of its
++ * output range: the shaders fade colours to neutral from 90% up, and the
++ * colour matrix amplifies further.
+  */
+-static constexpr double kMaxClipped = 0.02;
+-static constexpr double kMaxHighlightDrop = 1.0;
+-
+-/* Luminance weights of the raw values, as the statistics compute them. */
+-static constexpr double kRedYMul = 0.299;
+-static constexpr double kGreenYMul = 0.587;
+-static constexpr double kBlueYMul = 0.114;
++static constexpr double kMaxClipped = 0.01;
++static constexpr double kHighlightSlope = 20.0;
++static constexpr double kMaxHighlightDrop = 1.5;
++static constexpr double kClipLevel = 0.95;
+ 
+ /*
+  * Proportional gain for exposure/gain adjustment. Maps the MSV error to a
+@@ -337,28 +337,41 @@ void Agc::process(IPAContext &context,
+ 
+ 	/*
+ 	 * A tapped spot is exposed as asked; otherwise highlights are kept.
+-	 * The histogram is of the raw values, before the white balance gains:
+-	 * a white area comes out white once its green reaches the top, when
+-	 * its raw luminance is 0.299 / red gain + 0.587 + 0.114 / blue gain of
+-	 * the range (0.76 with gains of 4 and 1.16, under a lamp), not only in
+-	 * the top bin.
++	 * The histograms are of the raw values, before the colour gains: a
++	 * channel comes out clipped once its raw value reaches the black
++	 * level plus the range over its gain (red and blue clip well below
++	 * the raw top under most light), so each channel is counted from its
++	 * own bin, and the worst channel decides.  A luminance measure missed
++	 * a sky or a lamp clipping on one channel only.
+ 	 */
+-	const RGB<float> &gains = context.activeState.awb.gains;
+-	const double white = std::clamp(kRedYMul / std::max(gains.r(), 1.0f) +
+-					kGreenYMul +
+-					kBlueYMul / std::max(gains.b(), 1.0f),
+-					0.25, 1.0);
+-	const unsigned int whiteBin = std::min(
+-		blackLevelHistIdx + static_cast<unsigned int>(white * histogramSize),
+-		SwIspStats::kYHistogramSize - 1);
+-	uint32_t clippedSamples = 0;
+-	for (unsigned int i = whiteBin; i < SwIspStats::kYHistogramSize; i++)
+-		clippedSamples += histogram[i];
+-	const double clipped = denom ? static_cast<double>(clippedSamples) / denom : 0.0;
++	const RGB<float> allGains = context.activeState.awb.gains *
++				    context.activeState.agc.digitalGain;
++	const double black = context.activeState.blc.level;
++	double clipped = 0.0;
++	unsigned int clippedChannel = 0;
++	for (unsigned int c = 0; c < 3; c++) {
++		const double gain = std::max(allGains[c], 0.01f);
++		const double level = black + kClipLevel * (256.0 - black) / gain;
++		const unsigned int from = std::min<unsigned int>(
++			level * SwIspStats::kYHistogramSize / 256.0,
++			SwIspStats::kYHistogramSize - 1);
++		uint64_t samples = 0, total = 0;
++		for (unsigned int i = 0; i < SwIspStats::kYHistogramSize; i++) {
++			total += stats->rgbHistogram[c][i];
++			if (i >= from)
++				samples += stats->rgbHistogram[c][i];
++		}
++		const double share = total ? static_cast<double>(samples) / total : 0.0;
++		if (share > clipped) {
++			clipped = share;
++			clippedChannel = c;
++		}
++	}
+ 	if (!(context.activeState.agc.spot && stats->spotSamples) && clipped > kMaxClipped) {
+-		target -= std::min((clipped - kMaxClipped) * 20.0, kMaxHighlightDrop);
++		target -= std::min((clipped - kMaxClipped) * kHighlightSlope,
++				   kMaxHighlightDrop);
+ 		LOG(IPASoftExposure, Debug)
+-			<< "Clipped " << clipped << " from bin " << whiteBin
++			<< "Clipped " << clipped << " on channel " << clippedChannel
+ 			<< ", target " << target;
+ 	}
+ 	/*

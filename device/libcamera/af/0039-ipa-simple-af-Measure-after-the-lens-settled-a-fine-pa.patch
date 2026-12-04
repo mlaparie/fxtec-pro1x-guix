@@ -1,0 +1,414 @@
+From: mlaparie <mlaparie@users.noreply.github.com>
+Date: Thu, 4 Dec 2026 18:00:00 +0100
+Subject: [PATCH] ipa: simple: af: Measure after the lens settled, a fine pass around the peak
+
+The scan is the simple IPA's own now; libipa's hill climbing (IPU3)
+stays for IPU3.  Measured on the Pro1X: the sharpness of the frame
+after a move was still the previous position's, so the hill climbing
+attributed values to the wrong steps and, with its 10% tolerance,
+stepped past the peak; its fine pass covered only 8% below the coarse
+best (focus_ * fineRange on the lowered focus_) and never above it;
+it locked at 503 with 59% of the peak's sharpness (the peak at about
+525 in a manual sweep, half height at +-35).  A lost focus restarted
+the whole range from the far end.
+
+Now: a coarse pass by coarseStep over the range that stops once the
+sharpness fell coarseDrop below its best; a fine pass by fineStep over
+coarseStep / 2 + fineStep on each side of that best, stopping fineDrop
+past its peak; the peak interpolated by a parabola through the best
+sample and its neighbours.  Every move is followed by settleFrames
+skipped measurements (more for long moves, which the IPA caps at 64
+steps a frame).  A held focus whose sharpness stays maxChange below its
+reference for refocusFrames measurements is searched nearby first
+(+-coarseStep by coarseStep / 2), the whole range only if the best of
+that lies at an edge.  A focus kept over a restart in another mode
+takes its next measurement as the reference.
+
+Tuning keys: coarseStep, fineStep, settleFrames, coarseDrop, fineDrop,
+maxChange, refocusFrames (imx582.yaml).
+
+Pro1X port (fxtec-pro1x-guix), LGPL-2.1-or-later like libcamera.
+---
+  src/ipa/simple/algorithms/af.cpp | 244 ++++++++++++++++++++++++++++++++++++---
+  src/ipa/simple/algorithms/af.h   |  49 +++++++-
+  2 files changed, 273 insertions(+), 20 deletions(-)
+
+diff --git a/src/ipa/simple/algorithms/af.cpp b/src/ipa/simple/algorithms/af.cpp
+index 5db95a5..d3fbb62 100644
+--- a/src/ipa/simple/algorithms/af.cpp
++++ b/src/ipa/simple/algorithms/af.cpp
+@@ -8,6 +8,9 @@
+ #include "af.h"
+ 
+ #include <algorithm>
++#include <cmath>
++
++#include <linux/v4l2-controls.h>
+ 
+ #include <libcamera/base/log.h>
+ 
+@@ -27,17 +30,33 @@ LOG_DEFINE_CATEGORY(IPASoftAf)
+  */
+ static constexpr float kStepsPerDioptre = 100.0f;
+ static constexpr float kMaxSteps = 1023.0f;
++/* The lens moves at most this many steps a frame (soft_simple) */
++static constexpr uint32_t kLensMaxStep = 64;
+ 
+ int Af::init(IPAContext &context, const ValueNode &tuningData)
+ {
+-	/* Optional scan parameters, the libipa (IPU3) defaults otherwise */
+-	ipa::af::Parameters params;
+-	params.coarseStep = tuningData["coarseStep"].get<uint32_t>(params.coarseStep);
+-	params.fineStep = tuningData["fineStep"].get<uint32_t>(params.fineStep);
+-	params.fineRange = tuningData["fineRange"].get<double>(params.fineRange);
+-	params.maxChange = tuningData["maxChange"].get<double>(params.maxChange);
+-	params.ignoreFrames = tuningData["ignoreFrames"].get<uint32_t>(params.ignoreFrames);
+-	afAlgo_.setParameters(params);
++	/*
++	 * Scan parameters, in VCM steps and in measurements (the sharpness
++	 * comes with the statistics, every 2nd to 4th frame):
++	 * - coarseStep: the first pass over the whole range;
++	 * - fineStep: the second pass, over coarseStep / 2 + fineStep on each
++	 *   side of the coarse best; the peak is interpolated between samples;
++	 * - settleFrames: measurements skipped after each move, so that the
++	 *   frame measured was exposed with the lens in place (the frame after
++	 *   a move still showed the previous position on the Pro1X);
++	 * - coarseDrop, fineDrop: a pass stops once the sharpness fell by that
++	 *   share from the best seen;
++	 * - maxChange, refocusFrames: a held focus is searched again once the
++	 *   sharpness stayed that share below its reference for that many
++	 *   measurements.
++	 */
++	coarseStep_ = std::max(tuningData["coarseStep"].get<uint32_t>(coarseStep_), 1U);
++	fineStep_ = std::max(tuningData["fineStep"].get<uint32_t>(fineStep_), 1U);
++	settleFrames_ = tuningData["settleFrames"].get<uint32_t>(settleFrames_);
++	refocusFrames_ = std::max(tuningData["refocusFrames"].get<uint32_t>(refocusFrames_), 1U);
++	coarseDrop_ = tuningData["coarseDrop"].get<double>(coarseDrop_);
++	fineDrop_ = tuningData["fineDrop"].get<double>(fineDrop_);
++	maxChange_ = tuningData["maxChange"].get<double>(maxChange_);
+ 
+ 	/* Informs that lens controls can get focus data */
+ 	context.afEnabled = true;
+@@ -61,7 +80,28 @@ int Af::init(IPAContext &context, const ValueNode &tuningData)
+ 
+ int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ {
+-	afAlgo_.configure(context.activeState.af, configInfo.lensControls);
++	auto &state = context.activeState.af;
++
++	maxPos_ = static_cast<uint32_t>(kMaxSteps);
++	state.focus = 0;
++	const auto it = configInfo.lensControls.find(V4L2_CID_FOCUS_ABSOLUTE);
++	if (it != configInfo.lensControls.end()) {
++		const ControlInfo &info = it->second;
++		if (!info.max().isNone())
++			maxPos_ = static_cast<uint32_t>(info.max().get<int32_t>());
++		if (!info.def().isNone())
++			state.focus = static_cast<uint32_t>(info.def().get<int32_t>());
++	}
++	state.stable = false;
++	state.maxVariance = 0;
++	/*
++	 * The IPA may put a focus held before this restart back into the
++	 * state after this; the first measurement decides.
++	 */
++	phase_ = Phase::Pending;
++	settle_ = 0;
++
++	LOG(IPASoftAf, Debug) << "Lens range 0-" << maxPos_ << ", at " << state.focus;
+ 
+ 	return 0;
+ }
+@@ -78,7 +118,7 @@ void Af::queueRequest(IPAContext &context,
+ 		mode_ = *mode;
+ 		LOG(IPASoftAf, Debug) << "Focus mode " << mode_;
+ 		if (wasManual)
+-			afAlgo_.restart(context.activeState.af);
++			restart(context.activeState.af);
+ 	}
+ 
+ 	const auto &position = controls.get(controls::LensPosition);
+@@ -92,16 +132,14 @@ void Af::queueRequest(IPAContext &context,
+ 	const auto &windows = controls.get(controls::AfWindows);
+ 	if (!windows)
+ 		return;
+-
+ 	const Rectangle window = windows->empty() ? Rectangle() : (*windows)[0];
+ 	if (window == window_)
+ 		return;
+-
+ 	window_ = window;
+ 	if (mode_ == controls::AfModeManual)
+ 		return;
+ 	LOG(IPASoftAf, Debug) << "Focus window " << window_ << ", rescanning";
+-	afAlgo_.restart(context.activeState.af);
++	restart(context.activeState.af);
+ }
+ 
+ void Af::process(IPAContext &context,
+@@ -110,8 +148,10 @@ void Af::process(IPAContext &context,
+ 		 const SwIspStats *stats,
+ 		 ControlList &metadata)
+ {
+-	metadata.set(controls::LensPosition,
+-		     context.activeState.af.focus / kStepsPerDioptre);
++	auto &state = context.activeState.af;
++
++	metadata.set(controls::LensPosition, state.focus / kStepsPerDioptre);
++
+ 	if (mode_ == controls::AfModeManual) {
+ 		metadata.set(controls::AfState, controls::AfStateIdle);
+ 		return;
+@@ -122,15 +162,181 @@ void Af::process(IPAContext &context,
+ 		return;
+ 
+ 	const double variance = stats->variance;
+-	LOG(IPASoftAf, Debug) << "Focus stats: " << variance;
+-	if (!(mode_ == controls::AfModeAuto && context.activeState.af.stable))
+-		afAlgo_.process(context.activeState.af, variance);
++	LOG(IPASoftAf, Debug) << "Focus stats: " << variance << " at " << pos_;
++	if (!(mode_ == controls::AfModeAuto && state.stable))
++		measure(state, variance);
+ 
+-	metadata.set(controls::AfState, context.activeState.af.stable
++	metadata.set(controls::AfState, state.stable
+ 					? controls::AfStateFocused
+ 					: controls::AfStateScanning);
+ }
+ 
++void Af::restart(ipa::af::ActiveState &state)
++{
++	state.stable = false;
++	state.maxVariance = 0;
++	reference_ = 0.0;
++	lowCount_ = 0;
++	pos_ = state.focus;
++	startScan(state, Phase::Coarse, 0, maxPos_, coarseStep_);
++}
++
++void Af::startScan(ipa::af::ActiveState &state, Phase phase,
++		   uint32_t from, uint32_t to, uint32_t step)
++{
++	phase_ = phase;
++	scanTo_ = std::min(to, maxPos_);
++	scanStep_ = step;
++	samples_.clear();
++	LOG(IPASoftAf, Debug) << "Scan " << static_cast<int>(phase) << " "
++			      << from << "-" << scanTo_ << " by " << step;
++	moveTo(state, std::min(from, scanTo_));
++}
++
++void Af::moveTo(ipa::af::ActiveState &state, uint32_t pos)
++{
++	const uint32_t delta = pos > pos_ ? pos - pos_ : pos_ - pos;
++
++	pos_ = pos;
++	state.focus = pos;
++	/*
++	 * The next measurements are of frames exposed before the lens got
++	 * there; a long move takes delta / kLensMaxStep frames, about two
++	 * frames a measurement.
++	 */
++	settle_ = settleFrames_ +
++		  (delta > kLensMaxStep ? (delta - 1) / (2 * kLensMaxStep) : 0);
++}
++
++const Af::Sample &Af::best() const
++{
++	return *std::max_element(samples_.begin(), samples_.end(),
++				 [](const Sample &a, const Sample &b) {
++					 return a.value < b.value;
++				 });
++}
++
++void Af::measure(ipa::af::ActiveState &state, double value)
++{
++	if (phase_ == Phase::Pending) {
++		if (state.stable) {
++			/* A focus kept over a restart: this value is its reference */
++			phase_ = Phase::Locked;
++			pos_ = state.focus;
++			reference_ = value;
++			lowCount_ = 0;
++			return;
++		}
++		restart(state);
++		return;
++	}
++
++	if (settle_ > 0) {
++		settle_--;
++		return;
++	}
++
++	switch (phase_) {
++	case Phase::Coarse:
++	case Phase::Local:
++	case Phase::Fine: {
++		samples_.push_back({ pos_, value });
++		const Sample &b = best();
++		const double drop = phase_ == Phase::Fine ? fineDrop_ : coarseDrop_;
++		const bool past = b.pos < pos_ && value < (1.0 - drop) * b.value;
++		/* A local scan runs to its end: its best may be at an edge */
++		if (pos_ >= scanTo_ || (past && phase_ != Phase::Local))
++			finishScan(state);
++		else
++			moveTo(state, std::min(pos_ + scanStep_, scanTo_));
++		break;
++	}
++	case Phase::Settle:
++		reference_ = value;
++		lowCount_ = 0;
++		state.stable = true;
++		state.maxVariance = value;
++		phase_ = Phase::Locked;
++		LOG(IPASoftAf, Debug) << "Focused at " << pos_ << ", sharpness " << value;
++		break;
++	case Phase::Locked:
++		/* A scene getting sharper raises the reference, over a few measurements */
++		if (value > reference_)
++			reference_ += 0.25 * (value - reference_);
++		state.maxVariance = reference_;
++		if (value < (1.0 - maxChange_) * reference_)
++			lowCount_++;
++		else
++			lowCount_ = 0;
++		if (lowCount_ >= refocusFrames_) {
++			LOG(IPASoftAf, Debug) << "Sharpness " << value << " below "
++					      << reference_ << " at " << pos_
++					      << ": searching nearby";
++			state.stable = false;
++			const uint32_t from = pos_ > coarseStep_ ? pos_ - coarseStep_ : 0;
++			startScan(state, Phase::Local, from, pos_ + coarseStep_,
++				  std::max(coarseStep_ / 2, 1U));
++		}
++		break;
++	default:
++		break;
++	}
++}
++
++void Af::finishScan(ipa::af::ActiveState &state)
++{
++	const Sample b = best();
++
++	switch (phase_) {
++	case Phase::Coarse: {
++		const uint32_t half = coarseStep_ / 2 + fineStep_;
++		startScan(state, Phase::Fine, b.pos > half ? b.pos - half : 0,
++			  b.pos + half, fineStep_);
++		break;
++	}
++	case Phase::Local: {
++		if (b.pos == samples_.front().pos || b.pos == samples_.back().pos) {
++			/* The subject may be anywhere: the whole range */
++			LOG(IPASoftAf, Debug) << "No peak nearby, rescanning";
++			restart(state);
++			break;
++		}
++		const uint32_t half = scanStep_ + fineStep_;
++		startScan(state, Phase::Fine, b.pos > half ? b.pos - half : 0,
++			  b.pos + half, fineStep_);
++		break;
++	}
++	case Phase::Fine: {
++		/*
++		 * The peak lies between the samples: a parabola through the
++		 * best and its two neighbours, when they are equally spaced.
++		 */
++		double peak = b.pos;
++		auto it = std::find_if(samples_.begin(), samples_.end(),
++				       [&](const Sample &s) { return s.pos == b.pos; });
++		if (it != samples_.begin() && it + 1 != samples_.end()) {
++			const double y0 = (it - 1)->value;
++			const double y1 = it->value;
++			const double y2 = (it + 1)->value;
++			const double h0 = static_cast<double>(it->pos) - (it - 1)->pos;
++			const double h2 = static_cast<double>((it + 1)->pos) - it->pos;
++			const double denom = y0 - 2 * y1 + y2;
++			if (denom < 0 && h0 == h2)
++				peak += h0 * (y0 - y2) / (2 * denom);
++		}
++		const uint32_t target = static_cast<uint32_t>(
++			std::clamp(std::lround(peak), 0L, static_cast<long>(maxPos_)));
++		LOG(IPASoftAf, Debug) << "Peak " << b.value << " at " << b.pos
++				      << ", lens to " << target;
++		phase_ = Phase::Settle;
++		moveTo(state, target);
++		break;
++	}
++	default:
++		break;
++	}
++}
++
+ REGISTER_IPA_ALGORITHM(Af, "Af")
+ 
+ } /* namespace ipa::soft::algorithms */
+diff --git a/src/ipa/simple/algorithms/af.h b/src/ipa/simple/algorithms/af.h
+index 8b6c4db..6dde142 100644
+--- a/src/ipa/simple/algorithms/af.h
++++ b/src/ipa/simple/algorithms/af.h
+@@ -7,6 +7,8 @@
+ 
+ #pragma once
+ 
++#include <vector>
++
+ #include <libcamera/control_ids.h>
+ 
+ #include "libipa/af.h"
+@@ -36,7 +38,52 @@ public:
+ 		     ControlList &metadata) override;
+ 
+ private:
+-	AfAlgorithm afAlgo_;
++	/*
++	 * The scan: a coarse pass over the whole range, a fine pass around
++	 * its best position with the peak interpolated, then the lens is
++	 * held; a sharpness drop at the held position is searched locally
++	 * first.  Every measurement is taken after the lens has settled.
++	 */
++	enum class Phase {
++		Pending,	/* after configure: adopt the state or start */
++		Coarse,
++		Local,
++		Fine,
++		Settle,		/* on the final position, before the reference */
++		Locked,
++	};
++	struct Sample {
++		uint32_t pos;
++		double value;
++	};
++
++	void restart(ipa::af::ActiveState &state);
++	void startScan(ipa::af::ActiveState &state, Phase phase,
++		       uint32_t from, uint32_t to, uint32_t step);
++	void moveTo(ipa::af::ActiveState &state, uint32_t pos);
++	void measure(ipa::af::ActiveState &state, double value);
++	void finishScan(ipa::af::ActiveState &state);
++	const Sample &best() const;
++
++	/* Tuning */
++	uint32_t coarseStep_ = 64;
++	uint32_t fineStep_ = 16;
++	uint32_t settleFrames_ = 1;
++	uint32_t refocusFrames_ = 3;
++	double coarseDrop_ = 0.25;
++	double fineDrop_ = 0.15;
++	double maxChange_ = 0.3;
++	uint32_t maxPos_ = 1023;
++
++	Phase phase_ = Phase::Pending;
++	uint32_t scanTo_ = 0;
++	uint32_t scanStep_ = 0;
++	uint32_t pos_ = 0;
++	unsigned int settle_ = 0;
++	std::vector<Sample> samples_;
++	double reference_ = 0.0;
++	unsigned int lowCount_ = 0;
++
+ 	/* The last requested focus window, a change restarts the scan */
+ 	Rectangle window_;
+ 	/* AfModeAuto holds a found focus until the next window or mode change */

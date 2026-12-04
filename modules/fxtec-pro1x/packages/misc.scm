@@ -416,7 +416,16 @@ to build an FDE userdata image on the host before flashing.")
                 "0034-ipa-simple-awb-White-balance-kept-near-real-light-so.patch"
                 "0035-ipa-simple-agc-EV-by-the-exposure-first-digitally-whe.patch"
                 "0036-ipa-simple-awb-Looser-limits-for-white-balance.patch"
-                "0037-ipa-simple-software_isp-Saturation-above-1-as-vibran.patch"))))))
+                "0037-ipa-simple-software_isp-Saturation-above-1-as-vibran.patch"
+                ;; Ours (2026-12-04): statistics without saturated samples
+                ;; and per channel, an autofocus that measures after the
+                ;; lens settled and refines around the peak, highlights
+                ;; counted on the channel that clips, white balance
+                ;; smoothed and up to 8.
+                "0038-software_isp-stats-Unsaturated-sums-per-channel-histog.patch"
+                "0039-ipa-simple-af-Measure-after-the-lens-settled-a-fine-pa.patch"
+                "0040-ipa-simple-agc-Highlights-by-the-channel-that-clips.patch"
+                "0041-ipa-simple-awb-Unsaturated-sums-smoothed-gains-up-to-8.patch"))))))
     (synopsis "libcamera with S5K4H7 (front) and IMX582 (rear) sensor support")
     (description
      "libcamera built with driver and tuning-file support for the Pro1X cameras:

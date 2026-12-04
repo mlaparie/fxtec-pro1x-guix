@@ -36,17 +36,28 @@ algorithms:
                  0.0829, -0.6625,  1.5796 ]
   - Adjust:
   - Agc:
-  # Contrast autofocus (libipa hill climbing on the software ISP sharpness value); the
-  # imx582 has the dw9800 lens, the s5k4h7 is fixed focus.
+  # Contrast autofocus on the software ISP sharpness value (our libcamera
+  # patch 0039); the imx582 has the dw9800 lens, the s5k4h7 is fixed focus.
   - Af:
-      # Measured on the Pro1-X (2026-10-25): the sharpness peak is about +-40 codes wide
-      # (near object: 729 / 951 / 765 at 420 / 450 / 480), so coarse 64 and fine 16
-      # steps are enough. Stats come every 4th frame; 2 ignored measurements cover the
-      # lens settling and debounce a refocus.
+      # Measured on the author's unit (2026-12-04, a wall of paper at 20 cm):
+      # the sharpness peak is about +-35 steps wide at half height (22600 at
+      # 512-544, 9000 at 576, 6100 at 480), the far side flat.  Coarse steps
+      # of 64, then fine steps of 16 over 48 on each side of the coarse
+      # best, the peak interpolated; the far wall's noise floor is a seventh
+      # of the peak.
       coarseStep: 64
       fineStep: 16
-      fineRange: 0.08
-      ignoreFrames: 2
-      # A far-focused frame of a near object loses less than the libipa default 50% of
-      # sharpness, which left refocus waiting; noise between measurements is 1-3%.
+      # Measurements come every second frame in the photo modes; the frame
+      # after a move still showed the previous position (the old scan
+      # locked at 503, 59% of the peak's sharpness, from that lag), so one
+      # measurement is skipped after each move.
+      settleFrames: 1
+      # A pass ends once the sharpness fell that far from the best seen:
+      # one coarse step past the peak lost 45%, noise between measurements
+      # is 1-3%.
+      coarseDrop: 0.25
+      fineDrop: 0.15
+      # A held focus is searched again (nearby first) once the sharpness
+      # stayed 30% below its reference for 3 measurements (about 0.4 s).
       maxChange: 0.3
+      refocusFrames: 3
