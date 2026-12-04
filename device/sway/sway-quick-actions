@@ -755,9 +755,9 @@ choose() {
                                ''|off) printf 'classic\tAndroid BT scans: BLE only\n' ;;
                                *) printf 'classic\tAndroid BT scans: all (%s min left)\n' "$m" ;;
                            esac
-                           # pro1x-waydroid's "Wake when…" list.
-                           n=$(grep -c . "${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake" 2>/dev/null)
-                           printf 'wake\tWake Android when…: %s\n' \
+                           # pro1x-waydroid's "Auto-wake triggers" list.
+                           n=$(grep -vc '^busy	' "${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake" 2>/dev/null)
+                           printf 'wake\tAuto-wake triggers: %s\n' \
                                "$( [ "${n:-0}" -gt 0 ] && echo "$n set" || echo none)"
                        fi
                    fi) ;;

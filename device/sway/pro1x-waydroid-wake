@@ -6,7 +6,7 @@
 # sleeps when unused (persist.waydroid.suspend, pro1x-waydroid).
 #
 # The triggers are lines of ~/.config/pro1x/waydroid-wake, set from
-# pro1x-waydroid's "Wake when…" list (also in quick actions' Bluetooth list):
+# pro1x-waydroid's "Auto-wake triggers" list (also in quick actions' Bluetooth list):
 #   wifi<TAB>CONNECTION[<TAB>seen|connected]
 #                  the network is in range (in NetworkManager's own scan
 #                  results, no extra scan), or the connection is active;
@@ -256,6 +256,8 @@ while :; do
     if frozen && [ ! -e "$hold" ] && why=$(holds); then
         echo "[$(date +%T)] wake: $why, resuming Android" >>"$log"
         unfreeze
+        # The menu's cached Android properties, read again now it runs.
+        { sleep 5; pro1x-waydroid props-refresh; } >/dev/null 2>&1 &
     fi
     # The pause between checks, spent listening for the seen devices while
     # Android is frozen (no extra radio use: the kernel's background scan).

@@ -36,7 +36,7 @@
 # Notifications: on, or muted (kept across reboots in
 # ~/.local/state/pro1x/waydroid-muted): mako hides Waydroid's apps
 # (pro1x-mako) and pro1x-notify dismisses them unseen, so nothing wakes.
-# Wake when: Wi-Fi networks, Bluetooth devices and the charger that resume
+# Auto-wake triggers: Wi-Fi networks, Bluetooth devices and the charger that resume
 # a frozen Android (pro1x-waydroid-wake, ~/.config/pro1x/waydroid-wake).
 # Freeze here holds Android frozen: the wake triggers leave it alone until
 # it is resumed (by Resume, Show, an app, or a restart; $rt's
@@ -117,7 +117,20 @@ if [ "${1:-}" = info ]; then
                 "" \
                 "Charger: plugged in." \
                 "" \
-                "Enter: on or off; Right: seen or connected.  Paired devices and known networks only; a stopped Android is not started." ;;
+                "Enter: on or off; Tab marks several; Right: seen or connected.  A stopped Android is not started." ;;
+        busy)
+            printf '%s\n' \
+                "Pauses the classic Bluetooth checks while Wi-Fi carries more than this: each check takes 5 s of 2.4 GHz radio time from Wi-Fi." \
+                "" \
+                "Enter: 1 Mbit/s (default), 5 Mbit/s, off (never paused)." ;;
+        freeze)
+            printf '%s\n' "Android stops running, its memory kept; it resumes when shown.  Wake triggers leave it frozen." ;;
+        sleep)
+            printf '%s\n' "Frozen, and its memory written to swap: RAM for the phone, a slower resume." ;;
+        multi)
+            printf '%s\n' "One window per app opened from Apps…, instead of one Android screen.  Changing it restarts Android." ;;
+        idle)
+            printf '%s\n' "Android freezes after its screen timeout while none of its apps is shown.  Changing it restarts Android." ;;
     esac
     exit
 fi
@@ -149,7 +162,7 @@ menu() {                        # menu PROMPT: tab-separated lines on stdin
     # right half, as in quick actions' lists.
     fzf --listen="$sock" --bind='left:abort' --bind='right:accept' --delimiter='\t' --with-nth=2 --prompt="$1 > " \
         --layout=reverse-list --no-info --cycle --margin=1,2 \
-        --color=16,gutter:-1 --bind='load:pos(2)' \
+        --color=16,gutter:-1 --bind='load:pos(2)+unbind(load)' \
         --preview="pro1x-waydroid info {1}" --preview-window='right,50%,wrap,border-left,hidden' \
         --bind='focus:transform:[ -n "$(pro1x-waydroid info {1})" ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview' | cut -f1
 }
@@ -167,7 +180,7 @@ start() {
     t0=$(date +%s)
     while :; do
         n=$(( $(date +%s) - t0 ))
-        if running && [ "$(prop sys.boot_completed)" = 1 ]; then return 0; fi
+        if running && [ "$(prop sys.boot_completed)" = 1 ]; then props_refresh; return 0; fi
         [ "$n" -lt 300 ] || break
         clear_screen
         if running; then echo "Android is booting… ${n} s"
@@ -190,6 +203,22 @@ stop() {                        # without a session, it stops the container
 
 prop() { waydroid prop get "$1" 2>/dev/null | tail -n 1; }
 
+# The two Android properties of the running menu, a second each to read:
+# cached, so that the menu opens at once (author, 2026-12-04), and read
+# again in the background while it shows; at boot and resume too
+# (pro1x-waydroid-wake).
+props_cache="$rt/pro1x-waydroid-props"
+props_refresh() {
+    running && ! frozen || return 1
+    local m i
+    m=$(prop persist.waydroid.multi_windows)
+    i=$(prop persist.waydroid.suspend)
+    [ -n "$m$i" ] || return 1
+    printf 'multi=%s\nidle=%s\n' "$m" "$i" > "$props_cache.new" &&
+        mv -f "$props_cache.new" "$props_cache"
+}
+props_get() { sed -n "s/^$1=//p" "$props_cache" 2>/dev/null; }
+
 # `waydroid container freeze' wants root; its container manager freezes and
 # unfreezes for anyone over D-Bus (what `waydroid app launch' does too).
 container() {                   # container Freeze|Unfreeze
@@ -201,6 +230,12 @@ container() {                   # container Freeze|Unfreeze
 toggle_prop() {                 # toggle_prop KEY: true <-> false, then restart
     if [ "$(prop "$1")" = true ]; then v=false; else v=true; fi
     waydroid prop set "$1" "$v" >>"$log" 2>&1
+    case "$1" in
+        *multi_windows) k=multi ;;
+        *) k=idle ;;
+    esac
+    { grep -v "^$k=" "$props_cache" 2>/dev/null; echo "$k=$v"; } > "$props_cache.new" &&
+        mv -f "$props_cache.new" "$props_cache"
     clear_screen; echo "Restarting Android…"
     stop; start
 }
@@ -270,13 +305,15 @@ google_id() {
     pause
 }
 
-onoff() { [ "$1" = true ] && echo on || echo off; }
+onoff() {
+    case "$1" in true) echo on ;; false) echo off ;; *) echo … ;; esac
+}
 
 # Limits: Android's memory, cores and CPU priority (pro1x-waydroid-limits),
 # from config.scm; changed here until reboot.
 limits_line() {
     eval "$("$limits" show 2>/dev/null)"
-    printf 'limits\tLimits: memory %s, cores %s, priority %s%s…\n' \
+    printf 'limits\tLimits: mem %s, %s cores, %s%s…\n' \
            "$MEMORY_LIMIT" "$CPU_CORES" "$CPU_PRIORITY" \
            "$([ "${OVERRIDDEN:-no}" = yes ] && echo " (until reboot)")"
 }
@@ -334,8 +371,8 @@ sleep_mb() { echo $(( $(cat /sys/fs/cgroup/lxc.payload.waydroid/memory.current 2
 
 wake_line() {
     local n
-    n=$(grep -c . "$wake_conf" 2>/dev/null)
-    printf 'wake\tWake when…: %s\n' "$( [ "${n:-0}" -gt 0 ] && echo "$n set" || echo none)"
+    n=$(grep -vc '^busy	' "$wake_conf" 2>/dev/null)
+    printf 'wake\tAuto-wake triggers: %s\n' "$( [ "${n:-0}" -gt 0 ] && echo "$n set" || echo none)"
 }
 
 # A Bluetooth device's name, by D-Bus (bluetoothctl takes 30 s here).
@@ -434,10 +471,6 @@ wake_busy_next() {              # off -> 1 -> 5 -> off
 }
 
 wake_lines() {
-    case "$(wake_busy)" in
-        off) printf 'busy\t\t  Pause BT checks while the network is busy: off\n' ;;
-        *) printf 'busy\t\t  Pause BT checks while the network is busy: above %s Mbit/s\n' "$(wake_busy)" ;;
-    esac
     # The ones on, at once, from the file (its lines carry the names).
     [ -r "$wake_conf" ] && awk -F'\t' '
         $1 == "charger" { print "charger\t\t● Charger plugged in" }
@@ -454,6 +487,11 @@ wake_lines() {
     bt_paired | while read -r a n; do
             wake_has "bt	$a" || printf 'bt\t%s\t  Bluetooth: %s\n' "$a" "$n"
         done
+    # One setting for all the Bluetooth checks, after the triggers.
+    case "$(wake_busy)" in
+        off) printf 'busy\t\t  Busy-network pause: off\n' ;;
+        *) printf 'busy\t\t● Busy-network pause: %s Mbit/s\n' "$(wake_busy)" ;;
+    esac
 }
 
 wake_menu() {
@@ -462,11 +500,11 @@ wake_menu() {
             fzf --listen="$sock" --bind='left:abort' --expect=right \
                 --multi --bind='tab:toggle+down' \
                 --header='Assembling the list…' \
-                --bind='load:pos(2)+change-header(Tab marks several, Enter turns on or off, Right: seen or connected)' \
-                --delimiter='\t' --with-nth=3 --prompt="Wake a frozen Android when > " \
+                --bind='load:pos(2)+change-header()' \
+                --delimiter='\t' --with-nth=3 --prompt="Auto-wake triggers > " \
                 --layout=reverse-list --no-info --cycle --margin=1,2 \
                 --color=16,gutter:-1 \
-                --preview="$0 info wake" \
+                --preview="[ {1} = busy ] && $0 info busy || $0 info wake" \
                 --preview-window=right,50%,wrap,border-left \
                 --bind='focus:transform:echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)"')
         [ -n "$choices" ] || return
@@ -521,62 +559,76 @@ toggle_notif() {
     pro1x-mako --reload >/dev/null 2>&1
 }
 
-while :; do
-    st=$(state)
-    case "$st" in
+# The main menu's lines for state ST, from the cache: at once.
+menu_lines() {
+    case "$1" in
         "not set up")
-            choice=$(printf '%s\t%s\n' \
+            printf '%s\t%s\n' \
                 back "← back" \
-                GAPPS "Download Android with Google Play (about 1 GB)" \
-                VANILLA "Download Android without Google (about 1 GB)" |
-                     menu "Waydroid: not set up")
-            case "$choice" in
-                GAPPS|VANILLA) download "$choice"; continue ;;
-                *) break ;;
-            esac ;;
+                GAPPS "Download Android with Google Play (1 GB)" \
+                VANILLA "Download Android without Google (1 GB)" ;;
         off)
-            choice=$(printf '%s\t%s\n' \
+            printf '%s\t%s\n' \
                 back "← back" \
                 start "Start Android" \
                 show "Show Android" \
-                update "Update the Android image" | { cat; notif_line; limits_line; } |
-                     menu "Waydroid: off") ;;
+                update "Update the Android image"
+            notif_line; limits_line ;;
         "no session")
-            choice=$(printf '%s\t%s\n' \
+            printf '%s\t%s\n' \
                 back "← back" \
-                restart "Restart Android (its session has gone)" \
-                stop "Stop Android" | menu "Waydroid: no session") ;;
+                restart "Restart Android (session gone)" \
+                stop "Stop Android" ;;
         frozen|suspended)
-            choice=$(printf '%s\t%s\n' \
+            printf '%s\t%s\n' \
                 back "← back" \
                 resume "Resume" \
                 show "Show Android" \
-                sleep "Sleep: its memory ($(sleep_mb) MB) to swap, wake triggers leave it frozen" \
-                stop "Stop Android" | { cat; wake_line; classic_line; notif_line; limits_line; } |
-                     menu "Waydroid: $st") ;;
+                sleep "Sleep ($(sleep_mb) MB to swap)" \
+                stop "Stop Android"
+            wake_line; classic_line; notif_line; limits_line ;;
         running)
-            # Two Android properties to read first, a second or two.
-            clear_screen; echo "Reading Android's settings…"
-            multi=$(prop persist.waydroid.multi_windows)
-            idle=$(prop persist.waydroid.suspend)
-            choice=$({
-                printf 'back\t← back\n'
-                printf 'show\tShow Android\n'
-                printf 'apps\tApps…\n'
-                printf 'install\tInstall an APK…\n'
-                printf 'freeze\tFreeze   (wake triggers leave it frozen)\n'
-                printf 'sleep\tSleep: freeze, and its memory (%s MB) to swap\n' "$(sleep_mb)"
-                printf 'stop\tStop Android\n'
-                printf 'multi\tOne window per app (opened from Apps…): %s   (restarts Android)\n' "$(onoff "$multi")"
-                printf 'idle\tSleep when unused: %s   (restarts Android)\n' "$(onoff "$idle")"
-                wake_line
-                classic_line
-                notif_line
-                limits_line
-                gapps && printf 'google\tGoogle registration ID…\n'
-                printf 'update\tUpdate the Android image\n'
-            } | menu "Waydroid: running") ;;
+            printf 'back\t← back\n'
+            printf 'show\tShow Android\n'
+            printf 'apps\tApps…\n'
+            printf 'install\tInstall an APK…\n'
+            printf 'freeze\tFreeze\n'
+            printf 'sleep\tSleep (%s MB to swap)\n' "$(sleep_mb)"
+            printf 'stop\tStop Android\n'
+            printf 'multi\tWindow per app: %s\n' "$(onoff "$(props_get multi)")"
+            printf 'idle\tSleep when unused: %s\n' "$(onoff "$(props_get idle)")"
+            wake_line
+            classic_line
+            notif_line
+            limits_line
+            gapps && printf 'google\tGoogle registration ID…\n'
+            printf 'update\tUpdate the Android image\n' ;;
     esac
+}
+
+# The running menu's lines again once its properties are read (fzf's reload
+# keeps the cursor where it is).
+[ "${1:-}" = lines ] && { trap - EXIT; menu_lines "${2:-}"; exit; }
+[ "${1:-}" = props-refresh ] && { trap - EXIT; props_refresh; exit; }
+
+while :; do
+    st=$(state)
+    bg=
+    if [ "$st" = running ]; then
+        old=$(cat "$props_cache" 2>/dev/null)
+        { props_refresh && [ "$(cat "$props_cache")" != "$old" ] &&
+              curl -s -m 2 --unix-socket "$sock" -X POST http://localhost \
+                   -d "reload(pro1x-waydroid lines running)"; } >/dev/null 2>&1 &
+        bg=$!
+    fi
+    choice=$(menu_lines "$st" | menu "Waydroid: $st")
+    [ -z "$bg" ] || kill "$bg" 2>/dev/null
+    if [ "$st" = "not set up" ]; then
+        case "$choice" in
+            GAPPS|VANILLA) download "$choice"; continue ;;
+            *) break ;;
+        esac
+    fi
     case "$choice" in
         show) rm -f "$hold" "$asleep"; hide_menu; swaymsg exec "waydroid show-full-ui >>'$log' 2>&1" >/dev/null; break ;;
         start) clear_screen; echo "Starting Android…"; start ;;

@@ -105,7 +105,7 @@ suspend, deep sleep, charging (it goes above the charge limit).
 - Waydroid's menu also mutes Android's notifications (kept across
   reboots): none shows, wakes the screen or lights the LED.
 - Android, frozen when unused, resumes by itself on a trigger chosen in
-  Waydroid's "Wake when…" list (also in quick actions' Bluetooth list): a
+  Waydroid's "Auto-wake triggers" list (also in quick actions' Bluetooth list): a
   Wi-Fi network in range or connected, a charger, or a paired Bluetooth
   device seen nearby or connected (e.g. a car's phone key; untested near
   a car).  Classic Bluetooth devices are paged every 3 min (then 6 and 10
