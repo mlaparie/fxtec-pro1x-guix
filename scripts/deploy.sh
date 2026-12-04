@@ -2,9 +2,10 @@
 # scripts/deploy.sh — update the phone over USB Ethernet without reflashing
 #
 # Usage:
-#   bash scripts/deploy.sh [--system] [--home] [--from-ci[=RUN]] [host]
-#                                                       the phone's own configuration
-#   bash scripts/deploy.sh --repo [system-file] [host]  a system from this tree
+#   bash scripts/deploy.sh [--system] [--home] [--recovery] [--no-recovery]
+#                          [--from-ci[=RUN]] [host]     the phone's own configuration
+#   bash scripts/deploy.sh [--no-recovery] --repo [system-file] [host]
+#                                                       a system from this tree
 #   bash scripts/deploy.sh --help                       this text
 #   defaults: --system, host 172.16.42.1, system-file systems/mobile.scm
 #
@@ -36,6 +37,20 @@
 # and sudo, to authorize the run's signing key (each run has its own).
 # GitHub keeps the archives for 90 days.
 #
+# Each system deploy also builds the recovery (systems/recovery.scm: the
+# minimal system as an extlinux.conf with one entry), with the same Guix
+# and modules, so it shares the system's kernel and initrd and costs little.
+# When its store path differs from the one pinned on the phone, it is
+# copied and linked as /var/lib/pro1x/recovery.conf, a GC root
+# (/var/guix/gcroots/pro1x-recovery); the one it replaces stays as
+# recovery-previous.conf, also a GC root.  The phone's pro1x-boot-menu then
+# adds the "Recovery" line to U-Boot's menu (device/boot/pro1x-boot-menu).
+# Roll-backs do not change the pin.  --no-recovery skips it; --recovery
+# alone pins the recovery without deploying a system.  The recovery's
+# kernel must already be in this host's store (the system's, or CI's):
+# the script never builds it under QEMU.  A failed recovery step only warns:
+# the system is deployed by then.
+#
 # --repo deploys a system file from this tree with this host's guix
 # instead (the old behaviour): it replaces the phone's configuration.
 #
@@ -58,7 +73,7 @@
 #   ssh-keygen -R 172.16.42.1
 #   ssh-keyscan -t ed25519 172.16.42.1 >> ~/.ssh/known_hosts
 #
-# State: --repo used since 2026-10-28.  The phone-configuration mode is
+# State: --repo used since 2026-10-28.  The recovery step: new (2026-12-04).  The phone-configuration mode is
 # new (2026-10-30), not yet run.  On an encrypted system, the phone's
 # pro1x-boot-menu service copies the new kernel and initrd to the plain area
 # once Guix has written extlinux.conf: give it some seconds before a reboot.
@@ -72,6 +87,8 @@ usage() { sed -n '2,/^$/{/^$/d;s/^# \?//;p}' scripts/deploy.sh; }
 
 want_system=
 want_home=
+want_recovery=
+no_recovery=
 from_ci=
 ci_run=
 while [[ "${1:-}" == -* ]]; do
@@ -79,6 +96,8 @@ while [[ "${1:-}" == -* ]]; do
         -h|--help) usage; exit 0 ;;
         --system) want_system=1 ;;
         --home) want_home=1 ;;
+        --recovery) want_recovery=1 ;;
+        --no-recovery) no_recovery=1 ;;
         --from-ci) from_ci=1 ;;
         --from-ci=*) from_ci=1; ci_run=${1#--from-ci=} ;;
         --repo) break ;;
@@ -86,16 +105,78 @@ while [[ "${1:-}" == -* ]]; do
     esac
     shift
 done
-[[ -n "$want_system$want_home" ]] || want_system=1
+[[ -n "$want_system$want_home$want_recovery" ]] || want_system=1
+[[ -z "$want_recovery" || -z "$no_recovery" ]] ||
+    { echo "error: --recovery and --no-recovery" >&2; exit 1; }
+[[ -n "$no_recovery" || -z "$want_system" ]] || want_recovery=1
+
+# The recovery (see above): built with the Guix command given as arguments
+# (guix, or guix time-machine -C ... --) and this tree's modules, then
+# copied and pinned if it changed.  Not under set -e (called with ||):
+# each step checks its own failure.
+deploy_recovery() {
+    local build kdrv kernel entry current missing
+    build=(build ${PRO1X_GUIX_FLAGS:-} --system=aarch64-linux -L "$PWD/modules")
+    kdrv=$("$@" "${build[@]}" -d \
+               -e '(@ (fxtec-pro1x packages kernel) linux-pro1x)') || return 1
+    kernel=$(sed -n 's/^Derive(\[("out","\([^"]*\)".*/\1/p' "$kdrv")
+    if [[ -z "$kernel" || ! -e "$kernel" ]]; then
+        echo "Recovery: kernel ${kernel:-of $kdrv} is not in this store; import" >&2
+        echo "          CI's (--from-ci) rather than build it here." >&2
+        return 1
+    fi
+    entry=$("$@" "${build[@]}" -f systems/recovery.scm | tail -1) || return 1
+    [[ "$entry" == /gnu/store/* ]] || return 1
+    current=$("${ssh_root[@]}" readlink /var/lib/pro1x/recovery.conf) || current=
+    if [[ "$current" == "$entry" ]]; then
+        echo "Recovery unchanged: $entry"
+        return 0
+    fi
+    echo "Recovery: $entry"
+    "${ssh_root[@]}" df -h / | tail -1
+    # A phone's own reconfigure rewrites its ACL without this host's key.
+    "${ssh_root[@]}" guix archive --authorize < /etc/guix/signing-key.pub || return 1
+    missing=$(guix gc -R "$entry" | "${ssh_root[@]}" \
+        'while read -r p; do test -e "$p" || echo "$p"; done') || return 1
+    if [[ -n "$missing" ]]; then
+        echo "Recovery: copying $(wc -l <<< "$missing") store items to the phone."
+        guix archive --export $missing |
+            "${ssh_root[0]}" -C "${ssh_root[@]:1}" guix archive --import || return 1
+    fi
+    "${ssh_root[@]}" "set -e
+        mkdir -p /var/lib/pro1x
+        cd /var/lib/pro1x
+        if [ -L recovery.conf ]; then
+            ln -sfn \"\$(readlink recovery.conf)\" recovery-previous.conf
+            ln -sfn /var/lib/pro1x/recovery-previous.conf \
+                /var/guix/gcroots/pro1x-recovery-previous
+        fi
+        ln -sfn '$entry' recovery.conf.new
+        mv -T recovery.conf.new recovery.conf
+        ln -sfn /var/lib/pro1x/recovery.conf /var/guix/gcroots/pro1x-recovery
+        herd restart pro1x-boot-menu >/dev/null
+        sleep 5
+        if grep -qs '/boot/extlinux/recovery.conf' /boot/boot/extlinux/menu.env \
+                /boot/extlinux/menu.env; then
+            echo 'Recovery pinned: U-Boot menu has its line.'
+        else
+            echo 'Recovery pinned, but the running generation does not write its'
+            echo 'line yet: deploy one with this tree first.'
+        fi" || return 1
+}
 
 if [[ "${1:-}" == "--repo" ]]; then
     [[ -z "$want_home" ]] || { echo "error: --repo deploys a system, not a home" >&2; exit 1; }
     [[ -z "$from_ci" ]] || { echo "error: --from-ci is for the phone's configuration" >&2; exit 1; }
     shift
+    host="${2:-172.16.42.1}"
+    ssh_root=(ssh -i "$HOME/.ssh/pro1x-guix" -o BatchMode=yes "root@$host")
     PRO1X_SYSTEM="${1:-systems/mobile.scm}" \
-    PRO1X_HOST="${2:-172.16.42.1}" \
+    PRO1X_HOST="$host" \
         guix deploy -L modules deploy/pro1x.scm
     echo "Deployed.  Reboot the phone if the kernel, initrd or firmware changed."
+    [[ -z "$want_recovery" ]] || deploy_recovery guix ||
+        echo "warning: the recovery was not pinned (see above)" >&2
     exit 0
 fi
 
@@ -285,4 +366,8 @@ EOF
 
 [[ -z "$from_ci" ]] || import_from_ci
 [[ -z "$want_system" ]] || deploy_system
+if [[ -n "$want_recovery" ]]; then
+    deploy_recovery guix time-machine -C "$tmp$dir/channels.scm" -- ||
+        echo "warning: the recovery was not pinned (see above)" >&2
+fi
 [[ -z "$want_home" ]] || deploy_home

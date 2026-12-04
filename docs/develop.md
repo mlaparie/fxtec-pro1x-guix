@@ -16,7 +16,7 @@ modules/fxtec-pro1x/services/  Shepherd services: audio, boot, camera, channels,
 modules/fxtec-pro1x/system/  The systems: common, minimal, mobile
 modules/fxtec-pro1x/home.scm The default Guix Home environment (home.md)
 systems/minimal.scm          The recovery: console, SSH, Wi-Fi, repair tools (troubleshoot.md)
-systems/recovery.scm         Its U-Boot menu entry, pinned by scripts/install-recovery.sh
+systems/recovery.scm         Its U-Boot menu entry, pinned by scripts/deploy.sh
 systems/mobile.scm           Sway, Phosh and Sxmo sessions (greetd/tuigreet)
 deploy/pro1x.scm             guix deploy's machine (scripts/deploy.sh)
 device/                      Distro-independent: kernel patches + config, UCM2 profiles,
@@ -28,7 +28,6 @@ scripts/backup-phone.sh      Save the phone's data to the PC before a reflash, r
 scripts/flash.sh             Initial flash, always encrypted (LUKS2)
 scripts/mksparse.py          Sparse parts for fastboot (the flash's userdata)
 scripts/deploy.sh            Update the phone from the PC (guix deploy)
-scripts/install-recovery.sh  Pin the recovery system in the U-Boot menu (troubleshoot.md)
 scripts/check-private.sh     Refuse commits that look like they leak device identity
 scripts/gen-kernel-config.sh Regenerate device/kernel/config.aarch64
 scripts/debug/               On the phone: DAPM logger, greetd login client
@@ -57,8 +56,8 @@ guix system build -L modules --system=aarch64-linux systems/mobile.scm
 ```
 
 The minimal system is the recovery: it is not installed as a generation
-but pinned as the Recovery entry of U-Boot's menu by
-`scripts/install-recovery.sh` ([troubleshoot.md](troubleshoot.md#recovery)).
+but pinned as the Recovery entry of U-Boot's menu by each
+`scripts/deploy.sh` ([troubleshoot.md](troubleshoot.md#recovery)).
 
 `scripts/flash.sh` builds by itself; there is no need to run this first.
 It builds U-Boot, wraps it as an Android boot image, disables vbmeta,

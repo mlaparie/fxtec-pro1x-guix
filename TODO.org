@@ -933,7 +933,7 @@ The pinned known-good entry half of the old bootcount item.  Author: "keep minim
 maybe this should be our recovery".  =systems/minimal.scm= is now the recovery: the mobile
 system's kernel, kernel command line and initrd (shared in system common: the initrd and
 parameters derivations are the same as mobile's), console logins, USB SSH, NetworkManager
-with the saved networks, repair tools.  Pinned by =scripts/install-recovery.sh= at
+with the saved networks, repair tools.  Pinned by =scripts/deploy.sh= (each system deploy, since 2026-12-04; was =install-recovery.sh=) at
 =/var/lib/pro1x/recovery.conf= (GC root), not by Guix's =menu-entries=: those land as entry 2
 of Guix's extlinux.conf (shifting the prev slots), are rebuilt by each deploy and vanish on a
 roll-back to an older generation.  =pro1x-boot-menu= copies its files and gives it U-Boot slot
@@ -943,8 +943,7 @@ by =pro1x-recovery-accounts=.  Build-tested only: the recovery entry and system,
 system with the new boot menu script (kernel and initrd unchanged); the script run on a copy
 of the plain area on the PC.  Left, author present:
 1. deploy the mobile system from this commit (=scripts/deploy.sh=; the boot menu script
-   changes, not the kernel or initrd), then =bash scripts/install-recovery.sh= (about 220 MB
-   to copy);
+   changes, not the kernel or initrd); the same deploy pins the recovery (about 220 MB to copy);
 2. check =/boot/boot/extlinux/menu.env= has the Recovery line at slot 6 and =recovery.conf=;
 3. reboot, volume-down, pick Recovery; passphrase; SSH over USB and the tty1 login; =nmcli=;
    =herd status pro1x-recovery-accounts= (stopped, done) and =/etc/passwd= the full one;

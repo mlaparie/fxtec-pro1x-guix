@@ -24,10 +24,10 @@
 # /var/guix/profiles/system), for its number and date.  PRO1X_RECOVERY, the
 # pinned recovery entry (default /var/lib/pro1x/recovery.conf).
 #
-# Recovery: scripts/install-recovery.sh links /var/lib/pro1x/recovery.conf to an
+# Recovery: scripts/deploy.sh links /var/lib/pro1x/recovery.conf to an
 # extlinux.conf holding one entry, the minimal system (system/minimal.scm), and
-# keeps it as a GC root.  Deploys never change it.  Its files are copied to the
-# plain area after the current system's and before older generations', and it
+# keeps it as a GC root.  Generations and roll-backs never change it.  Its
+# files are copied to the plain area after the current system's and before older generations', and it
 # gets U-Boot menu slot N+2, right after the previous generations, in place of
 # U-Boot's "Enable serial console gadget", which moves to slot N+7 in place of
 # "Dump clocks" (U-Boot's qcom-phone.env renumbered by packages/uboot.scm).

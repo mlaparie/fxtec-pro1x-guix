@@ -10,7 +10,7 @@
 ;;; rsync, scp/sftp.
 ;;;
 ;;; It is never a generation of the phone: it boots from a "Recovery" entry
-;;; of U-Boot's menu that deploys do not touch.  scripts/install-recovery.sh
+;;; of U-Boot's menu that roll-backs do not touch.  scripts/deploy.sh
 ;;; builds pro1x-recovery-boot-entry (an extlinux.conf holding that one entry)
 ;;; and pins it on the phone at /var/lib/pro1x/recovery.conf, a GC root;
 ;;; pro1x-boot-menu (services/boot.scm) copies its kernel and initrd to the

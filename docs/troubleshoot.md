@@ -32,22 +32,20 @@ reboot
 The U-Boot menu follows within seconds (pro1x-boot-menu runs in the recovery
 too).  It does not resume a hibernated session: that image is discarded.
 
-**Install or update it** from the PC, phone on USB (or a Tailscale address):
-
-```sh
-bash scripts/install-recovery.sh [host]
-```
-
-It builds the recovery (the kernel must already be in the PC's store, from
-CI), copies it, links it as `/var/lib/pro1x/recovery.conf` (a GC root; the
-one before stays as `recovery-previous.conf`), and the menu gets the line
+**Install or update it**: each system deploy from the PC
+(`scripts/deploy.sh`) builds it too, with the same channels and modules
+(it shares the system's kernel and initrd), and when it changed copies it
+and links it as `/var/lib/pro1x/recovery.conf` (a GC root; the one before
+stays as `recovery-previous.conf`).  `--no-recovery` skips it;
+`bash scripts/deploy.sh --recovery [host]` pins it alone.  The menu gets the line
 **Recovery, Linux …, pinned DATE**, after the previous generations.  The
 line needs a generation that knows it (from 2026-12-04); an older one,
 booted, drops it until a newer one runs again.
 
 **Remove it**: `rm /var/lib/pro1x/recovery.conf
 /var/guix/gcroots/pro1x-recovery` on the phone, then `herd restart
-pro1x-boot-menu`.
+pro1x-boot-menu`; deploy with `--no-recovery` from then on, or the next
+deploy pins it again.
 
 ## No SSH over USB
 
