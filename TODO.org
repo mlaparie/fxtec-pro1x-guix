@@ -814,9 +814,49 @@ kernel/wifi/display entries of 2026-11-22.
 The Pro1's port moved it into disable because it timed out on MSM8998; ours drops the error.
 Log accum_err in boe_bf060y8m_aj0_off() once (rag-notes display, 2026-11-22).
 *** TODO [#A] Hibernation: saved and restored, the session does not survive (2026-11-19)
-Off in this branch: no power menu line, no low-battery hibernation.  The work and its status:
-branch dev-hibernate, docs/hibernation.md.  Next is kernel work: what hangs after an ADSP stop
-and start on a running phone.
+Off in =main=: no power menu line, no low-battery hibernation.  The work and its status:
+branch dev-hibernate, docs/hibernation.md.
+2026-12-04 (research only, no device test; rag-notes hardware kernel, same date):
+- Branch: one commit (the doc) on e927c8a; =main= is 449 commits ahead.  Merging it brings
+  only the doc.  The code is in c5d2aa5, which =main= removed: its revert applies to
+  pro1x-sleep, common.scm, misc.scm and configure.md, and conflicts in pro1x-power-menu,
+  hardware.scm and TODO.org.  The doc is stale on two points: the work already ran on 7.3.0
+  (not 7.1), and the three kernel patches are still in =main='s kernel (generation 347).  The
+  phone still boots with the resume arguments and an 8 GiB swap file.
+- Read again from /var/log/messages.2.zst on the phone (confirmed):
+  - Restore with every driver loaded (10:16): Wi-Fi QMI -110, mac80211 "Hardware became
+    unavailable", Bluetooth HCI timeouts, the camera PMIC PM8008 at -ENXIO (dw9800 restore
+    fails), the PM6125 ADC returning invalid data, an RCU stall, IPA GSI timeouts, then the
+    temperature alarm storm.
+  - ADSP stop and start (10:49): the q6afe clocks of the LPASS macros fail while the ADSP
+    stops; SoundWire and wcd937x errors loop.  The ADSP comes back up and the log ends while
+    APR re-adds the audio services.  Suspect (inferred): the audio stack touching LPASS
+    without the ADSP's clocks.
+- Upstream 7.3 has no hibernation callbacks in remoteproc, glink, smem, fastrpc, q6 audio,
+  SPMI arbiter, temperature alarm or ADC.  No other mainline Qualcomm phone port is known to
+  hibernate.
+- Plan, smallest first.  None of steps 1-4 changes the kernel or the boot; a freeze needs
+  the author's long press, not the boot menu:
+  1. No hibernation: unload the audio stack (snd_soc_sm8250, the LPASS macros, SoundWire,
+     LPI pinctrl, q6*, apr) and stop hexagonrpcd, then stop and start the ADSP, then reload
+     the drivers.  If it survives, the cause is audio and the DSPs can be stopped before the
+     image.  Author: present, ready to long-press.
+  2. The same with the CDSP and fastrpc, then the sound and sensors checks (a test sound,
+     =ssccli=).
+  3. Hibernate with the full teardown: services (PipeWire, hexagonrpcd, iio-sensor-proxy,
+     fingerprint), audio, fastrpc, Wi-Fi, Bluetooth, temperature alarm, ADC, PM8008 and the
+     cameras, IPA; ADSP and CDSP stopped; the modem in low-power mode but running (§2).
+     After the restore: restart the modem, then reload everything.  Restarting the modem is
+     the author's exception of 2026-11-18, to confirm again.  Author: present.
+  4. If step 3 still hangs at "Restarting tasks", the modem link is what is left.  Add
+     hang detectors first (step 5), then use the modem's own logs.
+  5. Kernel, CI build only: lockup and hung-task detectors, a panic timeout (a warm reboot
+     keeps ramoops; moWerk's method).  Then a q6v5_pas restore callback that recovers each
+     DSP in the kernel.  Later, restore callbacks for the temperature alarm, the ADC and
+     PM8008, to stop unloading them.  Each of these boots a new kernel: the author must be
+     there to pick the boot menu entry.
+  A smaller goal, if the modem cannot come back: hibernation with the modem left dead
+  after the restore (no calls until a reboot).
 *** TODO [#B] Proximity (screen off in calls); light and gyroscope work (author, 2026-11-12)
 *** TODO [#C] Haptics bursts from the chip's memory (script ready, not run)
 *** TODO [#C] Notification LED through feedbackd

@@ -139,6 +139,38 @@
     "confidence": "handover",
     "date": "2026-11-18",
     "source": "fda4378"
+   },
+   {
+    "title": "Hibernation restore with every driver loaded: what fails, from the restored kernel's own log",
+    "general": "A hibernation image restored after a power cycle resumes drivers whose hardware was reset under them. On a Qualcomm SoC the ones to unload or re-initialise before or after the image: ath10k_snoc (QMI to WLAN firmware on the modem, -110), the Bluetooth UART driver (HCI timeouts), IPA (GSI command timeouts after a modem stop event), an I2C PMIC held in reset by a GPIO (PM8008 at -ENXIO, so every consumer's restore fails), the SPMI temperature alarm (interrupt storm, 'nobody cared') and the SPMI ADC (invalid data, then failed arbiter transactions). The device restore waits on them: 46 s here.",
+    "instance": "Pro¹x, kernel 7.3.0, 2026-11-19 10:16 restore (before 134fb7b's unloads). The restored kernel's dmesg reached /var/log/messages: qcom-spmi-adc5 adc@3100 'Invalid data:0x8000'; vreg_l7p and vreg_l5p (PM8008 LDOs) is_enabled -ENXIO, dw9800 2-000c 'failed to restore async: error -6'; ath10k_snoc 'failed to send qmi config: -110', mac80211 WARN 'Hardware became unavailable upon resume', phy0 restore -110; RCU self-detected stall at 539 s; 'PM: restore of devices complete after 46369.695 msecs'; regulator l5 'unsupportable voltage range'; Bluetooth opcode 0x0c01 -110, 'crash the soc to collect controller dump'; ipa 'received modem stopping event', 'channel 1 bad state 0 before start', 'GSI generic command 3 to channel 0 timed out'; 'irq 132: nobody cared' (irq/132-temp-al), 'pmic_arb_check_chnl_status_v1: 0x0 0x3150: transaction failed (0x3)' from the temp-alarm thread through iio_channel_read. Display, touch and USB logged no error. PM8008 and IPA were not in 134fb7b's unload list.",
+    "confidence": "confirmed",
+    "date": "2026-12-04",
+    "source": "phone /var/log/messages.2.zst, 2026-11-19 10:16:06-10:16:32 (read 2026-12-04); supersedes the summary in e927c8a"
+   },
+   {
+    "title": "ADSP stop and start with the audio stack bound: the LPASS clocks fail during the stop, the phone freezes as APR re-adds the audio services",
+    "general": "On SM6115 the LPASS macro, LPI pinctrl and SoundWire clocks are q6afe clocks, served by the ADSP over APR. Stopping the ADSP while those drivers are bound makes their clock enables fail (-6, -22), SoundWire loses its link, and the codec's IRQ sync loops. The ADSP itself restarts, but the system then freezes. Suspected (inferred): the audio drivers rebinding, or touching LPASS registers, without the ADSP's clocks. Test by unloading the whole audio stack before an ADSP stop. This blocks both ADSP crash recovery and any 'stop the DSPs before hibernating' plan.",
+    "instance": "Pro¹x, kernel 7.3.0, 2026-11-19 10:49, with the author's OK. CDSP stop and start passed (409.5-412.7 s). ADSP: 'qcom-sm6115-lpass-lpi-pinctrl a7c0000.pinctrl: __pm_clk_enable: failed to enable clk ... error -6', 'qcom-q6afe aprsvc:service:4:4: packet not transmitted (-5)', 'AFE set params failed -22', rx/tx/va_macro clk enables -22/-6, 'qcom-soundwire a740000.soundwire: link failed to connect', 'wcd9370-codec ... IRQ sync failed to resume: -61' repeated, hexagonrpcd and iio-sensor-proxy respawned, 'stopped remote processor adsp' 423.47 s, 'remote processor adsp is now up' 426.98 s, fastrpc compute-cb re-added; the last line is 'Adding APR/GPR dev: aprsvc:service:4:4' at 427.018 s, then the next boot. ADSP recovery was disabled (pro1x-sensors disable-recovery? #t, still so on generation 347). On 7.1 (sailfish-rag / our 2026-11-01 entry) ADSP recovery brought sensors back but left the card failing with -16, without a freeze.",
+    "confidence": "confirmed",
+    "date": "2026-12-04",
+    "source": "phone /var/log/messages.2.zst, 2026-11-19 10:49:12-10:49:30 (read 2026-12-04); mechanism inferred"
+   },
+   {
+    "title": "Mainline has no hibernation path for Qualcomm remote processors and their clients",
+    "general": "In Linux 7.3, qcom_q6v5_pas, qcom_q6v5, the remoteproc core, qcom_glink_smem/native, smem, smp2p, fastrpc, apr and the q6 audio drivers, spmi-pmic-arb, qcom-spmi-temp-alarm and qcom-spmi-adc5 have no freeze, restore or thaw callbacks (sysmon has only .prepare). A restored image therefore believes every DSP is running and every glink channel open, though the cold boot reset them. adreno and dsi use pm_runtime_force_suspend/resume, and hci_qca and dwc3-qcom have system-sleep ops. Qualcomm's downstream kernels (msm-4.14/4.19 era) added freeze/restore driver by driver: a smem thaw, adsprpc memory re-assign on restore, a QMP mailbox. Searches of linux-arm-msm turned up no mainline series for remoteproc hibernation, and found no postmarketOS, NixOS (nyymi609) or SailfishOS (moWerk) Pro¹x or SM6115 port that hibernates. The NixOS kernel only sets CONFIG_HIBERNATION=y.",
+    "instance": "Read in a v7.3 source tree on the build host (grep for dev_pm_ops, SYSTEM_SLEEP_PM_OPS, .freeze/.restore/.thaw). Downstream commits are known from search-result summaries only (gitlab.e.foundation mirrors refused with HTTP 429), so not read. The resume kernel's initrd loads only goodix_ts and hid-multitouch (mobile.scm), and q6v5_pas, glink_smem, apr, ath10k and IPA are modules, so the kernel that reads the image never starts a DSP. SMEM, SMP2P, hwspinlock, pinctrl, the SPMI arbiter and DRM_MSM are built in, so the boot kernel touches them before the jump.",
+    "confidence": "confirmed",
+    "date": "2026-12-04",
+    "source": "v7.3 source (drivers/remoteproc, rpmsg, soc/qcom, misc/fastrpc.c, sound/soc/qcom/qdsp6, spmi, thermal/qcom, iio/adc); device/kernel/config.aarch64; modules/fxtec-pro1x/system/mobile.scm initrd-modules; web searches 2026-12-04 (downstream: reported)"
+   },
+   {
+    "title": "A restore that hangs at once leaves no trace unless hangs become panics: the kernel has no lockup detectors and kernel.panic is 0",
+    "general": "When a restored system hangs within a second, syslog never writes, and a long power press cuts the RAM, so a ramoops region cannot help. Build in the soft/hard lockup and hung-task detectors, and set them to panic with a panic timeout: the warm reboot then keeps the console log in pstore. moWerk does this on the same phone, with ramoops at 0xffc00000. When user space does survive a while after the restore, the whole kernel log, from the freeze through the restore, reaches /var/log/messages. So the old note 'the system log freezes at hibernation entry' holds only for the immediate hangs.",
+    "instance": "Pro¹x generation 347, 2026-12-04: pstore backend ramoops, region 0x88000000-0x881fffff reserved (hibernate-debug patch), 'ramoops: error in header' at boot (empty records); kernel.panic = 0; no /proc/sys/kernel/hung_task_panic or softlockup_panic; config.aarch64 has PANIC_TIMEOUT=0, SOFTLOCKUP_DETECTOR, HARDLOCKUP_DETECTOR and DETECT_HUNG_TASK not set. The 10:16 restore of 2026-11-19 was logged in full; the 1-second hangs of 10:37 (134fb7b's unloads) left nothing.",
+    "confidence": "confirmed",
+    "date": "2026-12-04",
+    "source": "phone sysctl, /proc/iomem, /sys/module/pstore/parameters/backend, /var/log/messages*; device/kernel/config.aarch64 lines 11884-11888; sailfish-rag Mainline hazards ('Give a mainline phone a ramoops region...', reported, moWerk 97868f4)"
    }
   ],
   "modem": [
