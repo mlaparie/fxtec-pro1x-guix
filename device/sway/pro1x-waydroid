@@ -52,7 +52,8 @@
 # first seconds.  Only Android's own sleep timer (Sleep when unused) leaves
 # it to the triggers.
 #
-# State: not yet run on the phone; profiles added 2026-12-04.
+# State: profiles added 2026-12-04; their root part ran on the phone that
+# day (pro1x-waydroid-admin says what); these screens not yet driven there.
 
 case "${FZF_DEFAULT_OPTS:-}" in
     *--with-shell=*) ;;
@@ -146,7 +147,7 @@ if [ "${1:-}" = info ]; then
                 "Switching stops Android and starts the other; nothing is lost either side." ;;
         add)
             printf '%s\n' \
-                "A new Android from one of the known image sets (about 1 GB each, downloaded and checked in the background)." \
+                "A new Android from one of the known images (about 1 GB each).  Picking one downloads it in the background (an interrupted download resumes), checks its SHA-256 and makes the profile: then switch to it from the list." \
                 "" \
                 "It starts empty: its own apps, accounts and settings." ;;
         set:*)
@@ -268,7 +269,7 @@ profile_lines() {
             "ready "*) ;;   # a profile now, listed above
         esac
     done
-    printf 'add\t+ Add an Android…\n'
+    printf 'add\t+ Add an Android image…\n'
 }
 
 # Progress of an add; q or Esc leaves it running in the background, c
@@ -301,7 +302,7 @@ add_menu() {
     local choice set
     choice=$({ printf 'back\t← back\n'
                prof known | awk -F'\t' '{ printf "set:%s\t%s (Android %s, %s, %d MB)%s\n", $1, $2, $3, ($4 == "GAPPS" ? "Google Play" : "no Google"), $5, ($6 > 0 ? "  (you have one)" : "") }'; } |
-                 menu "Add an Android")
+                 menu "Add an Android image")
     case "$choice" in set:*) set=${choice#set:} ;; *) return ;; esac
     clear_screen
     if ! nmcli -t -f TYPE,STATE device 2>/dev/null | grep -qx 'wifi:connected'; then
@@ -330,10 +331,12 @@ profile_actions() {             # profile_actions ID
             clear_screen; echo "Stopping Android…"; stop
             clear_screen; echo "Switching to $name…"
             echo "(the first switch to a new profile sets Waydroid up: a minute)"; echo
-            if sudo -n "$admin" profile switch "$id" 2>&1 | tail -n 8; then
+            # tail's status would hide the switch's.
+            if sudo -n "$admin" profile switch "$id" >"$rt/pro1x-waydroid-switch.out" 2>&1; then
+                tail -n 8 "$rt/pro1x-waydroid-switch.out"
                 rm -f "$props_cache"
                 echo; echo "Starting $name…"; sleep 1; start
-            else pause; fi ;;
+            else tail -n 8 "$rt/pro1x-waydroid-switch.out"; pause; fi ;;
         delete)
             clear_screen
             set -- $(prof size "$id")

@@ -136,14 +136,17 @@ suspend, deep sleep, charging (it goes above the charge limit).
 - Android profiles: several Androids side by side, each with its own image,
   apps and data, one running at a time.  Waydroid's menu, "Android
   profiles": switch (Android stops, the other starts; nothing is lost
-  either side), add one from a known image set (downloaded and checked
-  against the OTA server's SHA-256 in the background, progress shown), or
+  either side), "Add an Android image…" (picking an image downloads it
+  in the background, resumed if interrupted, checks it against the OTA
+  server's SHA-256 and makes the profile, progress shown), or
   delete one (asked twice, never the one in use; its images and data go).
   The first time, the Android already there becomes the profile "Android
   13", its data moved, not copied.  Known sets: LineageOS 20 with Google
   Play (the usual image; Bluetooth and GPS for Android apps work with it)
   and LineageOS 18.1 (Android 11) with Google Play, pinned, with a
-  certified Pixel 5 identity.
+  certified Pixel 5 identity.  Tested on the phone on 2026-12-04: the
+  Android 13 profile kept its apps and data, and its Bluetooth and GPS;
+  the Android 11 profile boots and presents the Pixel 5 identity.
 - Banking apps and Play Integrity (experimental).  Boursorama reads two
   things from Play Integrity: a Play licence (the app installed by the
   Play Store, under genuine Google Play services with a Google account;
@@ -154,8 +157,9 @@ suspend, deep sleep, charging (it goes above the charge limit).
   tools tried on 2026-11-27 (Magisk, ReZygisk, Play Integrity Fork,
   Tricky Store OSS) did not change that (details in TODO.org and
   `rag-notes/guix.json`).  On Android 11 BASIC needs only a certified
-  device identity, hence the Android 11 profile above.  Not yet verified
-  with the bank's app.
+  device identity, hence the Android 11 profile above.  Its verdict is
+  not yet measured (it needs a Google account in that profile), nor the
+  bank's app.
 - x86 and x86-64 Linux programs through FEX (experimental): with
   config.scm's `pro1x-fex-binfmt-service-type`, the kernel hands x86
   programs to FEX, so `./program` runs as if native.  Programs with

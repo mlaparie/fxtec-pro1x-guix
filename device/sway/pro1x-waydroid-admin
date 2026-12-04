@@ -79,7 +79,17 @@
 # Undo by hand: delete those two files, remove the lines from waydroid.cfg,
 # `waydroid upgrade --offline'.
 #
-# State: profiles not yet run on the phone (2026-12-04).
+# State (phone, 2026-12-04): adopt made "Android 13" (data 5606 MB, the same
+# in the profile and in its reflink copy; its 191 packages, the Tesla app
+# and the Bluetooth/GPS bridge there after switching back); add made
+# "Android 11" from lineage-18.1-gapps; switch both ways, the first one
+# initialising in 7 s; Android 11 boots in 42 s and reads back the Pixel 5
+# identity (ro.build.fingerprint, ro.product.model, user/release-keys,
+# ro.debuggable 0).  Fixed on the way and tested from a copy: the vendor
+# image's build.prop is at its root (an empty overlay file had hidden
+# ro.board.platform: the gatekeeper HAL crashed in a loop, no boot), and
+# log called itself.  Not yet measured: the Play Integrity verdict on
+# Android 11 (no account there yet).  Not run: delete, cancel mid-download.
 
 set -eu
 
@@ -89,7 +99,7 @@ work_link=/var/lib/waydroid
 cg=/sys/fs/cgroup/lxc.payload.waydroid
 
 die() { echo "$*" >&2; exit 1; }
-log() { log "$*" 2>/dev/null || true; }
+log() { logger -t pro1x-waydroid-admin "$*" 2>/dev/null || true; }
 
 # The user whose Waydroid it is (waydroid-service-type's user).
 USER_NAME=user
@@ -309,13 +319,18 @@ add() {
     echo $$ > "$dl/pid"
     trap 'rm -f "$dl/pid"' EXIT
     fail() { set_state "failed $*"; log "profile add $set failed: $*"; exit 1; }
-    # Each zip: already there and right, or fetched then checked.
+    # Each zip: already there and right, or fetched (resumed from a part
+    # already there) then checked.  A whole file that fails the check
+    # cannot be resumed: it goes.
+    whole_bad() { [ "$(stat -c %s "$1" 2>/dev/null || echo 0)" -ge "$2" ] && rm -f "$1"; return 0; }
     check_zip "$dl/$SYSTEM" "$SYSTEM_SHA" "$SYSTEM_SIZE" || {
+        whole_bad "$dl/$SYSTEM" "$SYSTEM_SIZE"
         fetch "$SYSTEM_URL" "$dl/$SYSTEM" "$SYSTEM_SIZE" system || fail "download of the system image failed"
         set_state verify
         check_zip "$dl/$SYSTEM" "$SYSTEM_SHA" "$SYSTEM_SIZE" || { rm -f "$dl/$SYSTEM"; fail "the system image's checksum is wrong"; }
     }
     check_zip "$dl/$VENDOR" "$VENDOR_SHA" "$VENDOR_SIZE" || {
+        whole_bad "$dl/$VENDOR" "$VENDOR_SIZE"
         fetch "$VENDOR_URL" "$dl/$VENDOR" "$VENDOR_SIZE" vendor || fail "download of the vendor image failed"
         set_state verify
         check_zip "$dl/$VENDOR" "$VENDOR_SHA" "$VENDOR_SIZE" || { rm -f "$dl/$VENDOR"; fail "the vendor image's checksum is wrong"; }
@@ -362,9 +377,16 @@ certify_redfin11() {            # certify_redfin11 WORK
     local work=$1 fp sys ven
     fp='google/redfin/redfin:11/RQ3A.211001.001/7641976:user/release-keys'
     # The image's build.prop files with their identity lines replaced.
+    # The system image holds /system/build.prop (system as root), the
+    # vendor image its build.prop at its root.  An empty read would hide
+    # the image's whole file (ro.board.platform with it, which the HALs
+    # need to find their libraries): refused.
     rewrite() {                 # rewrite PART (system|vendor) IMAGE OUT
-        local part=$1
-        debugfs -R "cat /$part/build.prop" "$2" 2>/dev/null |
+        local part=$1 path=/build.prop
+        [ "$part" = system ] && path=/system/build.prop
+        debugfs -R "cat $path" "$2" 2>/dev/null | grep -q '^ro\.' ||
+            die "cannot read $path in $2"
+        debugfs -R "cat $path" "$2" 2>/dev/null |
             awk -v part="$part" -v fp="$fp" '
                 BEGIN {
                     v["ro.build.id"] = "RQ3A.211001.001"
