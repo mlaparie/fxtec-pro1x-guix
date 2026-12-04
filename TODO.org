@@ -949,6 +949,12 @@ of the plain area on the PC.  Left, author present:
    =herd status pro1x-recovery-accounts= (stopped, done) and =/etc/passwd= the full one;
 4. =guix system list-generations=, reboot to the current entry and check the mobile system
    (accounts, Wi-Fi, menu).  If Recovery hangs: volume-down, the first entry.
+*** WAIT [#B] Recovery in the first flash (2026-12-04)
+CI pins the recovery in rootfs.img (=scripts/pin-recovery.scm= after =guix system init=);
+=scripts/flash.sh= adds it to a root it builds, and puts its kernel, initrd, =recovery.conf=
+and a =menu.env= with the Recovery line (slot 6) in the plain area.  Tested: the pin script
+on a scratch tree, the plain-area part on the PC store's recovery entry; not the CI step, not
+a flash.  Left: a CI run (rootfs has =/var/lib/pro1x/recovery.conf=), the next reflash.
 *** TODO [#C] Bootcount fallback
 2026-12-04, author: maybe not needed while U-Boot shows at boot; it matters only for kernel
 deploys while the author is away.  The pinned entry is the recovery item above.

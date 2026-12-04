@@ -273,6 +273,13 @@ jobs:
           sudo env "PATH=$PATH" HOME=/root $TM system init --no-grafts --skip-checks \
             -L modules systems/mobile.scm "$ROOTDIR"
           sudo test -s "$ROOTDIR/boot/extlinux/extlinux.conf"
+          # The recovery, pinned in the root as scripts/deploy.sh pins it on a
+          # phone (/var/lib/pro1x/recovery.conf); scripts/flash.sh puts its
+          # menu line in the plain area.  Same Guix, modules and --no-grafts:
+          # it shares the system's kernel and initrd.
+          REC=$($TM build --no-grafts -L modules -f systems/recovery.scm | tail -1)
+          sudo env "PATH=$PATH" HOME=/root $TM repl -- \
+            scripts/pin-recovery.scm "$ROOTDIR" "$REC"
           # /home its own subvolume, which btrbk snapshots
           # (pro1x-snapshots-service-type) without the system.
           sudo mkdir -p "$ROOTDIR/home"

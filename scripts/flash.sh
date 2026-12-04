@@ -8,6 +8,14 @@
 # --output: nothing, it stops before.  It never touches persist, modemst1,
 # modemst2, fsg or fsc.
 #
+# The recovery (systems/recovery.scm, see docs/troubleshoot.md) comes with the
+# system: a CI rootfs.img has it pinned already (.github/workflows/build.yml);
+# for an image built here, the script builds it with the same Guix and adds it
+# to the root (scripts/pin-recovery.scm).  Its kernel, initrd and menu line go
+# into the plain area, so U-Boot's menu has "Recovery" from the first boot.
+# --no-recovery leaves it out; a rootfs.img without it (older CI images, ext4)
+# gets it at the first scripts/deploy.sh.
+#
 # The root is always encrypted (LUKS2): the passphrase is asked here, on the PC,
 # and typed at the phone's slide-out keyboard at each boot, in the initrd: plain
 # US layout, no keyd: a symbol is where a US keyboard has it (the author's
@@ -33,6 +41,7 @@ OPT_DTB=""
 OPT_ROOTFS=""
 OPT_BOOT_ONLY=false
 OPT_OUTPUT=""
+OPT_RECOVERY=true
 VERBOSE=false
 
 # ── Boot image parameters (Qualcomm SM6115) ──────────────────────────────────
@@ -159,6 +168,7 @@ Options:
   --system FILE    Guix system .scm built on (fxtec-pro1x system mobile), whose
                    initrd unlocks the disk  [default: systems/mobile.scm]
   --boot-only      Flash U-Boot alone (boot_a, boot_b): userdata is kept
+  --no-recovery    Leave the Recovery entry out (scripts/deploy.sh adds it later)
   --output DIR     Write the images to DIR and stop: nothing is flashed
   -v, --verbose    Show all dd progress and suppress no stderr output
   -h, --help       Show this help
@@ -194,6 +204,7 @@ while [[ $# -gt 0 ]]; do
         --rootfs)       OPT_ROOTFS="$2"; shift 2 ;;
         --system)       SYSTEM="$2";     shift 2 ;;
         --boot-only)    OPT_BOOT_ONLY=true; shift ;;
+        --no-recovery)  OPT_RECOVERY=false; shift ;;
         --encrypt)      shift ;;        # the default now; kept for old commands
         --output)       OPT_OUTPUT="$2"; shift 2 ;;
         -v|--verbose)   VERBOSE=true;    shift ;;
@@ -211,7 +222,7 @@ if [[ -z "${_IN_GUIX_SHELL:-}" ]] && command -v guix >/dev/null 2>&1; then
     export _IN_GUIX_SHELL=1
     exec guix shell -m "$MANIFEST" -- bash "$0" "${ORIG_ARGS[@]}"
 fi
-for _t in fastboot mkbootimg partx blkid e2label mke2fs debugfs cryptsetup python3; do
+for _t in fastboot mkbootimg partx blkid e2label mke2fs debugfs e2fsck resize2fs cryptsetup python3; do
     command -v "$_t" >/dev/null 2>&1 \
         || die "$_t not found (Guix unavailable; install fastboot mkbootimg util-linux e2fsprogs cryptsetup python3)"
 done
@@ -327,6 +338,14 @@ if [[ -z "$OPT_ROOTFS" ]]; then
     DISK_IMAGE=$(guix_select_or_build "system image" \
         guix system image --image-type=efi-raw --system="$ARCH" -L modules "$SYSTEM")
     [[ -f "$DISK_IMAGE" ]] || die "System image not found: $DISK_IMAGE"
+    # The recovery, with the same Guix and modules: the image's kernel and
+    # initrd, so it builds no kernel.
+    if [[ "$OPT_RECOVERY" == true ]]; then
+        echo "==> Recovery (systems/recovery.scm)"
+        RECOVERY_ENTRY=$(guix_build_path guix build --system="$ARCH" -L modules \
+                             -f systems/recovery.scm)
+        [[ -f "$RECOVERY_ENTRY" ]] || die "recovery build failed"
+    fi
 fi
 
 # ── Extract root partition ────────────────────────────────────────────────────
@@ -358,6 +377,23 @@ echo "    root ($ROOT_FS): ${ROOT_MIB} MiB"
 if [[ "$ROOT_FS" == ext4 ]]; then
     ACTUAL=$(e2label "$ROOT" 2>/dev/null || true)
     [[ "$ACTUAL" == "guix" ]] || e2label "$ROOT" guix
+fi
+
+# ── Recovery, into a root built here ──────────────────────────────────────────
+# Guix's image leaves little room: 1 GiB more for what the recovery adds
+# (about 220 MB); the phone grows the root to the partition at first boot.
+if [[ -n "${RECOVERY_ENTRY:-}" ]]; then
+    echo "==> Adding the recovery to the root…"
+    truncate -s +1G "$ROOT"
+    quiet e2fsck -fy "$ROOT" >/dev/null || true
+    resize2fs -f "$ROOT" >/dev/null || die "resize2fs failed"
+    MNT="$TMPDIR/root-mnt"
+    mkdir -p "$MNT"
+    sudo "$(command -v mount)" -o loop "$ROOT" "$MNT"
+    sudo "$(command -v guix)" repl -- "$SCRIPT_DIR/pin-recovery.scm" "$MNT" "$RECOVERY_ENTRY" ||
+        { sudo "$(command -v umount)" "$MNT"; die "could not add the recovery"; }
+    sudo "$(command -v umount)" "$MNT"
+    ROOT_MIB=$(( $(wc -c < "$ROOT") / 1048576 ))
 fi
 
 # ── Boot files ────────────────────────────────────────────────────────────────
@@ -402,6 +438,32 @@ BOOT_DIR="$TMPDIR/boot-area"
 extract "$KERNEL_PATH" "$BOOT_DIR$(plain_path "$KERNEL_PATH")"
 extract "$INITRD_PATH" "$BOOT_DIR$(plain_path "$INITRD_PATH")"
 extract "$FDT_DIR/$DTB" "$BOOT_DIR$(plain_path "$FDT_DIR")/$DTB"
+
+# The recovery pinned in the root, if any: its entry (an extlinux.conf in the
+# store), its files.  A CI image links it; one built here, the build above.
+RECOVERY_CONF=""
+if [[ "$OPT_RECOVERY" == true ]]; then
+    if [[ -z "${RECOVERY_ENTRY:-}" && "$ROOT_FS" == btrfs ]]; then
+        RECOVERY_ENTRY=$(readlink "$MNT/var/lib/pro1x/recovery.conf" 2>/dev/null || true)
+    fi
+    if [[ -n "${RECOVERY_ENTRY:-}" ]]; then
+        # Its first entry, as device/boot/pro1x-boot-menu reads it.
+        RECOVERY_CONF=$(read_file "$RECOVERY_ENTRY" |
+            awk '/^[[:space:]]*LABEL[[:space:]]/ { e++ } e == 1' || true)
+    fi
+    if [[ -n "$RECOVERY_CONF" ]]; then
+        rfield() { echo "$RECOVERY_CONF" | awk -v f="$1" '$1 == f { print $2; exit }'; }
+        R_KERNEL=$(rfield KERNEL); R_INITRD=$(rfield INITRD); R_FDT=$(rfield FDTDIR)
+        [[ -n "$R_KERNEL" && -n "$R_INITRD" && -n "$R_FDT" ]] \
+            || die "the recovery's entry lacks KERNEL, INITRD or FDTDIR"
+        extract "$R_KERNEL" "$BOOT_DIR$(plain_path "$R_KERNEL")"
+        extract "$R_INITRD" "$BOOT_DIR$(plain_path "$R_INITRD")"
+        extract "$R_FDT/$DTB" "$BOOT_DIR$(plain_path "$R_FDT")/$DTB"
+        echo "    recovery: $RECOVERY_ENTRY"
+    else
+        echo "    no recovery in this image: the first scripts/deploy.sh pins it"
+    fi
+fi
 if [[ "$ROOT_FS" == btrfs ]]; then
     unmount_root
     trap cleanup EXIT
@@ -413,6 +475,23 @@ echo "$EXTLINUX_CONF" |
     > "$BOOT_DIR/boot/extlinux/extlinux.conf"
 if grep -Eq '^ *(KERNEL|INITRD|FDTDIR) +/gnu/store/' "$BOOT_DIR/boot/extlinux/extlinux.conf"; then
     die "extlinux.conf still points into the store, out of U-Boot's reach"
+fi
+# The Recovery line, as pro1x-boot-menu writes it (slot N+2 = 6 with U-Boot's
+# 4 previous generations, the serial gadget moved to N+7): U-Boot reads
+# menu.env before its menu.  The phone rewrites both at its first boot.
+if [[ -n "$RECOVERY_CONF" ]]; then
+    R_LABEL=$(echo "$RECOVERY_CONF" | head -n 1 | sed 's/^[[:space:]]*LABEL[[:space:]]*//')
+    {
+        echo "TIMEOUT 0"
+        echo "PROMPT 0"
+        echo "DEFAULT $R_LABEL"
+        echo "$RECOVERY_CONF" |
+            sed 's#\(KERNEL\|INITRD\|FDTDIR\) */gnu/store/#\1 /files/#; s#/lib/dtbs$#/dtbs#'
+    } > "$BOOT_DIR/boot/extlinux/recovery.conf"
+    {
+        echo "bootmenu_6=$(echo "$R_LABEL, pinned $(date +%F)" | tr -d =)=sysboot scsi 0#userdata any \${scriptaddr} /boot/extlinux/recovery.conf; pause"
+        echo "bootmenu_11=Enable serial console gadget=run serial_gadget"
+    } > "$BOOT_DIR/boot/extlinux/menu.env"
 fi
 
 echo "==> Creating plain boot ext4 (${BOOT_MIB} MiB)…"
