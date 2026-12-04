@@ -47,6 +47,7 @@
              (gnu packages telephony)      ; libcallaudio (callaudiod)
              (gnu packages version-control)
              (gnu packages vim)
+             (gnu packages rsync)
              (gnu packages messaging)
              (gnu packages gnuzilla)
              (gnu packages terminals)
@@ -1168,6 +1169,8 @@ Dracula palette, no kernel messages over the greeter.")
      bluez
      libqmi libqrtr-glib
      iw ntp usbutils vim git font-terminus
+     ;; rsync: copies to and from the phone (scp comes with openssh).
+     rsync
      ;; iperf3: the hotspot's speed tests (scripts/hotspot-ab-test.sh).
      iperf
      gsettings-desktop-schemas pro1x-gsettings-defaults
