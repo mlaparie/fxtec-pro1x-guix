@@ -1,0 +1,37 @@
+From 663cf66f92c2d4c99b9c2c4c79ce3538d37470ac Mon Sep 17 00:00:00 2001
+From: William McKinnon <contact@willmckinnon.com>
+Date: Mon, 7 Sep 2026 18:17:11 -0400
+Subject: [PATCH] fix: fullscreen containers make next workspace invisible
+
+Upstream SwayFX (MIT), github.com/wlrfx/swayfx commit 663cf66, in 0.6.1;
+issues #618 and #569.  With animation_duration_ms set, a workspace switch
+to or from a fullscreen window is not animated, and the workspace shown
+kept the alpha 0 of its last fade-out: its windows were arranged and
+reported visible but drawn fully transparent.  Taken as is for swayfx 0.6
+(fxtec-pro1x-guix, 2026-12-04).
+---
+ sway/desktop/transaction.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/sway/desktop/transaction.c b/sway/desktop/transaction.c
+index 3a37b40f6..f78528883 100644
+--- a/sway/desktop/transaction.c
++++ b/sway/desktop/transaction.c
+@@ -915,6 +915,17 @@ static void arrange_output(struct sway_output *output, int width, int height) {
+ 			add_animation(&new_active->animation_state.animation,
+ 				workspace_fade_update_callback, workspace_fade_complete_callback);
+ 		}
++	} else if (old_active && new_active && old_active != new_active
++			&& output->wlr_output->enabled) {
++		// Non-animated workspace switch: reset stale fade alpha so the new
++		// active workspace isn't left fully transparent.
++		finish_animation(&new_active->animation_state.animation);
++		new_active->animation_state.from_alpha = 1.0f;
++		new_active->animation_state.to_alpha = 1.0f;
++
++		finish_animation(&old_active->animation_state.animation);
++		old_active->animation_state.from_alpha = 1.0f;
++		old_active->animation_state.to_alpha = 0.0f;
+ 	}
+ 
+ 	for (int i = 0; i < output->current.workspaces->length; i++) {

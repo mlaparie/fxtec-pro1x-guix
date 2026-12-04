@@ -1416,7 +1416,9 @@ screen, for entering the password without a hardware keyboard.")
   (package-input-rewriting `((,json-c . ,json-c/pro1x)) #:deep? #f))
 
 ;; Ours: Super and a finger drag move floating windows, as with a mouse
-;; (the touch went to the app).
+;; (the touch went to the app).  Upstream's 0.6.1 fix: with animations on,
+;; the workspace shown after leaving or entering a fullscreen window stayed
+;; transparent (its windows not drawn until set fullscreen themselves).
 (define-public swayfx/pro1x
   (with-json-c/pro1x
    (package
@@ -1425,10 +1427,13 @@ screen, for entering the password without a hardware keyboard.")
       (origin
         (inherit (package-source swayfx))
         (patches
-         (cons (local-file
-                (repository-file "device/patches/swayfx-touch-floating-modifier.patch")
-                "swayfx-touch-floating-modifier.patch")
-               (origin-patches (package-source swayfx)))))))))
+         (cons* (local-file
+                 (repository-file "device/patches/swayfx-touch-floating-modifier.patch")
+                 "swayfx-touch-floating-modifier.patch")
+                (local-file
+                 (repository-file "device/patches/swayfx-fullscreen-workspace-alpha.patch")
+                 "swayfx-fullscreen-workspace-alpha.patch")
+                (origin-patches (package-source swayfx)))))))))
 (define-public sway/pro1x (with-json-c/pro1x sway))
 
 ;;; xdg-desktop-portal-wlr with one frame at a time on ext-image-copy-capture:
