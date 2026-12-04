@@ -151,6 +151,21 @@ jobs:
           sudo mkdir -p /var/guix/profiles/per-user/runner
           sudo chown runner:runner /var/guix/profiles/per-user/runner
 
+          # Fixed-output builders that fetch by themselves (tailscale's
+          # "go mod vendor") get their network from slirp4netns, whose DNS
+          # forwards to the host's /etc/resolv.conf.  On runner image
+          # 20261129 every lookup timed out (run 47370778450, twice; image
+          # 20261122 worked, run 46787596910).  The host file points at
+          # systemd-resolved's stub (127.0.0.53); give it the upstream
+          # servers instead.
+          ls -l /etc/resolv.conf; grep nameserver /etc/resolv.conf || true
+          if grep -q '^nameserver 127\.' /etc/resolv.conf &&
+             grep -q '^nameserver' /run/systemd/resolve/resolv.conf; then
+            grep -E '^(nameserver|search)' /run/systemd/resolve/resolv.conf > /tmp/resolv.conf
+            sudo rm -f /etc/resolv.conf && sudo cp /tmp/resolv.conf /etc/resolv.conf
+          fi
+          grep nameserver /etc/resolv.conf
+
       # ── This workflow's own build cache ──────────────────────────────────
       - name: Restore build cache
         uses: actions/cache/restore@v4
