@@ -13,7 +13,7 @@
        (name 'guix)
        (url "https://git.guix.gnu.org/guix.git")
        (branch "master")
-       (commit "8b96d76752be5bfe4ce87e32a53afa919d365fd0")
+       (commit "8c7f8761093b58a3615ea7ded089aa4aaa174ebf")
        (introduction
         (make-channel-introduction
          "9edb3f66fd807b096b48283debdcddccfea34bad"
@@ -23,7 +23,7 @@
        (name 'nonguix)
        (url "https://gitlab.com/nonguix/nonguix")
        (branch "master")
-       (commit "c241d19ff840dc75556f722b231760d119b6adea")
+       (commit "287587d47bad4463a3051d0226c2ca6959afecc9")
        (introduction
         (make-channel-introduction
          "897c1a470da759236cc11798f4e0a5f7d4d59fbc"
