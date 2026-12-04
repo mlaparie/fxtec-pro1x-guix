@@ -147,6 +147,9 @@ files root may log in with."
      ;; Boot slot marking (Qualcomm A/B)
      (service pro1x-boot-success-service-type)
 
+     ;; The previous boot's kernel log and crash dumps, to /var/log/pstore.
+     pro1x-pstore-service
+
      ;; Previous-generation extlinux entries for the U-Boot menu
      ;; N must match previous-generations in u-boot-pro1x.
      (service pro1x-boot-menu-service-type

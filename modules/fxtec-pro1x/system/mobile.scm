@@ -1029,8 +1029,10 @@ Dracula palette, no kernel messages over the greeter.")
                (permit-root-login 'prohibit-password)
                (authorized-keys (pro1x-root-authorized-keys root-ssh-keys))))
 
-     ;; /etc/guix/config.scm: the owner's starting configuration.
      pro1x-reload-bus-service
+     ;; The previous boot's kernel log and crash dumps, to /var/log/pstore.
+     pro1x-pstore-service
+     ;; /etc/guix/config.scm: the owner's starting configuration.
      (pro1x-user-config-service '(fxtec-pro1x system mobile)
                                 'pro1x-mobile-operating-system))
 

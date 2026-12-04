@@ -19,16 +19,19 @@
 
 (define-module (fxtec-pro1x system common)
   #:use-module (fxtec-pro1x services channels)
-  #:use-module (gnu packages linux)        ; procps
+  #:use-module (gnu packages linux)        ; procps, util-linux
   #:use-module (gnu packages glib)         ; dbus
+  #:use-module (gnu packages compression)  ; gzip
   #:use-module (gnu services)
+  #:use-module (gnu services shepherd)
   #:use-module (gnu system file-systems)
   #:use-module (guix gexp)
   #:export (pro1x-root-file-system
             pro1x-root-authorized-keys
             pro1x-root-key-skeletons
             pro1x-user-config-service
-            pro1x-reload-bus-service))
+            pro1x-reload-bus-service
+            pro1x-pstore-service))
 
 (define (pro1x-root-authorized-keys keys)
   "Return openssh authorized-keys entries letting root in with KEYS, a list
@@ -375,3 +378,105 @@ file in place at activation."
                 "--type=method_call" "--dest=org.freedesktop.DBus"
                 "/" "org.freedesktop.DBus.ReloadConfig")
        (system* #$(file-append procps "/bin/pkill") "-x" "polkitd"))))
+
+;;; pstore: the kernel keeps the previous boot's console log, and the log of
+;;; an oops or panic, in a RAM area that a warm reset keeps (ramoops, in the
+;;; device tree since pro1x-hibernate-debug.patch: 1 MiB of console, 128 KiB
+;;; dump records, no pmsg).  Nothing mounted /sys/fs/pstore, so those
+;;; records were never read.  At boot, mount it, copy what it holds to
+;;; /var/log/pstore/<n>-<time>/ (gzipped, root only), then erase the
+;;; records: that frees the dump slots and stops the next boot copying them
+;;; again.  <n> counts up; <time> is the newest record's time, UTC, or the
+;;; copy's time, or clock-unset while the clock is still at 1970 (no
+;;; battery-backed clock).  The ten newest copies are kept, about
+;;; 100-200 KiB each.  A power cut or a long power press loses the RAM,
+;;; and with it the records ("ramoops: error in header" at boot).
+;;; State: build-tested only; not yet deployed (2026-12-04).
+
+(define pro1x-pstore-copy
+  (program-file
+   "pro1x-pstore"
+   (with-imported-modules '((guix build utils))
+     #~(begin
+         (use-modules (guix build utils) (ice-9 ftw) (ice-9 rdelim)
+                      (srfi srfi-1))
+         (define pstore "/sys/fs/pstore")
+         (define logs "/var/log/pstore")
+         (define keep 10)
+
+         (define (mounted?)
+           (call-with-input-file "/proc/mounts"
+             (lambda (port)
+               (let loop ()
+                 (let ((line (read-line port)))
+                   (cond ((eof-object? line) #f)
+                         ((string-contains line " /sys/fs/pstore pstore ") #t)
+                         (else (loop))))))))
+
+         (define (entries dir)
+           (or (scandir dir (lambda (name) (not (member name '("." "..")))))
+               '()))
+
+         (define (number-of name)
+           (or (string->number (car (string-split name #\-))) 0))
+
+         (unless (mounted?)
+           (system* #$(file-append util-linux "/bin/mount") "-t" "pstore"
+                    "-o" "nosuid,nodev,noexec" "pstore" pstore))
+
+         (let ((records (entries pstore)))
+           (unless (null? records)
+             (let* ((newest (apply max
+                                   (map (lambda (name)
+                                          (stat:mtime
+                                           (stat (string-append pstore "/"
+                                                                name))))
+                                        records)))
+                    ;; 2020-01-01: before it, the clock was not set.
+                    (time (find (lambda (t) (> t 1577836800))
+                                (list newest (current-time))))
+                    ;; A sequence number orders the copies even when the
+                    ;; clock was not set.
+                    (target (format #f "~a/~4,'0d-~a" logs
+                                    (+ 1 (apply max 0 (map number-of
+                                                           (entries logs))))
+                                    (if time
+                                        (strftime "%Y%m%d-%H%M%S"
+                                                  (gmtime time))
+                                        "clock-unset"))))
+               (mkdir-p logs)
+               (chmod logs #o700)
+               (mkdir target)
+               (for-each
+                (lambda (name)
+                  (let ((from (string-append pstore "/" name))
+                        (to (string-append target "/" name)))
+                    (copy-file from to)
+                    (when (zero? (system* #$(file-append gzip "/bin/gzip")
+                                          "-9" to))
+                      (delete-file from))))
+                records)
+               (format #t "pro1x-pstore: ~a record(s) copied to ~a~%"
+                       (length records) target))))
+
+         ;; Copies from ten boots with records; the oldest go.
+         (let ((copies (sort (entries logs)
+                             (lambda (a b) (< (number-of a) (number-of b))))))
+           (when (> (length copies) keep)
+             (for-each (lambda (name)
+                         (delete-file-recursively
+                          (string-append logs "/" name)))
+                       (take copies (- (length copies) keep)))))))))
+
+(define pro1x-pstore-service
+  (simple-service
+   'pro1x-pstore shepherd-root-service-type
+   (list (shepherd-service
+          (provision '(pro1x-pstore))
+          (requirement '(file-systems))
+          (one-shot? #t)
+          (documentation "Mount /sys/fs/pstore and keep the previous boot's
+pstore records in /var/log/pstore.")
+          (start #~(lambda _
+                     (system* #$pro1x-pstore-copy)
+                     #t))))))

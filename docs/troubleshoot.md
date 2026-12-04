@@ -21,6 +21,7 @@ menu, then `sudo guix system roll-back` or fix the configuration.
 | system and daemons | `/var/log/messages`, `/var/log/*.log` (one per Pro¹x service) |
 | sessions | `/tmp/phosh-1000.log`, `/tmp/sway-1000.log`, `/tmp/sxmo-1000.log` |
 | kernel | `sudo dmesg` |
+| kernel, previous boot (after a freeze or a crash) | `sudo ls /var/log/pstore`: the last kernel messages and crash dumps before a warm reset, gzipped; a long power press or a power cut loses them |
 | modem | `mmcli -m 0`, `/var/log/ModemManager.log` |
 
 There is no journalctl: no systemd.
