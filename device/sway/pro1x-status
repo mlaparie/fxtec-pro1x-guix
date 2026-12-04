@@ -1,103 +1,251 @@
-#!/bin/sh
-# pro1x-status — small status texts and actions for the i3status-rust bar
+#!/usr/bin/env bash
+# pro1x-status — the i3status-rust bar's own blocks, and their click actions
 #
-#   pro1x-status temp            hottest CPU thermal zone, "44°C"
-#   pro1x-status mobile          "LTE 52%" (ModemManager), empty without modem
-#   pro1x-status bt (JSON)              "BT on" / "BT off" (rfkill)
+#   pro1x-status watch temp      hottest CPU thermal zone, "44°C"
+#   pro1x-status watch bright    backlight in percent, "60%"
+#   pro1x-status watch bt        JSON: the Bluetooth icon, coloured when on
+#   pro1x-status watch stream    JSON: STREAM while pro1x-stream sends the screen
+#   pro1x-status watch hotspot   JSON: the hotspot's name while it is on
+#   pro1x-status watch mobile    "4G 52%" (ModemManager), empty without modem
+#   pro1x-status temp|bright|bt|stream|hotspot|mobile   the same, once
 #   pro1x-status bt-toggle
-#   pro1x-status bright          backlight in percent, "60%"
+#   pro1x-status wake BLOCK      the block's loop refreshes now (after a click)
 #   pro1x-status bright-up|bright-down   by 10%
 #
-# Brightness reads the backlight's `brightness' file only: reading
-# actual_brightness wedges this panel's DSI link (AGENTS.md), and
-# i3status-rust's backlight block goes through a library whose reads were
-# not checked.  Temperatures come from the thermal zones directly (the
-# temperature block wants lm_sensors chips).
+# The bar runs each `watch' as a persistent custom block: one bash process
+# per block for the whole session, which prints a line only when its text
+# changes.  The loops start no process per refresh: files are read with
+# `read', the wait is a `read -t' on a FIFO (which a click writes to, for
+# an immediate refresh), and the mobile block follows ModemManager's
+# D-Bus signals instead of asking it.  Before (2026-12-04): a custom block
+# ran `sh -c' plus cat, cut, sed, ls, rfkill, grep, iw or mmcli on every
+# refresh, about 6 processes a second for the bar.
 #
-# State: written 2026-10-30, not yet run on the phone.
+# Brightness reads the backlight's `brightness' file only: reading
+# actual_brightness wedges this panel's DSI link (AGENTS.md).  Temperatures
+# come from the thermal zones directly (the temperature block wants
+# lm_sensors chips).
+#
+# State: the one-shot forms run on the phone since 2026-10-30; the watch
+# loops written 2026-12-04, see the commit for what was run on the phone.
 
-gen() {                         # ModemManager access technology -> 2G/3G/4G/5G
-    case "$1" in
-        gsm*|gprs|edge) echo 2G ;;
-        umts|hsdpa|hsupa|hspa|hspa-plus|1xrtt|evdo*) echo 3G ;;
-        lte*) echo 4G ;;
-        5gnr) echo 5G ;;
-        *) echo "$1" | tr 'a-z' 'A-Z' ;;
-    esac
+rt=${XDG_RUNTIME_DIR:-/tmp}
+
+gen() {                         # ModemManager access technologies (bits) -> 2G..5G
+    local t=$1
+    if   (( t & (1<<15) )); then g=5G
+    elif (( t & (1<<14 | 3<<16) )); then g=4G   # LTE, LTE-M, NB-IoT
+    elif (( t & (0x3fe0) )); then g=3G          # UMTS .. EVDO
+    elif (( t & (0x1e) )); then g=2G            # GSM .. EDGE
+    else g=""; fi
+}
+
+# --- one value each, into $out; no process started ------------------------
+
+zones=()
+temp() {
+    local z type t max=0
+    if (( ${#zones[@]} == 0 )); then
+        for z in /sys/class/thermal/thermal_zone*; do
+            read -r type 2>/dev/null < "$z/type" || continue
+            [[ $type == cpu* ]] && zones+=("$z/temp")
+        done
+    fi
+    for z in "${zones[@]}"; do
+        read -r t 2>/dev/null < "$z" || continue
+        (( t > max )) && max=$t
+    done
+    out="$((max / 1000))°C"
+}
+
+backlight() {                   # $bl: the first backlight, or empty
+    bl=""
+    for bl in /sys/class/backlight/*; do break; done
+    [[ -e $bl ]] || bl=""
+}
+
+bright() {
+    local max cur
+    backlight
+    out=""
+    [[ -n $bl ]] || return 0
+    read -r max < "$bl/max_brightness" && read -r cur < "$bl/brightness" &&
+        (( max > 0 )) && out="$((cur * 100 / max))%"
+}
+
+bt_on() {                       # true unless a Bluetooth rfkill is soft-blocked
+    local r type soft
+    for r in /sys/class/rfkill/rfkill*; do
+        read -r type 2>/dev/null < "$r/type" || continue
+        [[ $type == bluetooth ]] || continue
+        read -r soft 2>/dev/null < "$r/soft"
+        [[ $soft == 1 ]] && return 1
+    done
+    return 0
+}
+
+bt() {
+    # (Pango colours on the glyph picked a fallback font: a blob.)
+    if bt_on; then out='{"icon": "bluetooth", "text": "", "state": "Good"}'
+    else out='{"icon": "bluetooth", "text": "", "state": "Idle"}'; fi
+}
+
+alive() {                       # alive PIDFILE: its process runs
+    local pid
+    read -r pid 2>/dev/null < "$1" && [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null
+}
+
+stream() {
+    # Red while a viewer may also control the phone (the interactive
+    # streams, the browser one and wl-cast's), yellow while it only
+    # watches; PAUSED once tapped (pro1x-stream --pause); nothing otherwise.
+    local t kind _
+    if alive "$rt/pro1x-stream.pid"; then
+        t=STREAM; [[ -f $rt/pro1x-stream.paused ]] && t=PAUSED
+        kind=""; read -r kind _ 2>/dev/null < "$rt/pro1x-stream.kind"
+        case "$kind" in
+            interactive|wlcast-interactive) out="{\"text\": \"$t\", \"state\": \"Critical\"}" ;;
+            *) out="{\"text\": \"$t\", \"state\": \"Warning\"}" ;;
+        esac
+    # wl-cast, tried beside it: always interactive.
+    elif alive "$rt/wl-cast.pid"; then
+        out='{"text": "STREAM", "state": "Critical"}'
+    else
+        out='{"text": ""}'
+    fi
+}
+
+# The hotspot is a NetworkManager connection in shared mode, on wlan0 or
+# ap0 (pro1x-hotspot); NetworkManager runs a dnsmasq for it, whose PID
+# file is tested on each refresh (the path is NetworkManager's; not yet
+# seen with the hotspot on).  Only when it appears is iw asked for the
+# name, which is kept until it goes.
+hs_pid="" hs_name=""
+hotspot() {
+    local f info line
+    for f in /var/run/NetworkManager/dnsmasq-ap0.pid /var/run/NetworkManager/dnsmasq-wlan0.pid ""; do
+        [[ -z $f || -e $f ]] && break
+    done
+    if [[ -z $f ]]; then hs_pid="" hs_name=""; out='{"text": ""}'; return; fi
+    if [[ $f != "$hs_pid" ]]; then
+        hs_pid=$f hs_name=""
+        f=${f##*dnsmasq-}
+        info=$(iw dev "${f%.pid}" info 2>/dev/null)
+        while IFS= read -r line; do
+            line=${line#"${line%%[![:space:]]*}"}
+            [[ $line == "ssid "* ]] && hs_name=${line#ssid }
+        done <<< "$info"
+        hs_name=${hs_name//\\/\\\\}; hs_name=${hs_name//\"/\\\"}
+    fi
+    out="{\"text\": \"$hs_name\", \"state\": \"Good\"}"
+}
+
+# Mobile: one mmcli at the start and when ModemManager or its modem comes
+# or goes; the access technology and the signal from its PropertiesChanged
+# signals otherwise.
+mm_tech=0 mm_sig=""
+mm_query() {
+    local kv line v
+    mm_tech=0 mm_sig=""
+    kv=$(mmcli -m any --output-keyvalue 2>/dev/null) || return 0
+    while IFS= read -r line; do
+        v=${line#*: }
+        case "$line" in
+            modem.generic.access-technologies.value\[*)
+                case "$v" in
+                    gsm*|gprs|edge) (( mm_tech |= 2 )) ;;
+                    umts|hsdpa|hsupa|hspa|hspa-plus|1xrtt|evdo*) (( mm_tech |= 32 )) ;;
+                    lte*) (( mm_tech |= 1<<14 )) ;;
+                    5gnr) (( mm_tech |= 1<<15 )) ;;
+                esac ;;
+            modem.generic.signal-quality.value\ *) mm_sig=$v ;;
+        esac
+    done <<< "$kv"
+}
+
+mobile() {
+    gen "$mm_tech"
+    out=""
+    [[ -n $g ]] && out="$g ${mm_sig}%"
+}
+
+# --- loops ----------------------------------------------------------------
+
+wake() {                        # wake BLOCK: its loop refreshes now
+    local f="$rt/pro1x-status.$1.wake"
+    # Opened read-write, a FIFO never blocks, with or without its reader.
+    [[ -p $f ]] && { exec 3<>"$f" && echo >&3; exec 3>&-; } 2>/dev/null
+}
+
+loop() {                        # loop BLOCK SECONDS
+    local block=$1 every=$2 last=$'\1' fifo="$rt/pro1x-status.$1.wake" fd _
+    # mkfifo is the one process a loop starts, once.
+    [[ -p $fifo ]] || { rm -f "$fifo"; mkfifo -m 600 "$fifo"; } || exit 1
+    exec {fd}<>"$fifo"
+    while :; do
+        "$block"
+        [[ $out != "$last" ]] && { printf '%s\n' "$out" || exit 0; last=$out; }
+        read -r -t "$every" -u "$fd" _
+    done
+}
+
+mobile_loop() {
+    local last=$'\1' line want=""
+    show() { mobile; [[ $out != "$last" ]] && { printf '%s\n' "$out" || exit 0; last=$out; }; }
+    mm_query; show
+    # dbus-monitor ends only with the system bus; the block then shows an
+    # error until the bar restarts.
+    while IFS= read -r line; do
+        case "$line" in
+            *member=InterfacesAdded*|*member=InterfacesRemoved*|*member=NameOwnerChanged*)
+                mm_query; show; want="" ;;
+            *'string "SignalQuality"'*) want=sig ;;
+            *'string "AccessTechnologies"'*) want=tech ;;
+            *'uint32 '*)
+                case "$want" in
+                    sig) mm_sig=${line##*uint32 }; show ;;
+                    tech) mm_tech=${line##*uint32 }; show ;;
+                esac
+                want="" ;;
+            *'dict entry('*|*'string "'*) want="" ;;
+        esac
+    done < <(exec dbus-monitor --system \
+                  "type='signal',path_namespace='/org/freedesktop/ModemManager1',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'" \
+                  "type='signal',path='/org/freedesktop/ModemManager1',interface='org.freedesktop.DBus.ObjectManager'" \
+                  "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.ModemManager1'" \
+                  2>/dev/null)
 }
 
 case "${1:-}" in
-    temp)
-        # read, not cat: a process per file made this block cost 0.5 s of
-        # CPU every 2 s, a quarter of a core (pro1x-power, 2026-12-04).
-        max=0
-        for z in /sys/class/thermal/thermal_zone*; do
-            read -r type < "$z/type" 2>/dev/null || continue
-            case "$type" in
-                cpu*) read -r t < "$z/temp" 2>/dev/null || t=0
-                      [ "$t" -gt "$max" ] && max=$t ;;
-            esac
-        done
-        echo "$((max / 1000))°C" ;;
-    mobile)
-        kv=$(mmcli -m any --output-keyvalue 2>/dev/null) || exit 0
-        tech=$(printf '%s\n' "$kv" |
-                   sed -n 's/^modem.generic.access-technologies.value\[1\] *: //p')
-        sig=$(printf '%s\n' "$kv" |
-                  sed -n 's/^modem.generic.signal-quality.value *: //p')
-        [ -n "$tech" ] && [ "$tech" != -- ] &&
-            echo "$(gen "$tech") ${sig}%" ;;
-    stream)                     # JSON: STREAM while pro1x-stream sends the screen
-        # Red while a viewer may also control the phone (the interactive
-        # streams, the browser one and wl-cast's), yellow while it only
-        # watches; PAUSED once tapped (pro1x-stream --pause); nothing otherwise.
-        rt=${XDG_RUNTIME_DIR:-/tmp}
-        if [ -f "$rt/pro1x-stream.pid" ] && kill -0 "$(cat "$rt/pro1x-stream.pid")" 2>/dev/null; then
-            t=STREAM; [ -f "$rt/pro1x-stream.paused" ] && t=PAUSED
-            case "$(cut -d' ' -f1 "$rt/pro1x-stream.kind" 2>/dev/null)" in
-                interactive|wlcast-interactive) echo "{\"text\": \"$t\", \"state\": \"Critical\"}" ;;
-                *) echo "{\"text\": \"$t\", \"state\": \"Warning\"}" ;;
-            esac
-        # wl-cast, tried beside it: always interactive.
-        elif [ -f "$rt/wl-cast.pid" ] && kill -0 "$(cat "$rt/wl-cast.pid")" 2>/dev/null; then
-            echo '{"text": "STREAM", "state": "Critical"}'
-        else
-            echo '{"text": ""}'
-        fi ;;
-    hotspot)                    # JSON: its name, while wlan0 is an access point
-        info=$(iw dev wlan0 info 2>/dev/null)
-        case "$info" in
-            *"type AP"*)
-                jq -nc --arg t "$(printf '%s\n' "$info" |
-                                      sed -n 's/^[[:space:]]*ssid //p')" \
-                   '{text: $t, state: "Good"}' ;;
-            *) echo '{"text": ""}' ;;
+    watch)
+        case "${2:-}" in
+            temp) loop temp 5 ;;
+            bright) loop bright 2 ;;
+            bt) loop bt 2 ;;
+            stream) loop stream 2 ;;
+            hotspot) loop hotspot 5 ;;
+            mobile) mobile_loop ;;
+            *) echo "usage: pro1x-status watch temp|bright|bt|stream|hotspot|mobile" >&2
+               exit 2 ;;
         esac ;;
-    bt)                         # JSON: the bar's Bluetooth icon, coloured when on
-        # (Pango colours on the glyph picked a fallback font: a blob.)
-        if rfkill list bluetooth 2>/dev/null | grep -q "Soft blocked: yes"; then
-            echo '{"icon": "bluetooth", "text": "", "state": "Idle"}'
-        else
-            echo '{"icon": "bluetooth", "text": "", "state": "Good"}'
-        fi ;;
+    temp|bright|bt|stream|hotspot) "$1"; printf '%s\n' "$out" ;;
+    mobile) mm_query; mobile; [[ -n $out ]] && printf '%s\n' "$out" ;;
+    wake) wake "${2:-}" ;;
     bt-toggle)
-        if rfkill list bluetooth 2>/dev/null | grep -q "Soft blocked: yes"; then
-            rfkill unblock bluetooth
+        if bt_on; then rfkill block bluetooth; else rfkill unblock bluetooth; fi
+        wake bt ;;
+    bright-up|bright-down)
+        backlight
+        [[ -n $bl ]] || exit 0
+        read -r max < "$bl/max_brightness"; read -r cur < "$bl/brightness"
+        if [[ $1 == bright-up ]]; then
+            cur=$((cur + max / 10)); (( cur > max )) && cur=$max
         else
-            rfkill block bluetooth
-        fi ;;
-    bright|bright-up|bright-down)
-        bl=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
-        [ -n "$bl" ] || exit 0
-        max=$(cat "$bl/max_brightness"); cur=$(cat "$bl/brightness")
-        case "$1" in
-            bright-up)   cur=$((cur + max / 10)); [ "$cur" -gt "$max" ] && cur=$max
-                         echo "$cur" > "$bl/brightness" ;;
-            bright-down) cur=$((cur - max / 10)); [ "$cur" -lt 1 ] && cur=1
-                         echo "$cur" > "$bl/brightness" ;;
-        esac
-        echo "$((cur * 100 / max))%" ;;
+            cur=$((cur - max / 10)); (( cur < 1 )) && cur=1
+        fi
+        echo "$cur" > "$bl/brightness"
+        wake bright ;;
     *)
-        echo "usage: pro1x-status temp|mobile|bt|bt-toggle|bright|bright-up|bright-down" >&2
+        echo "usage: pro1x-status watch BLOCK | temp|bright|bt|stream|hotspot|mobile | bt-toggle | bright-up|bright-down" >&2
         exit 2 ;;
 esac

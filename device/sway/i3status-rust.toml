@@ -23,20 +23,24 @@ full = "{ $title.str(max_w:40) |}"
 short = "{ $title.str(max_w:10) |}"
 
 # Order (author, 2026-10-31): window, load, temperature, memory, storage,
-# Wi-Fi, mobile, volume, brightness, Bluetooth, battery, date.  Blocks
-# that read a file run every 1-2 s; the shell commands every 2 s;
-# ModemManager (mmcli, a D-Bus round trip) every 5 s; storage every 30 s.
+# Wi-Fi, mobile, volume, brightness, Bluetooth, battery, date.
+# Each update of any block redraws the whole bar (i3status-rs prints the
+# line, swaybar renders it, sway composites it), so blocks refresh no faster
+# than their value means something: every 5 s (the load average itself
+# changes every 5 s), the clock on the minute, storage every 30 s.  The
+# port's own blocks are persistent pro1x-status loops: no process per
+# refresh, and a line only when their text changes.
 
 [[block]]
 block = "load"
-interval = 1
+interval = 5
 format = " $icon $1m.eng(w:4) "
 
 [[block]]
 block = "custom"
 shell = "sh"   # not the login shell: fish took 1.6 s per run (2026-11-06)
-command = "pro1x-status temp"
-interval = 2
+command = "pro1x-status watch temp"
+persistent = true
 format = " $text "
 # Clicks open in quick actions' floating tool window (as on the author's PC).
 [[block.click]]
@@ -46,7 +50,7 @@ cmd = "pro1x-term --app-id=qs-tool -e watch sensors"
 [[block]]
 block = "memory"
 format = " $icon $mem_avail free "
-interval = 1
+interval = 5
 warning_mem = 80
 critical_mem = 95
 
@@ -68,7 +72,7 @@ device = "wlan0"
 # with no connection, or as a hotspot, which the block below shows.
 format = "{ $icon $signal_strength |}"
 format_alt = "{ $icon $ssid $ip |}"
-interval = 2
+interval = 5
 inactive_format = ""
 missing_format = ""
 
@@ -77,23 +81,22 @@ missing_format = ""
 [[block]]
 block = "custom"
 shell = "sh"
-command = "pro1x-status stream"
+command = "pro1x-status watch stream"
+persistent = true
 json = true
-interval = 2
 hide_when_empty = true
 format = " $text "
 [[block.click]]
 button = "left"
-cmd = "pro1x-stream --pause"
-update = true
+cmd = "pro1x-stream --pause; pro1x-status wake stream"
 
 # The hotspot, in green, while it is on.
 [[block]]
 block = "custom"
 shell = "sh"
-command = "pro1x-status hotspot"
+command = "pro1x-status watch hotspot"
+persistent = true
 json = true
-interval = 5
 hide_when_empty = true
 format = " \uf1eb $text "
 
@@ -101,8 +104,8 @@ format = " \uf1eb $text "
 [[block]]
 block = "custom"
 shell = "sh"   # not the login shell: fish took 1.6 s per run (2026-11-06)
-command = "pro1x-status mobile"
-interval = 5
+command = "pro1x-status watch mobile"
+persistent = true
 format = " \uf012 $text "
 hide_when_empty = true
 
@@ -120,36 +123,33 @@ action = "toggle_mute"
 [[block]]
 block = "custom"
 shell = "sh"   # not the login shell: fish took 1.6 s per run (2026-11-06)
-command = "pro1x-status bright"
-interval = 2
+command = "pro1x-status watch bright"
+persistent = true
 format = " ☀ $text "
 [[block.click]]
 button = "up"
 cmd = "pro1x-status bright-up"
-update = true
 [[block.click]]
 button = "down"
 cmd = "pro1x-status bright-down"
-update = true
 
 # Bluetooth icon, coloured when on (rfkill); left click toggles.
 [[block]]
 block = "custom"
 shell = "sh"   # not the login shell: fish took 1.6 s per run (2026-11-06)
-command = "pro1x-status bt"
+command = "pro1x-status watch bt"
+persistent = true
 json = true
-interval = 2
 format = " $icon "
 [[block.click]]
 button = "left"
 cmd = "pro1x-status bt-toggle"
-update = true
 
 [[block]]
 block = "battery"
 driver = "sysfs"
 device = "battery"
-interval = 2
+interval = 5
 format = " $icon $percentage "
 # The other states default to the icon alone; always show the percentage.
 full_format = " $icon $percentage "
@@ -163,7 +163,7 @@ critical = 15
 
 [[block]]
 block = "time"
-interval = 1
+interval = 60
 format = " $timestamp.datetime(f:'%a %d, %R') "
 # The author's reminders (~/.local/bin/remint).
 [[block.click]]
