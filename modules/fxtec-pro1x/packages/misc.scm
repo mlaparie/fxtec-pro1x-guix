@@ -1866,9 +1866,9 @@ keyboard, sensors and cell broadcast alerts.")
 ;;; fzf, with a patch for menus that open sub-menus through execute(): with
 ;;; FZF_SYNC_SCREENS set, the switch to the other screen and the next frame
 ;;; reach the terminal as one synchronized update, so no blank frame shows
-;;; between a menu and its sub-menu.  Unset, it is Guix's fzf.  Quick actions
-;;; and the tools in its window set it.  Same name, so that the inputs below
-;;; still find it as "fzf".
+;;; between a menu and its sub-menu.  Unset, it is Guix's fzf.  Quick actions,
+;;; the tools in its window, the launcher and the window switcher set it.
+;;; Same name, so that the inputs below still find it as "fzf".
 (define-public fzf/sync-screens
   (package
     (inherit fzf)
@@ -1903,7 +1903,7 @@ keyboard, sensors and cell broadcast alerts.")
         (list (local-file
                (repository-file "device/sway/sway-launcher-desktop-preview.patch"))))))
     (build-system copy-build-system)
-    (inputs (list bash coreutils fzf gawk sed util-linux))
+    (inputs (list bash coreutils fzf/sync-screens gawk sed util-linux))
     (arguments
      (list
       #:install-plan

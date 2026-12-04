@@ -24,11 +24,12 @@ rt="${XDG_RUNTIME_DIR:-/tmp}"
 asksock="$rt/pro1x-launcher-ask.sock"
 export TERMINAL_COMMAND="foot -e"
 
-# No blank frame between a list and its sub-list (author, 2026-11-03): the
-# terminal holds its drawing (synchronized output) from just before fzf
-# leaves the screen until the next list has drawn.
-sync_begin="execute-silent[printf '\\033[?2026h' >/dev/tty]"
-sync_end="execute-silent[(sleep 0.03; printf '\\033[?2026l' >/dev/tty) &]"
+# No blank frame between a list and its sub-list, nor on the way back
+# (author, 2026-11-03 and 2026-12-05): fzf/sync-screens keeps the terminal's
+# synchronized update open across fzf's screen switches, and each list draws
+# once its lines are all read (--sync); see sway-quick-actions.
+export FZF_SYNC_SCREENS=1
+case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
 
 # The interactive stream's own output (as in pro1x-switcher): started
 # from it, an app opens there, and a numbered workspace picked moves onto
@@ -66,19 +67,15 @@ workspaces() {                  # number TAB label: current, the others, back
 }
 
 while :; do
-    # The sequences by name: fzf's parsing of these options eats backslashes.
     if cmd=$(env PREVIEW_WINDOW=up:5:noborder \
-                 PRO1X_SYNC_ON="$(printf '\033[?2026h')" \
-                 PRO1X_SYNC_OFF="$(printf '\033[?2026l')" \
-                 FZF_DEFAULT_OPTS="--with-shell='sh -c' --layout=reverse-list --listen=$rt/pro1x-launcher.sock --bind='load:execute-silent[(sleep 0.03; printf %s \"\$PRO1X_SYNC_OFF\" >/dev/tty) &]' --bind='enter:execute-silent[printf %s \"\$PRO1X_SYNC_ON\" >/dev/tty]+accept'" \
+                 FZF_DEFAULT_OPTS="--with-shell='sh -c' --sync --layout=reverse-list --listen=$rt/pro1x-launcher.sock" \
                  GLYPH_PROMPT="apps > " sway-launcher-desktop) && [ -n "$cmd" ]; then
         pick=$(workspaces |
                    fzf --listen="$asksock" --delimiter='\t' --with-nth=2 \
                        --prompt="open on > " --layout=reverse-list --no-info \
                        --no-sort --cycle --margin=1,2 --color=16,gutter:-1 \
-                       --bind="load:$sync_end" \
-                       --bind="enter:$sync_begin+accept" \
-                       --bind="esc:$sync_begin+abort" |
+                       --bind="enter:accept" \
+                       --bind="esc:abort" |
                    cut -f1)
         rm -f "$asksock"
         case "$pick" in ""|back) continue ;; esac   # back to the apps

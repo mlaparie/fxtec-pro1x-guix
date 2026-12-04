@@ -83,11 +83,12 @@ if [ "${1:-}" = --go ]; then
     exit
 fi
 
-# No blank frame between a list and its sub-list (author, 2026-11-03): the
-# terminal holds its drawing (synchronized output) from just before fzf
-# leaves the screen until the next list has drawn.
-sync_begin="execute-silent[printf '\\033[?2026h' >/dev/tty]"
-sync_end="execute-silent[(sleep 0.03; printf '\\033[?2026l' >/dev/tty) &]"
+# No blank frame between a list and its sub-list, nor on the way back
+# (author, 2026-11-03 and 2026-12-05): fzf/sync-screens keeps the terminal's
+# synchronized update open across fzf's screen switches, and each list draws
+# once its lines are all read (--sync); see sway-quick-actions.
+export FZF_SYNC_SCREENS=1
+case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
 
 if [ "${1:-}" = --ask ]; then
     # pro1x-switcher --ask CON_ID: Back / Focus / Close window, for the
@@ -98,9 +99,9 @@ if [ "${1:-}" = --ask ]; then
         prompt=$1; shift
         printf '%s\n' "$@" |
             fzf --listen="$asksock" --prompt="$prompt > " --layout=reverse-list \
-                --bind="load:pos(2)+$sync_end" \
-                --bind="enter:$sync_begin+accept" \
-                --bind="esc:$sync_begin+abort" \
+                --bind="load:pos(2)" \
+                --bind="enter:accept" \
+                --bind="esc:abort" \
                 --no-info --cycle --margin=1,2 --color=16,gutter:-1
         rm -f "$asksock"
     }
@@ -173,7 +174,7 @@ hide='clear-query+first+execute-silent(swaymsg "[app_id=\"^windowswitcher$\"] mo
 # On a workspace line: switch to it; on a window: its question.
 act="case {1} in
        ws:*|sov) echo \"execute-silent($self --go {1})\" ;;
-       *) echo \"$sync_begin+execute($self --ask {1})+reload-sync($self --list)+$sync_end\" ;;
+       *) echo \"execute($self --ask {1})+reload-sync($self --list)\" ;;
      esac"
 "$self" --list |
     fzf --listen="$sock" --delimiter='\t' --with-nth=2,3 --no-sort --ansi \
