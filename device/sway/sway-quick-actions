@@ -526,6 +526,13 @@ choice_info() {                 # choice_info LIST CHOICE
                 "Off: no satellite search, no position." \
                 "" \
                 "Now: $(location_label "$(location_now)")." ;;
+        location:wifipos)
+            printf '%s\n' \
+                "While Android runs without a satellite fix, its position from the Wi-Fi networks around (GeoClue), to tens of metres." \
+                "" \
+                "Privacy: while on, the Wi-Fi networks seen (their hardware addresses and signal) are sent to BeaconDB (beacondb.net), once a minute, from this phone's address." \
+                "" \
+                "Off by default; nothing is sent while off, or while Location is off." ;;
         x86:*)
             printf '%s\n' \
                 "Which emulator runs x86 programs (32 and 64-bit), for the whole phone." \
@@ -780,7 +787,9 @@ choose() {
             cur=$(location_now)
             opts=$(printf 'always\ton (always)\non\ton (Waydroid running)\noff\toff\nsatellite\topen Satellite (turns location on)\n'
                    printf 'agps\tA-GPS: %s (satellite orbits fetched online: a fix in seconds)\n' \
-                          "$(cat "$statedir/agps" 2>/dev/null || echo on)") ;;
+                          "$(cat "$statedir/agps" 2>/dev/null || echo on)"
+                   printf 'wifipos\tWi-Fi positioning: %s\n' \
+                          "$(cat "$statedir/wifi-positioning" 2>/dev/null || echo off)") ;;
         rotation)
             # Keyboard-dependent too (author, 2026-11-02).
             title="rotation"
@@ -811,7 +820,7 @@ choose() {
         pvfocus='transform:case {1} in classic|wake) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
     elif [ "$line" = location ]; then
         pvcmd="$self --choice-info $line {1}"
-        pvfocus='transform:case {1} in on|always|off) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
+        pvfocus='transform:case {1} in on|always|off|wifipos) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
     elif [ "$line" = x86 ]; then
         pvcmd="$self --choice-info $line {1}"
         pvfocus='transform:[ {1} = back ] && echo hide-preview || echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview"'
@@ -891,6 +900,14 @@ choose() {
                 else
                     echo on > "$statedir/agps"
                     setsid pro1x-agps >/dev/null 2>&1 </dev/null &
+                fi
+                choose location
+            elif [ "$pick" = wifipos ]; then
+                if [ "$(cat "$statedir/wifi-positioning" 2>/dev/null)" = on ]; then
+                    echo off > "$statedir/wifi-positioning"
+                else
+                    mkdir -p "$statedir"
+                    echo on > "$statedir/wifi-positioning"
                 fi
                 choose location
             elif [ "$pick" = satellite ]; then

@@ -102,6 +102,13 @@ suspend, deep sleep, charging (it goes above the charge limit).
   (with or without Google Play), starts, freezes, resumes and stops Android,
   opens, installs and removes its apps, and switches between one window and
   a window per app.  config.scm's `autostart?` starts it at login.
+- Position for Android apps: the modem's GPS fix, through Android's test
+  providers; indoors the last fix, its accuracy widening with its age.
+  Quick actions' Location: on (always), on (Waydroid running), or off;
+  A-GPS orbits; "Wi-Fi positioning" (off by default) adds GeoClue's
+  position from the Wi-Fi networks around (BeaconDB) while there is no
+  fix, and sends those networks to BeaconDB while on.  Satellite shows the
+  sky and the fix.
 - Waydroid's menu also mutes Android's notifications (kept across
   reboots): none shows, wakes the screen or lights the LED.
 - Android, frozen when unused, resumes by itself on a trigger chosen in

@@ -263,6 +263,12 @@ symbol exported by MODULE, a list of symbols, returns."
   ;;                                  (\"Music\" . \"Music\") (\"Pictures\" . \"Pictures\")
   ;;                                  (\"Videos\" . \"Movies\") (\"/tmp\" . \"tmp\")))))
   ;;    Or (delete waydroid-service-type): no Waydroid.
+  ;;    (pro1x-geoclue-service-type        ; (fxtec-pro1x services geoclue)
+  ;;     config => (pro1x-geoclue-configuration
+  ;;                (inherit config)
+  ;;                Where the Wi-Fi networks seen are sent for a position, only while
+  ;;                quick actions' \"Wi-Fi positioning\" is on (off by default).
+  ;;                (url \"https://api.beacondb.net/v1/geolocate\")))
   ;;    (pro1x-modem-service-type
   ;;     config => (pro1x-modem-configuration
   ;;                (inherit config)

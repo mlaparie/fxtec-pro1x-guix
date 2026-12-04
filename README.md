@@ -42,7 +42,7 @@ Fingerprint reader               Working    unlocks the lock screen
 Android apps (Waydroid)          Working    with or without Google Play
 x86 programs (FEX, Hangover)     Partial    x86 Linux apps with an x86 root; Windows games via Hangover
 Suspend                          Working    calls and SMS wake it
-GPS                              Working    Satellite app; not yet passed to Android apps
+GPS                              Working    Satellite app and Android apps; Wi-Fi positioning optional
 Video encoding (Venus)           Working    hardware H.264 for screen streaming
 Video decoding (Venus)           Working    H.264, HEVC, VP9 in mpv and Showtime
 Screen streaming, casting        Working    browser (with touch and keys), Miracast, Chromecast, VLC

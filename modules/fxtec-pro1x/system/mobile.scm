@@ -87,6 +87,7 @@
              (fxtec-pro1x services modem)
              (fxtec-pro1x services sensors)
              (fxtec-pro1x services fingerprint)
+             (fxtec-pro1x services geoclue)
              (fxtec-pro1x services waydroid)
              ;; Add (fxtec-pro1x services usb-video), (fxtec-pro1x services
              ;; fex) or (fxtec-pro1x services hangover) with its service
@@ -715,6 +716,9 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
      ;; `sudo waydroid init' (add `-s GAPPS' for Google's apps); D-Bus starts
      ;; the container.
      (service waydroid-service-type)
+     ;; Wi-Fi positioning for Android while it has no GPS fix, when quick
+     ;; actions' "Wi-Fi positioning" is on (off by default).
+     (service pro1x-geoclue-service-type)
      (service pro1x-rootfs-resize-service-type)
      ;; Snapshots of /home with btrbk, on a btrfs root.
      (service pro1x-snapshots-service-type)
