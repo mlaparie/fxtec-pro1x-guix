@@ -38,6 +38,12 @@
 # (pro1x-mako) and pro1x-notify dismisses them unseen, so nothing wakes.
 # Auto-wake triggers: Wi-Fi networks, Bluetooth devices and the charger that resume
 # a frozen Android (pro1x-waydroid-wake, ~/.config/pro1x/waydroid-wake).
+# Android profiles: several Androids side by side (each its own image and
+# data), one active; the Profiles list switches, adds one from a known
+# image set (downloaded and checked in the background, progress shown) or
+# deletes one (asked twice, never the active one).  The first time, the
+# Android already there becomes the profile "Android 13" (its data moved,
+# not copied).  All of it is pro1x-waydroid-admin profile (root).
 # Freeze here holds Android frozen: the wake triggers leave it alone until
 # it is resumed (by Resume, Show, an app, or a restart; $rt's
 # pro1x-waydroid-hold).  Sleep also moves Android's memory to swap
@@ -46,7 +52,7 @@
 # first seconds.  Only Android's own sleep timer (Sleep when unused) leaves
 # it to the triggers.
 #
-# State: not yet run on the phone.
+# State: not yet run on the phone; profiles added 2026-12-04.
 
 case "${FZF_DEFAULT_OPTS:-}" in
     *--with-shell=*) ;;
@@ -131,6 +137,33 @@ if [ "${1:-}" = info ]; then
             printf '%s\n' "One window per app opened from Apps…, instead of one Android screen.  Changing it restarts Android." ;;
         idle)
             printf '%s\n' "Android freezes after its screen timeout while none of its apps is shown.  Changing it restarts Android." ;;
+        profiles)
+            printf '%s\n' \
+                "Several Androids side by side, each with its own image, apps and data; one runs at a time." \
+                "" \
+                "E.g. the usual Android 13, and an Android 11 for banking apps: on Android 11, Play Integrity's BASIC level is within reach, which they accept." \
+                "" \
+                "Switching stops Android and starts the other; nothing is lost either side." ;;
+        add)
+            printf '%s\n' \
+                "A new Android from one of the known image sets (about 1 GB each, downloaded and checked in the background)." \
+                "" \
+                "It starts empty: its own apps, accounts and settings." ;;
+        set:*)
+            sudo -n "$admin" profile known 2>/dev/null |
+                awk -F'\t' -v s="${2#set:}" '$1 == s { print $7 }' ;;
+        dl:*)
+            printf '%s\n' "A download in progress.  Enter: its progress; from there q leaves it running, c cancels it." ;;
+        back) ;;
+        *)                      # a profile's ID: its details
+            sudo -n "$admin" profile list 2>/dev/null |
+                awk -F'\t' -v i="${2:-}" '$1 == i {
+                    printf "%s\nAndroid %s, %s%s.\n\n", $2, $3,
+                           ($5 == "GAPPS" ? "with Google Play" : "without Google"),
+                           ($4 == "active" ? "; the Android in use" : "")
+                    if ($6 == "legacy") print "The Android that was here before profiles; it keeps updating its image."
+                    else if ($6 ~ /18\.1/) print "LineageOS 18.1, pinned (no image updates).  A certified Pixel 5 identity is set (Play Integrity BASIC).  No Bluetooth in Android with this image."
+                    else print "Pinned to its image set (no image updates)." }' ;;
     esac
     exit
 fi
@@ -167,7 +200,165 @@ menu() {                        # menu PROMPT: tab-separated lines on stdin
         --bind='focus:transform:[ -n "$(pro1x-waydroid info {1})" ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview' | cut -f1
 }
 
-gapps() { grep -q '^system_ota = .*GAPPS' /var/lib/waydroid/waydroid.cfg 2>/dev/null; }
+gapps() {
+    case "$(prof_active_field 5)" in
+        GAPPS) return 0 ;;
+        VANILLA) return 1 ;;
+    esac
+    grep -q '^system_ota = .*GAPPS' /var/lib/waydroid/waydroid.cfg 2>/dev/null
+}
+
+# ── Android profiles (pro1x-waydroid-admin profile) ─────────────────────
+prof() { sudo -n "$admin" profile "$@" 2>/dev/null; }
+prof_list() { prof list; }        # ID NAME ANDROID active|- TYPE SET
+prof_active_field() {           # the active profile's field N, or nothing
+    prof_list | awk -F'\t' -v n="$1" '$4 == "active" { print $n; exit }'
+}
+prof_pinned() { case "$(prof_active_field 6)" in ''|legacy) return 1 ;; *) return 0 ;; esac; }
+
+profiles_line() {
+    local st name n
+    st=$(prof status)
+    case "$st" in
+        none) return ;;
+        legacy) printf 'profiles\tAndroid profiles: one (not yet a profile)\n' ;;
+        *) name=$(prof_active_field 2); n=$(prof_list | grep -c .)
+           printf 'profiles\tAndroid profiles: %s%s\n' "${name:-?}" \
+                  "$([ "${n:-1}" -gt 1 ] && echo " (of $n)")" ;;
+    esac
+}
+
+# The known image sets being downloaded now: SET<TAB>STATE.
+prof_downloads() {
+    local d s
+    for d in /var/lib/waydroid-profiles/.downloads/*/state; do
+        [ -f "$d" ] || continue
+        s=${d%/state}; s=${s##*/}
+        printf '%s\t%s\n' "$s" "$(cat "$d")"
+    done
+}
+
+# The legacy Android becomes a profile; once, before the list opens.
+adopt_screen() {
+    clear_screen
+    printf '%s\n' \
+        "Android profiles let several Androids live side by side: each its own" \
+        "image and apps, one running at a time." \
+        "" \
+        "First, the Android already here becomes the profile \"Android 13\"." \
+        "Its apps and data are moved, not copied (a few seconds), after a" \
+        "safety copy that costs no space.  Android stops for this." \
+        ""
+    read -r -p "Type yes to continue: " ok
+    [ "$ok" = yes ] || return 1
+    clear_screen; echo "Stopping Android…"; stop
+    echo; sudo -n "$admin" profile adopt 2>&1 | tail -n 6
+    pause
+}
+
+profile_lines() {
+    printf 'back\t← back\n'
+    prof_list | awk -F'\t' '{ printf "%s\t%s %s (Android %s)\n", $1, ($4 == "active" ? "●" : " "), $2, $3 }'
+    prof_downloads | while IFS=$'\t' read -r set state; do
+        case "$state" in
+            "download system "*) printf 'dl:%s\t↓ %s: downloading the system image, %s%%\n' "$set" "$set" "${state##* }" ;;
+            "download vendor "*) printf 'dl:%s\t↓ %s: downloading the vendor image, %s%%\n' "$set" "$set" "${state##* }" ;;
+            verify|extract) printf 'dl:%s\t↓ %s: %sing…\n' "$set" "$set" "$state" ;;
+            "failed "*) printf 'dl:%s\t✗ %s: %s\n' "$set" "$set" "${state#failed }" ;;
+            "ready "*) ;;   # a profile now, listed above
+        esac
+    done
+    printf 'add\t+ Add an Android…\n'
+}
+
+# Progress of an add; q or Esc leaves it running in the background, c
+# cancels it.
+progress_screen() {             # progress_screen SET
+    local p k
+    while :; do
+        p=$(prof progress "$1")
+        clear_screen
+        case "$p" in
+            "download system "*) echo "Downloading the system image… ${p##* }%" ;;
+            "download vendor "*) echo "Downloading the vendor image… ${p##* }%" ;;
+            verify) echo "Checking the download (SHA-256)…" ;;
+            extract) echo "Extracting the images…" ;;
+            "ready "*) echo "Done: the profile is ready.  Switch to it from the list."; prof cancel "$1"; pause; return ;;
+            "failed "*) echo "Failed: ${p#failed }"; prof cancel "$1"; pause; return ;;
+            *) echo "No download of $1 is running."; pause; return ;;
+        esac
+        echo; echo "q: back (it goes on in the background)   c: cancel"
+        read -rsn1 -t 2 k || continue
+        case "$k" in
+            q|$'\e') return ;;
+            c) read -r -p "Cancel this download? Type yes: " ok
+               [ "$ok" = yes ] && { prof cancel "$1"; return; } ;;
+        esac
+    done
+}
+
+add_menu() {
+    local choice set
+    choice=$({ printf 'back\t← back\n'
+               prof known | awk -F'\t' '{ printf "set:%s\t%s (Android %s, %s, %d MB)%s\n", $1, $2, $3, ($4 == "GAPPS" ? "Google Play" : "no Google"), $5, ($6 > 0 ? "  (you have one)" : "") }'; } |
+                 menu "Add an Android")
+    case "$choice" in set:*) set=${choice#set:} ;; *) return ;; esac
+    clear_screen
+    if ! nmcli -t -f TYPE,STATE device 2>/dev/null | grep -qx 'wifi:connected'; then
+        echo "Not on Wi-Fi.  The images are about 1 GB: connect to Wi-Fi first,"
+        echo "or type yes to download them over mobile data."
+        read -r -p "> " ok; [ "$ok" = yes ] || return
+    fi
+    swaymsg exec "sudo -n $admin profile add '$set' >>'$log' 2>&1" >/dev/null
+    sleep 1
+    progress_screen "$set"
+}
+
+profile_actions() {             # profile_actions ID
+    local id=$1 row name active choice sz
+    row=$(prof_list | awk -F'\t' -v i="$id" '$1 == i')
+    [ -n "$row" ] || return
+    name=$(printf '%s' "$row" | cut -f2); active=$(printf '%s' "$row" | cut -f4)
+    if [ "$active" = active ]; then
+        choice=$(printf '%s\t%s\n' back "← back" | menu "$name: the Android in use")
+        return
+    fi
+    choice=$(printf '%s\t%s\n' back "← back" switch "Switch to $name" delete "Delete $name…" |
+                 menu "$name")
+    case "$choice" in
+        switch)
+            clear_screen; echo "Stopping Android…"; stop
+            clear_screen; echo "Switching to $name…"
+            echo "(the first switch to a new profile sets Waydroid up: a minute)"; echo
+            if sudo -n "$admin" profile switch "$id" 2>&1 | tail -n 8; then
+                rm -f "$props_cache"
+                echo; echo "Starting $name…"; sleep 1; start
+            else pause; fi ;;
+        delete)
+            clear_screen
+            set -- $(prof size "$id")
+            echo "Delete $name: its Android, its apps and their data ($(( ${1:-0} + ${2:-0} )) MB)?"
+            echo "This cannot be undone."
+            read -r -p "Type yes: " ok; [ "$ok" = yes ] || return
+            read -r -p "Type its name ($name) to confirm: " ok; [ "$ok" = "$name" ] || return
+            echo "Deleting…"; sudo -n "$admin" profile delete "$id" 2>&1 | tail -n 3
+            sleep 1 ;;
+    esac
+}
+
+profiles_menu() {
+    local choice
+    while :; do
+        if [ "$(prof status)" = legacy ]; then adopt_screen || return; continue; fi
+        choice=$(profile_lines | menu "Android profiles")
+        case "$choice" in
+            ""|back) return ;;
+            add) add_menu ;;
+            dl:*) progress_screen "${choice#dl:}" ;;
+            *) profile_actions "$choice" ;;
+        esac
+    done
+}
 
 hide_menu() { sway-quick-actions --hide; }
 
@@ -566,19 +757,21 @@ menu_lines() {
             printf '%s\t%s\n' \
                 back "← back" \
                 GAPPS "Download Android with Google Play (1 GB)" \
-                VANILLA "Download Android without Google (1 GB)" ;;
+                VANILLA "Download Android without Google (1 GB)"
+            profiles_line ;;
         off)
             printf '%s\t%s\n' \
                 back "← back" \
                 start "Start Android" \
-                show "Show Android" \
-                update "Update the Android image"
-            notif_line; limits_line ;;
+                show "Show Android"
+            prof_pinned || printf 'update\tUpdate the Android image\n'
+            notif_line; limits_line; profiles_line ;;
         "no session")
             printf '%s\t%s\n' \
                 back "← back" \
                 restart "Restart Android (session gone)" \
-                stop "Stop Android" ;;
+                stop "Stop Android"
+            profiles_line ;;
         frozen|suspended)
             printf '%s\t%s\n' \
                 back "← back" \
@@ -586,7 +779,7 @@ menu_lines() {
                 show "Show Android" \
                 sleep "Sleep ($(sleep_mb) MB to swap)" \
                 stop "Stop Android"
-            wake_line; classic_line; notif_line; limits_line ;;
+            wake_line; classic_line; notif_line; limits_line; profiles_line ;;
         running)
             printf 'back\t← back\n'
             printf 'show\tShow Android\n'
@@ -602,7 +795,8 @@ menu_lines() {
             notif_line
             limits_line
             gapps && printf 'google\tGoogle registration ID…\n'
-            printf 'update\tUpdate the Android image\n' ;;
+            prof_pinned || printf 'update\tUpdate the Android image\n'
+            profiles_line ;;
     esac
 }
 
@@ -626,6 +820,7 @@ while :; do
     if [ "$st" = "not set up" ]; then
         case "$choice" in
             GAPPS|VANILLA) download "$choice"; continue ;;
+            profiles) profiles_menu; continue ;;
             *) break ;;
         esac
     fi
@@ -646,6 +841,7 @@ while :; do
         wake) wake_menu ;;
         limits) limits_menu ;;
         google) google_id ;;
+        profiles) profiles_menu ;;
         update)
             clear_screen; echo "Updating the Android image.  Ctrl+C stops."; echo
             running && stop

@@ -13,6 +13,16 @@
 ;;; Without Waydroid: (delete waydroid-service-type) in config.scm's
 ;;; modify-services.  A downloaded image stays in /var/lib/waydroid.
 ;;;
+;;; Profiles (several Androids, one active; quick actions' Waydroid menu,
+;;; pro1x-waydroid-admin profile): /var/lib/waydroid and the user's
+;;; ~/.local/share/waydroid/data become symlinks to the active profile's
+;;; directories under /var/lib/waydroid-profiles/ID/work and
+;;; ~/.local/share/waydroid/profiles/ID/data.  Every service here reads
+;;; through those links; a switch stops and starts waydroid-share (its
+;;; storage view follows the data) and runs waydroid-props and waydroid-bt
+;;; again for the new profile (waydroid-bt sets itself up only on the
+;;; LineageOS 20 image it was made for).
+;;;
 ;;; Shared folders (pro1x-waydroid-share, at boot): Android's internal
 ;;; storage at storage-view (/mnt/waydroid), owned there by the user; and
 ;;; shared-folders, the phone's folders shown in Android's storage, both
@@ -268,6 +278,8 @@ storage-view and shared-folders.")
                    "# Written by waydroid-service-type (config.scm).\n"
                    "AUTOSTART="
                    (if (waydroid-autostart? config) "yes" "no") "\n"
+                   ;; pro1x-waydroid-admin's profiles: whose data.
+                   "USER_NAME=" (waydroid-user config) "\n"
                    ;; pro1x-waydroid-limits' defaults.
                    "MEMORY_LIMIT=" (or (waydroid-memory-limit config) "none") "\n"
                    "CPU_CORES=" (match (waydroid-cpu-cores config)

@@ -119,6 +119,16 @@ a downloaded Android image stays in `/var/lib/waydroid` until removed by
 hand.  Its settings (one window per app, sleep when unused) are Android's,
 in the Waydroid menu of quick actions.
 
+Android profiles (the Waydroid menu's "Android profiles"): once the first
+profile is made, `/var/lib/waydroid` and the user's
+`~/.local/share/waydroid/data` are symlinks to the active profile's
+directories, `/var/lib/waydroid-profiles/ID/work` and
+`~/.local/share/waydroid/profiles/ID/data`.  Deleting a profile from the
+menu removes both; the Android 11 profile's certified identity lives in
+its `work/overlay/system/build.prop`, `work/overlay/vendor/build.prop` and
+the `[properties]` of its `work/waydroid.cfg` (`pro1x-waydroid-admin`
+documents it).
+
 Wi-Fi positioning: `pro1x-geoclue-configuration` in `(fxtec-pro1x services geoclue)`.
 
 | field | default | |

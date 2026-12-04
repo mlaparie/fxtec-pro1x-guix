@@ -133,24 +133,29 @@ suspend, deep sleep, charging (it goes above the charge limit).
 - Bluetooth devices only heard, never paired (Android's scans heard 1600)
   are forgotten hourly once there are more than 200, so bluetoothctl and
   the device lists stay fast.
-- Banking apps and Play Integrity (experimental, not working; this entry
-  goes away if it stays so).  Play Integrity has three levels, BASIC,
-  DEVICE and STRONG.  Since May 2025, on Android 13 and later, Google
-  wants hardware-backed key attestation for all three (DEVICE: a locked
-  bootloader proven by it), so Waydroid's software keystore fails them
-  all and apps that require DEVICE refuse to log in.  Tried on
-  2026-11-27, nothing of it stays installed: official Magisk v31.1 set up
-  live the way its own AVD script does (no boot image), ReZygisk v1.0.0
-  (Magisk's built-in Zygisk refuses a kernel without SELinux), Play
-  Integrity Fork v19 with a current Pixel fingerprint from Google's pages,
-  Tricky Store OSS v3.1.0 with its default software keybox, no leaked
-  keybox.  Result: all three verdicts still fail, with and without PIF's
-  `spoofVendingSdk`.  Tricky Store cannot inject into keystore2 on this
-  kernel (no SELinux at all), and even working it would give DEVICE only
-  with an unrevoked OEM keybox, which gets revoked and which the port does
-  not ship.  Undo: all of it lived in Android's tmpfs and `/data/adb`,
-  both cleaned; a Waydroid restart clears the remaining spoofed
-  properties.  Details in TODO.org and `rag-notes/guix.json`.
+- Android profiles: several Androids side by side, each with its own image,
+  apps and data, one running at a time.  Waydroid's menu, "Android
+  profiles": switch (Android stops, the other starts; nothing is lost
+  either side), add one from a known image set (downloaded and checked
+  against the OTA server's SHA-256 in the background, progress shown), or
+  delete one (asked twice, never the one in use; its images and data go).
+  The first time, the Android already there becomes the profile "Android
+  13", its data moved, not copied.  Known sets: LineageOS 20 with Google
+  Play (the usual image; Bluetooth and GPS for Android apps work with it)
+  and LineageOS 18.1 (Android 11) with Google Play, pinned, with a
+  certified Pixel 5 identity.
+- Banking apps and Play Integrity (experimental).  Boursorama reads two
+  things from Play Integrity: a Play licence (the app installed by the
+  Play Store, under genuine Google Play services with a Google account;
+  microG cannot give it) and a device verdict, for which it accepts the
+  BASIC level.  On Android 13 and later, Google has required hardware key
+  attestation even for BASIC since May 2025, which a container cannot
+  give: the usual image fails all three levels, and the root and keybox
+  tools tried on 2026-11-27 (Magisk, ReZygisk, Play Integrity Fork,
+  Tricky Store OSS) did not change that (details in TODO.org and
+  `rag-notes/guix.json`).  On Android 11 BASIC needs only a certified
+  device identity, hence the Android 11 profile above.  Not yet verified
+  with the bank's app.
 - x86 and x86-64 Linux programs through FEX (experimental): with
   config.scm's `pro1x-fex-binfmt-service-type`, the kernel hands x86
   programs to FEX, so `./program` runs as if native.  Programs with

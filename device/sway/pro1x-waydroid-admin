@@ -3,7 +3,8 @@
 # a password in sudoers (system/mobile.scm).  Its arguments are checked here.
 #
 #   init VANILLA|GAPPS   download the Android image (about 1 GB)
-#   upgrade              update it
+#   upgrade              update it (refused for a profile made from a pinned
+#                        image set: it would fetch the newest LineageOS)
 #   android-id           the ID Google asks for to register the device
 #                        (Android must run, and Google Play opened once)
 #   reclaim              move a frozen Android's memory to swap (the
@@ -19,12 +20,459 @@
 #                        under /sdcard: a new, changed or deleted file of
 #                        a shared folder), or its whole storage
 #                        (pro1x-waydroid-mediascan)
+#   profile ...          several Androids side by side, one active; below
 #
-# State: not yet run on the phone.
+# Profiles.  A profile is one Android: its images (system, vendor), its
+# Waydroid state (waydroid.cfg, the overlay, the LXC config, the log) and
+# its data (apps, accounts).  Waydroid itself knows one place for each,
+# /var/lib/waydroid and ~/.local/share/waydroid/data, so each is a symlink
+# to the active profile's, replaced atomically (rename over the link) while
+# Android is stopped:
+#
+#   /var/lib/waydroid-profiles/ID/work/      what /var/lib/waydroid held
+#   /var/lib/waydroid-profiles/ID/profile.conf  NAME, SET, ANDROID, TYPE…
+#   ~/.local/share/waydroid/profiles/ID/data/  what ~/.local/share/waydroid/data held
+#   /var/lib/waydroid -> …/ID/work      ~/.local/share/waydroid/data -> profiles/ID/data
+#
+# The data stays in the home and the work in /var/lib because they are two
+# btrfs subvolumes here: a rename never crosses one, so a move is a rename,
+# the files never copied.  Shared folders (pro1x-waydroid-share) attach
+# inside whichever Android runs, and its storage view follows the data link
+# (waydroid-share is restarted around a switch).  Bluetooth and GPS
+# (pro1x-waydroid-bt) set themselves up only on the LineageOS 20 image they
+# were made for, so another profile simply has none.
+#
+#   profile status           none (no Waydroid yet), legacy (one Android, not
+#                            a profile yet) or the active profile's ID
+#   profile adopt            the legacy Android becomes the profile
+#                            "Android N" (N from its image), its data moved,
+#                            not copied, after a reflink copy of images and
+#                            data as a safety net (costs no space on btrfs)
+#   profile list             ID, NAME, ANDROID, active or -, TYPE, SET (tabs)
+#   profile known            the image sets this script knows: SET, NAME,
+#                            ANDROID, TYPE, MB to download, how many profiles
+#                            have it, a NOTE
+#   profile add SET          download the set (or verify a download already
+#                            there), check its SHA-256 against the OTA
+#                            server's, extract, make the profile; progress
+#                            in a state file; the menu runs it in the
+#                            background and reads `profile progress SET'
+#   profile progress SET     download system 43 | download vendor 12 |
+#                            verify | extract | ready ID | failed WHY | none
+#   profile cancel SET       stop that download and remove it
+#   profile switch ID        make ID the active profile (Android stopped);
+#                            a new profile is initialised on its first
+#                            switch (waydroid init from its images; with the
+#                            set's FINGERPRINT, a certified device identity)
+#   profile delete ID        remove ID's images, state and data (not the
+#                            active one)
+#   profile size ID          its images and data, in MB
+#
+# Certified identity (FINGERPRINT in a set, "redfin11"): Play Integrity's
+# BASIC verdict on Android 11 needs only a device identity Google certified,
+# while on Android 13 it needs hardware key attestation a container cannot
+# give.  The identity goes into the profile's overlay/system/build.prop and
+# overlay/vendor/build.prop (Waydroid overlays whole files over the image,
+# so the image's ro.build.* and ro.*.build.fingerprint give way) and into
+# [properties] of its waydroid.cfg (ro.product.waydroid.* become Android's
+# ro.product.*).  Pixel 5, Android 11, October 2021 (RQ3A.211001.001).
+# Undo by hand: delete those two files, remove the lines from waydroid.cfg,
+# `waydroid upgrade --offline'.
+#
+# State: profiles not yet run on the phone (2026-12-04).
 
 set -eu
 
 waydroid=/run/current-system/profile/bin/waydroid
+profiles=/var/lib/waydroid-profiles
+work_link=/var/lib/waydroid
+cg=/sys/fs/cgroup/lxc.payload.waydroid
+
+die() { echo "$*" >&2; exit 1; }
+log() { log "$*" 2>/dev/null || true; }
+
+# The user whose Waydroid it is (waydroid-service-type's user).
+USER_NAME=user
+AUTOSTART=no; . /etc/pro1x/waydroid.conf 2>/dev/null || true
+wd_user=${USER_NAME}
+home=$(awk -F: -v u="$wd_user" '$1 == u { print $6 }' /etc/passwd)
+[ -n "$home" ] || home=/home/$wd_user
+data_root=$home/.local/share/waydroid
+data_link=$data_root/data
+uid=$(id -u "$wd_user") gid=$(id -g "$wd_user")
+
+# ── Image sets ───────────────────────────────────────────────────────────
+# Waydroid's own images (ota.waydro.id lists them, SourceForge serves
+# them); SHA-256 and sizes are the OTA server's "id" and "size" fields.
+known_sets() { printf '%s\n' lineage-20-gapps lineage-18.1-gapps; }
+
+sf=https://sourceforge.net/projects/waydroid/files/images
+set_info() {                    # set_info SET: KEY=VALUE lines, or exit 2
+    case "$1" in
+        lineage-20-gapps) cat <<EOF
+NAME='Android 13'
+ANDROID=13
+TYPE=GAPPS
+FINGERPRINT=
+NOTE='LineageOS 20, Google Play.  The image quick actions downloads: Bluetooth and GPS for Android apps work with this one.'
+SYSTEM=lineage-20.0-20260927-GAPPS-waydroid_arm64-system.zip
+SYSTEM_URL=$sf/system/lineage/waydroid_arm64/lineage-20.0-20260927-GAPPS-waydroid_arm64-system.zip/download
+SYSTEM_SHA=a892171f65209078d44f4b85151143665d89ffecf0e6e1c189908937fca155e8
+SYSTEM_SIZE=1326476767
+VENDOR=lineage-20.0-20261022-MAINLINE-waydroid_arm64-vendor.zip
+VENDOR_URL=$sf/vendor/waydroid_arm64/lineage-20.0-20261022-MAINLINE-waydroid_arm64-vendor.zip/download
+VENDOR_SHA=89d5fb9a5c977adcc9fc7755483d3762c397b9c8579524f9d1df052b51c83fb3
+VENDOR_SIZE=147676229
+EOF
+            ;;
+        lineage-18.1-gapps) cat <<EOF
+NAME='Android 11'
+ANDROID=11
+TYPE=GAPPS
+FINGERPRINT=redfin11
+NOTE='LineageOS 18.1 (2025-06-28), Google Play, with a certified Pixel 5 identity: Play Integrity BASIC is possible here, which banking apps like Boursorama accept.  No Bluetooth in Android with this image.'
+SYSTEM=lineage-18.1-20250628-GAPPS-waydroid_arm64-system.zip
+SYSTEM_URL=$sf/system/lineage/waydroid_arm64/lineage-18.1-20250628-GAPPS-waydroid_arm64-system.zip/download
+SYSTEM_SHA=7bd5894ffe8a0c20fe6cfdf139d2b0da9ee462ece2b92ede58d67a31725bdc83
+SYSTEM_SIZE=884683409
+VENDOR=lineage-18.1-20250628-MAINLINE-waydroid_arm64-vendor.zip
+VENDOR_URL=$sf/vendor/waydroid_arm64/lineage-18.1-20250628-MAINLINE-waydroid_arm64-vendor.zip/download
+VENDOR_SHA=e3b81b0c7f86d316350081a5d43622dd5dc2f9e028f10a715422133853ba886c
+VENDOR_SIZE=133661506
+EOF
+            ;;
+        *) echo "unknown image set: $1" >&2; exit 2 ;;
+    esac
+}
+
+# ── Profiles: state ─────────────────────────────────────────────────────
+valid_id() { case "$1" in ''|*[!a-z0-9-]*|-*) return 1 ;; esac; }
+
+active_id() {                   # the active profile's ID, or nothing
+    local t
+    [ -L "$work_link" ] || return 1
+    t=$(readlink "$work_link")
+    case "$t" in "$profiles"/*/work) t=${t#"$profiles"/}; echo "${t%/work}" ;; *) return 1 ;; esac
+}
+
+status() {
+    if active_id; then :
+    elif [ -d "$work_link" ] && [ ! -L "$work_link" ]; then echo legacy
+    else echo none; fi
+}
+
+profile_conf() { cat "$profiles/$1/profile.conf" 2>/dev/null; }
+
+list() {
+    local d id a
+    a=$(active_id || true)
+    for d in "$profiles"/*/profile.conf; do
+        [ -f "$d" ] || continue
+        id=${d%/profile.conf}; id=${id##*/}
+        NAME= ANDROID= TYPE= SET=; eval "$(cat "$d")"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$NAME" "$ANDROID" \
+               "$([ "$id" = "$a" ] && echo active || echo -)" "$TYPE" "$SET"
+    done
+}
+
+known() {
+    local s have
+    for s in $(known_sets); do
+        eval "$(set_info "$s")"
+        have=$(grep -lx "SET=$s" "$profiles"/*/profile.conf 2>/dev/null | wc -l)
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$NAME" "$ANDROID" "$TYPE" \
+               $(( (SYSTEM_SIZE + VENDOR_SIZE) / 1048576 )) "$have" "$NOTE"
+    done
+}
+
+size() {
+    local w d
+    w=$(du -sm "$profiles/$1/work/images" 2>/dev/null | cut -f1)
+    d=$(du -sm "$data_root/profiles/$1/data" 2>/dev/null | cut -f1)
+    echo "${w:-0} ${d:-0}"
+}
+
+# Android must be down: no container, no rootfs mounted, no session.
+stopped() {
+    [ -d "$cg" ] && die "Android is running: stop it first"
+    grep -qE " $work_link(-profiles/[^/ ]+/work)?/rootfs " /proc/mounts &&
+        die "Android's root file system is still mounted"
+    pgrep -f 'waydroid[^ ]* session start' >/dev/null && die "a Waydroid session still runs"
+    return 0
+}
+
+# The container manager (D-Bus started, root) keeps the configuration it
+# read in memory: it goes, and comes back at the next start with the new
+# profile's.  Its own command line, never this script's.
+kill_manager() {
+    local p
+    for p in $(pgrep -f 'waydroid[^ ]* container start' || true); do kill "$p" 2>/dev/null || true; done
+}
+
+# The image's /system/build.prop, without mounting it.
+image_prop() { debugfs -R "cat /system/build.prop" "$1" 2>/dev/null; }
+prop_of() { printf '%s\n' "$2" | sed -n "s/^$1=//p" | head -n 1; }
+
+# Replace the link LINK with one to TARGET: a rename, atomic; refused if
+# LINK is a real directory.
+relink() {                      # relink LINK TARGET [OWNER]
+    [ -e "$1" ] && [ ! -L "$1" ] && die "$1 is not a link"
+    ln -sfn "$2" "$1.new"
+    [ -z "${3:-}" ] || chown -h "$3" "$1.new"
+    mv -T "$1.new" "$1"
+}
+
+unique_id() {                   # unique_id BASE
+    local id=$1 n=2
+    while [ -e "$profiles/$id" ] || [ -e "$data_root/profiles/$id" ]; do id=$1-$n; n=$((n + 1)); done
+    echo "$id"
+}
+
+write_conf() {                  # write_conf ID NAME SET ANDROID BUILD TYPE FINGERPRINT
+    {
+        echo "NAME='$2'"; echo "SET=$3"; echo "ANDROID=$4"; echo "BUILD=$5"
+        echo "TYPE=$6"; echo "FINGERPRINT=$7"; echo "CREATED=$(date +%F)"
+    } > "$profiles/$1/profile.conf"
+    chmod 644 "$profiles/$1/profile.conf"
+}
+
+# ── adopt ────────────────────────────────────────────────────────────────
+adopt() {
+    [ "$(status)" = legacy ] || die "nothing to adopt: $(status)"
+    stopped
+    [ -f "$work_link/images/system.img" ] || die "no image in $work_link"
+    [ -d "$data_link" ] && [ ! -L "$data_link" ] || die "$data_link is not a plain directory"
+    local prop rel build type id name stamp b1 b2 a1 a2
+    prop=$(image_prop "$work_link/images/system.img")
+    rel=$(prop_of ro.build.version.release "$prop"); rel=${rel:-$(prop_of ro.system.build.version.release "$prop")}
+    build=$(prop_of ro.build.id "$prop")
+    [ -n "$rel" ] || die "cannot read the image's Android version"
+    type=VANILLA; grep -q '^system_ota = .*GAPPS' "$work_link/waydroid.cfg" 2>/dev/null && type=GAPPS
+    id=$(unique_id "android-$rel"); name="Android $rel"
+    stamp=$(date +%Y%m%d-%H%M)
+    echo "Android $rel ($build, $type) becomes the profile '$name' ($id)."
+    kill_manager
+    herd stop waydroid-share >/dev/null 2>&1 || true
+    # Safety net: reflink copies (btrfs shares the blocks: instant, no space
+    # until something changes).  Images (re-downloadable) and data.
+    mkdir -p "$profiles/.backup-$stamp" "$data_root/.backup-$stamp"
+    echo "Safety copies (reflink) in $profiles/.backup-$stamp and $data_root/.backup-$stamp…"
+    cp -a --reflink=always "$work_link/images" "$profiles/.backup-$stamp/images"
+    cp -a --reflink=always "$data_link" "$data_root/.backup-$stamp/data"
+    chown "$uid:$gid" "$data_root/.backup-$stamp"
+    b1=$(du -s "$work_link" | cut -f1); b2=$(du -s "$data_link" | cut -f1)
+    # The moves: renames within a subvolume each.
+    mkdir -p "$profiles/$id" "$data_root/profiles/$id"
+    chown "$uid:$gid" "$data_root/profiles" "$data_root/profiles/$id"
+    mv -T "$work_link" "$profiles/$id/work"
+    ln -s "$profiles/$id/work" "$work_link"
+    mv -T "$data_link" "$data_root/profiles/$id/data"
+    ln -s "profiles/$id/data" "$data_link"; chown -h "$uid:$gid" "$data_link"
+    a1=$(du -s "$profiles/$id/work" | cut -f1); a2=$(du -s "$data_root/profiles/$id/data" | cut -f1)
+    [ "$a1" = "$b1" ] && [ "$a2" = "$b2" ] ||
+        echo "WARNING: sizes differ after the move: work $b1 -> $a1, data $b2 -> $a2 (KB)" >&2
+    write_conf "$id" "$name" legacy "$rel" "$build" "$type" ""
+    herd start waydroid-share >/dev/null 2>&1 || true
+    log "profile $id adopted from the legacy Waydroid (work $a1 KB, data $a2 KB)"
+    echo "Done: $id active, work $a1 KB, data $a2 KB, sizes unchanged."
+}
+
+# ── add ──────────────────────────────────────────────────────────────────
+dl_dir() { echo "$profiles/.downloads/$1"; }
+set_state() { echo "$*" > "$dl/state.new" && mv -f "$dl/state.new" "$dl/state"; }
+
+# fetch URL FILE SIZE WHAT: curl, resumed if a part is there; the state
+# carries the percent.
+fetch() {
+    local pid n
+    curl -4 -fsSL --retry 5 -C - -o "$2" "$1" &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        n=$(stat -c %s "$2" 2>/dev/null || echo 0)
+        set_state "download $4 $(( n * 100 / $3 ))"
+        sleep 2
+    done
+    wait "$pid"
+}
+
+check_zip() {                   # check_zip FILE SHA SIZE
+    [ "$(stat -c %s "$1" 2>/dev/null || echo 0)" = "$3" ] || return 1
+    [ "$(sha256sum "$1" | cut -d' ' -f1)" = "$2" ]
+}
+
+add() {
+    local set=$1 id
+    eval "$(set_info "$set")"
+    dl=$(dl_dir "$set")
+    [ -f "$dl/pid" ] && kill -0 "$(cat "$dl/pid")" 2>/dev/null && die "already downloading $set"
+    mkdir -p "$dl"; chmod 755 "$profiles" "$profiles/.downloads" "$dl"
+    echo $$ > "$dl/pid"
+    trap 'rm -f "$dl/pid"' EXIT
+    fail() { set_state "failed $*"; log "profile add $set failed: $*"; exit 1; }
+    # Each zip: already there and right, or fetched then checked.
+    check_zip "$dl/$SYSTEM" "$SYSTEM_SHA" "$SYSTEM_SIZE" || {
+        fetch "$SYSTEM_URL" "$dl/$SYSTEM" "$SYSTEM_SIZE" system || fail "download of the system image failed"
+        set_state verify
+        check_zip "$dl/$SYSTEM" "$SYSTEM_SHA" "$SYSTEM_SIZE" || { rm -f "$dl/$SYSTEM"; fail "the system image's checksum is wrong"; }
+    }
+    check_zip "$dl/$VENDOR" "$VENDOR_SHA" "$VENDOR_SIZE" || {
+        fetch "$VENDOR_URL" "$dl/$VENDOR" "$VENDOR_SIZE" vendor || fail "download of the vendor image failed"
+        set_state verify
+        check_zip "$dl/$VENDOR" "$VENDOR_SHA" "$VENDOR_SIZE" || { rm -f "$dl/$VENDOR"; fail "the vendor image's checksum is wrong"; }
+    }
+    set_state extract
+    id=$(unique_id "android-$ANDROID")
+    mkdir -p "$profiles/$id/work/images" || fail "cannot make $profiles/$id"
+    unzip -o -q "$dl/$SYSTEM" system.img -d "$profiles/$id/work/images" &&
+        unzip -o -q "$dl/$VENDOR" vendor.img -d "$profiles/$id/work/images" ||
+        { rm -rf "$profiles/$id"; fail "extraction failed"; }
+    chmod 644 "$profiles/$id/work/images/"*.img
+    local prop build
+    prop=$(image_prop "$profiles/$id/work/images/system.img")
+    build=$(prop_of ro.build.id "$prop")
+    mkdir -p "$data_root/profiles/$id/data"
+    chown "$uid:$gid" "$data_root/profiles" "$data_root/profiles/$id" "$data_root/profiles/$id/data"
+    chmod 771 "$data_root/profiles/$id/data"
+    write_conf "$id" "$NAME" "$set" "$ANDROID" "$build" "$TYPE" "$FINGERPRINT"
+    rm -f "$dl/$SYSTEM" "$dl/$VENDOR"
+    set_state "ready $id"
+    log "profile $id made from $set"
+}
+
+progress() {
+    dl=$(dl_dir "$1")
+    [ -f "$dl/state" ] || { echo none; return; }
+    cat "$dl/state"
+}
+
+cancel() {
+    dl=$(dl_dir "$1")
+    if [ -f "$dl/pid" ]; then
+        p=$(cat "$dl/pid")
+        pkill -P "$p" 2>/dev/null || true           # its curl
+        kill "$p" 2>/dev/null || true
+    fi
+    rm -rf "$dl"
+}
+
+# ── switch ───────────────────────────────────────────────────────────────
+# Pixel 5, Android 11, October 2021: the identity Google certified that
+# the profile presents.  Change here if Google retires it.
+certify_redfin11() {            # certify_redfin11 WORK
+    local work=$1 fp sys ven
+    fp='google/redfin/redfin:11/RQ3A.211001.001/7641976:user/release-keys'
+    # The image's build.prop files with their identity lines replaced.
+    rewrite() {                 # rewrite PART (system|vendor) IMAGE OUT
+        local part=$1
+        debugfs -R "cat /$part/build.prop" "$2" 2>/dev/null |
+            awk -v part="$part" -v fp="$fp" '
+                BEGIN {
+                    v["ro.build.id"] = "RQ3A.211001.001"
+                    v["ro.build.display.id"] = "RQ3A.211001.001"
+                    v["ro.build.version.incremental"] = "7641976"
+                    v["ro.build.type"] = "user"; v["ro.build.tags"] = "release-keys"
+                    v["ro.build.flavor"] = "redfin-user"
+                    v["ro.build.description"] = "redfin-user 11 RQ3A.211001.001 7641976 release-keys"
+                    v["ro.build.version.security_patch"] = "2021-10-05"
+                    v["ro.build.fingerprint"] = fp
+                    v["ro." part ".build.fingerprint"] = fp
+                    v["ro." part ".build.id"] = "RQ3A.211001.001"
+                    v["ro." part ".build.tags"] = "release-keys"
+                    v["ro." part ".build.type"] = "user"
+                    v["ro." part ".build.version.incremental"] = "7641976"
+                    v["ro." part ".build.version.security_patch"] = "2021-10-05"
+                    v["ro.product." part ".brand"] = "google"
+                    v["ro.product." part ".device"] = "redfin"
+                    v["ro.product." part ".manufacturer"] = "Google"
+                    v["ro.product." part ".model"] = "Pixel 5"
+                    v["ro.product." part ".name"] = "redfin"
+                }
+                /^[^#=]+=/ { k = $0; sub(/=.*/, "", k); if (k in v) { print k "=" v[k]; seen[k] = 1; next } }
+                { print }
+                END { for (k in v) if (!(k in seen)) print k "=" v[k] }' > "$3"
+    }
+    mkdir -p "$work/overlay/system" "$work/overlay/vendor"
+    rewrite system "$work/images/system.img" "$work/overlay/system/build.prop"
+    rewrite vendor "$work/images/vendor.img" "$work/overlay/vendor/build.prop"
+    chmod 644 "$work/overlay/system/build.prop" "$work/overlay/vendor/build.prop"
+    # Android's ro.product.* come from ro.product.waydroid.* here.
+    for kv in brand=google device=redfin manufacturer=Google "model=Pixel 5" name=redfin; do
+        set_cfg_prop "ro.product.waydroid.${kv%%=*}" "${kv#*=}"
+    done
+    set_cfg_prop ro.build.fingerprint "$fp"
+}
+
+# A line in [properties] of the active waydroid.cfg (waydroid prop set
+# wants a running session; this edits the file as pro1x-waydroid-props does).
+set_cfg_prop() {                # set_cfg_prop KEY VALUE
+    local cfg=$work_link/waydroid.cfg
+    awk -v k="$1" -v v="$2" '
+        /^\[/ { if (section == "[properties]" && !done) { print k " = " v; done = 1 }
+                section = $0; print; next }
+        section == "[properties]" && index($0, k " = ") == 1 { next }
+        section == "[properties]" && index($0, k "=") == 1 { next }
+        { print }
+        END { if (section == "[properties]" && !done) print k " = " v
+              else if (!done) { print "[properties]"; print k " = " v } }' "$cfg" > "$cfg.new" &&
+        mv -f "$cfg.new" "$cfg"
+}
+
+switch() {
+    local id=$1 cur work data
+    valid_id "$id" || die "bad profile ID"
+    [ -f "$profiles/$id/profile.conf" ] || die "no profile $id"
+    work=$profiles/$id/work; data=$data_root/profiles/$id/data
+    [ -f "$work/images/system.img" ] && [ -f "$work/images/vendor.img" ] || die "$id has no images"
+    [ -d "$data" ] || die "$id has no data directory"
+    cur=$(active_id) || die "no active profile (status: $(status)); adopt first"
+    [ -d "$profiles/$cur/work" ] || die "the active profile $cur is inconsistent"
+    [ "$(readlink "$data_link")" = "profiles/$cur/data" ] || die "the data link is not $cur's"
+    [ "$id" = "$cur" ] && { echo "$id is already active"; return 0; }
+    stopped
+    NAME= TYPE= FINGERPRINT=; eval "$(profile_conf "$id")"
+    kill_manager
+    herd stop waydroid-share >/dev/null 2>&1 || true
+    relink "$work_link" "$work"
+    if ! relink "$data_link" "profiles/$id/data" "$uid:$gid"; then
+        relink "$work_link" "$profiles/$cur/work"; die "could not switch the data link; back on $cur"
+    fi
+    if [ ! -f "$work/waydroid.cfg" ]; then
+        echo "First start of $id: initialising Waydroid from its images…"
+        # Images at Waydroid's "preinstalled" path: no download, no OTA
+        # channel (the profile keeps its image); then the real path.
+        mkdir -p /etc/waydroid-extra
+        ln -sfn "$work/images" /etc/waydroid-extra/images
+        if ! "$waydroid" init -f; then
+            rm -rf /etc/waydroid-extra
+            herd start waydroid-share >/dev/null 2>&1 || true
+            die "waydroid init failed; $id is active but not initialised (switch again to retry)"
+        fi
+        rm -rf /etc/waydroid-extra
+        sed -i "s|^images_path = .*|images_path = $work/images|" "$work/waydroid.cfg"
+        case "$FINGERPRINT" in redfin11) certify_redfin11 "$work" ;; esac
+        "$waydroid" upgrade --offline >/dev/null 2>&1 || true
+    fi
+    herd start waydroid-props >/dev/null 2>&1 || true
+    herd restart waydroid-bt >/dev/null 2>&1 || true
+    herd start waydroid-share >/dev/null 2>&1 || true
+    log "profile $id active (was $cur)"
+    echo "Now on $NAME ($id)."
+}
+
+# ── delete ───────────────────────────────────────────────────────────────
+delete() {
+    local id=$1
+    valid_id "$id" || die "bad profile ID"
+    [ -d "$profiles/$id" ] || die "no profile $id"
+    [ "$(active_id || true)" = "$id" ] && die "$id is the active profile"
+    rm -rf "$profiles/$id" "$data_root/profiles/$id"
+    log "profile $id deleted"
+}
+
+pinned() {                      # the active profile keeps its image set
+    local id; id=$(active_id) || return 1
+    SET=legacy; eval "$(profile_conf "$id")"; [ "$SET" != legacy ]
+}
 
 case "${1:-}" in
     init)
@@ -32,12 +480,13 @@ case "${1:-}" in
             VANILLA|GAPPS) exec "$waydroid" init -s "$2" ;;
             *) echo "init VANILLA or GAPPS" >&2; exit 2 ;;
         esac ;;
-    upgrade) exec "$waydroid" upgrade ;;
+    upgrade)
+        pinned && die "this profile keeps its image set; add a profile for a newer Android"
+        exec "$waydroid" upgrade ;;
     android-id)
         "$waydroid" shell -- sh -c "sqlite3 /data/data/com.google.android.gsf/databases/gservices.db \
             \"select value from main where name = 'android_id';\"" ;;
     reclaim)
-        cg=/sys/fs/cgroup/lxc.payload.waydroid
         [ "$(cat "$cg/cgroup.freeze")" = 1 ] || { echo "Android is not frozen" >&2; exit 1; }
         before=$(cat "$cg/memory.current")
         # It stops short (EAGAIN) when the rest cannot go; what went, went.
@@ -69,5 +518,19 @@ case "${1:-}" in
                      --method scan_file --arg "$2" ;;
             *) echo "media-scan /sdcard/PATH or all" >&2; exit 2 ;;
         esac ;;
-    *) echo "usage: pro1x-waydroid-admin init VANILLA|GAPPS, upgrade, android-id, reclaim, classic-scan or media-scan" >&2; exit 2 ;;
+    profile)
+        case "${2:-}" in
+            status) status ;;
+            adopt) adopt ;;
+            list) list ;;
+            known) known ;;
+            add) [ -n "${3:-}" ] || exit 2; add "$3" ;;
+            progress) [ -n "${3:-}" ] || exit 2; progress "$3" ;;
+            cancel) [ -n "${3:-}" ] || exit 2; set_info "$3" >/dev/null; cancel "$3" ;;
+            switch) [ -n "${3:-}" ] || exit 2; switch "$3" ;;
+            delete) [ -n "${3:-}" ] || exit 2; delete "$3" ;;
+            size) [ -n "${3:-}" ] || exit 2; valid_id "$3" || exit 2; size "$3" ;;
+            *) echo "profile status|adopt|list|known|add SET|progress SET|cancel SET|switch ID|delete ID|size ID" >&2; exit 2 ;;
+        esac ;;
+    *) echo "usage: pro1x-waydroid-admin init VANILLA|GAPPS, upgrade, android-id, reclaim, classic-scan, media-scan or profile …" >&2; exit 2 ;;
 esac

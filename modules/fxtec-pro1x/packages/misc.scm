@@ -1961,7 +1961,7 @@ window opened by a sway key binding.")
 ;;;   bin/pro1x-nfc-emulate              Type-4 NDEF tag emulation (experimental)
 ;;;   bin/pro1x-fingerprint              enrolled fingers: add, rename, remove
 ;;;   bin/pro1x-waydroid                 Android: start, freeze, stop, apps
-;;;   bin/pro1x-waydroid-admin           its root part: image, Google ID (sudoers)
+;;;   bin/pro1x-waydroid-admin           its root part: image, profiles, Google ID (sudoers)
 ;;;   bin/pro1x-waydroid-limits          Android's memory, cores, priority (sudoers)
 ;;;   bin/pro1x-blank-led                dim white LED while blank, not locked
 ;;;   bin/pro1x-camera                   open, focus or shoot Snapshot
@@ -1986,11 +1986,11 @@ window opened by a sway key binding.")
     (source (local-file (repository-file "device/sway") "pro1x-sway"
                         #:recursive? #t))
     (build-system copy-build-system)
-    (inputs (list bash certbot chafa coreutils curl evtest ffmpeg font-dejavu foot fzf gawk grep
+    (inputs (list bash certbot chafa coreutils curl e2fsprogs evtest ffmpeg font-dejavu foot fzf gawk grep
                   grim guile-3.0 imagemagick inotify-tools iw jq libnotify lisgd nftables procps
                   python python-evdev
                   mobile-broadband-provider-info qrencode sed slurp swayidle
-                  openssl tzdata wl-clipboard wl-mirror wtype
+                  openssl tzdata unzip wl-clipboard wl-mirror wtype
                   (list glib "bin")))
     (arguments
      (list
@@ -2113,6 +2113,18 @@ window opened by a sway key binding.")
                       ,(map (lambda (p)
                               (string-append (assoc-ref inputs p) "/bin"))
                             '("chafa" "curl" "imagemagick" "libnotify" "qrencode")))))
+                ;; Run by sudo, with a bare environment: Android profiles
+                ;; (curl for the images, unzip, debugfs to read an image's
+                ;; build.prop, pgrep).
+                (let ((wd-admin (string-append #$output "/bin/pro1x-waydroid-admin")))
+                  (chmod wd-admin #o755)
+                  (wrap-program wd-admin
+                    `("PATH" ":" prefix
+                      ,(append
+                        (map (lambda (p)
+                               (string-append (assoc-ref inputs p) "/bin"))
+                             '("coreutils" "curl" "gawk" "grep" "procps" "sed" "unzip"))
+                        (list (string-append (assoc-ref inputs "e2fsprogs") "/sbin"))))))
                 ;; Run by sudo, with a bare environment.
                 (let ((hotspot-admin
                        (string-append #$output "/bin/pro1x-hotspot-admin")))
