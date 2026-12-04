@@ -741,6 +741,22 @@
     "confidence": "confirmed (btmon on the device); cause unknown",
     "date": "2026-12-03",
     "source": "btmon -t captures on the phone; device/sway/pro1x-bt-autoconnect"
+   },
+   {
+    "title": "BlueZ with TemporaryTimeout = 0 keeps every device scans hear; bluetoothctl slows to tens of seconds",
+    "general": "TemporaryTimeout = 0 (kept so an unpaired LE device keeps its cached services) makes BlueZ keep every advertiser it hears until bluetoothd restarts. bluetoothctl loads all of them before each command, so scripts using it time out; read BlueZ by D-Bus (Properties.Get, about 20 ms) and remove unpaired, untrusted, disconnected devices periodically (Adapter1.RemoveDevice, which also deletes their cache file).",
+    "instance": "Pro¹x, BlueZ with Android's scans through waydroid-bt-host, 2026-12-04: 1635 devices in BlueZ, 3 of them paired; bluetoothctl devices 16 s (30 s seen on 2026-12-03). pro1x-bt-cleanup removed 1632 in 1 min 45 s; bluetoothctl devices then 0.08 s. Cache files 1425 to 686 (those of forgotten devices older than 7 days deleted).",
+    "confidence": "confirmed (on the device)",
+    "date": "2026-12-04",
+    "source": "device/sway/pro1x-bt-cleanup; system/mobile.scm bluetooth-configuration"
+   },
+   {
+    "title": "Gate classic Bluetooth pages on Wi-Fi traffic; one absent-device page costs 5.2 s",
+    "general": "An L2CAP echo to an absent classic device holds the shared 2.4 GHz radio for the full page timeout. Presence checks by paging should back off while the device stays absent and skip rounds while the Wi-Fi interfaces carry traffic (rx+tx byte counters over the check interval).",
+    "instance": "Pro¹x WCN3990, 2026-12-04: pro1x-waydroid-wake pages every 3, 6, then 10 min; with a 9 Mbit/s download on wlan0 the round logged 'paused: Wi-Fi busy (8 Mbit/s)' and no l2ping ran until 16 s after the download ended.",
+    "confidence": "confirmed (on the device)",
+    "date": "2026-12-04",
+    "source": "device/sway/pro1x-waydroid-wake"
    }
   ],
   "nfc": [
