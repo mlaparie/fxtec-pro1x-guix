@@ -16,7 +16,8 @@ modules/fxtec-pro1x/services/  Shepherd services: audio, boot, camera, channels,
 modules/fxtec-pro1x/system/  The systems: common, minimal, mobile
 modules/fxtec-pro1x/home.scm The default Guix Home environment (home.md)
 systems/minimal.scm          The recovery: console, SSH, Wi-Fi, repair tools (troubleshoot.md)
-systems/recovery.scm         Its U-Boot menu entry, pinned by scripts/deploy.sh
+systems/recovery.scm         Its U-Boot menu entry, pinned by scripts/deploy.sh and flash.sh
+systems/rescue.scm           RAM rescue image for fastboot boot (troubleshoot.md)
 systems/mobile.scm           Sway, Phosh and Sxmo sessions (greetd/tuigreet)
 deploy/pro1x.scm             guix deploy's machine (scripts/deploy.sh)
 device/                      Distro-independent: kernel patches + config, UCM2 profiles,
@@ -27,7 +28,8 @@ scripts/backup-stock.sh      Back up modem EFS and boot partitions before flashi
 scripts/backup-phone.sh      Save the phone's data to the PC before a reflash, restore it after
 scripts/flash.sh             Initial flash, always encrypted (LUKS2)
 scripts/mksparse.py          Sparse parts for fastboot (the flash's userdata)
-scripts/deploy.sh            Update the phone from the PC (guix deploy)
+scripts/deploy.sh            Update the phone from the PC (guix deploy), pin the recovery
+scripts/pin-recovery.scm     Pin the recovery in a root tree (CI's rootfs, flash.sh)
 scripts/check-private.sh     Refuse commits that look like they leak device identity
 scripts/gen-kernel-config.sh Regenerate device/kernel/config.aarch64
 scripts/debug/               On the phone: DAPM logger, greetd login client

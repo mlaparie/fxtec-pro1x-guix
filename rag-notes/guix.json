@@ -251,6 +251,14 @@
         "confidence": "handover",
         "date": "2026-11-17",
         "source": "bb37c7b"
+      },
+      {
+        "title": "A small initramfs from Guix packages: copy the programs' needed libraries, not their closures",
+        "general": "A store closure drags in whatever a package references: glibc's locales and static libraries, GCC's whole lib output, util-linux, file's magic database. For an initramfs, copy the programs and the shared libraries (guix build gremlin) file-needed/recursive resolves through RUNPATH, at their store file names; the dynamic linker is not in libc's RUNPATH, so take ld-linux-*.so.1 from libc's directory. Static variants (cryptsetup-static, btrfs-progs/static, e2fsck/static) need nothing. write-cpio-archive from (gnu build linux-initrd) needs guile-gcrypt as an extension and writes uid 0. flat-linux-module-directory (not exported from (gnu system linux-initrd)) gives a module and its dependencies.",
+        "instance": "modules/fxtec-pro1x/system/rescue.scm: 241 MiB uncompressed with populate-store, 30 MiB (12 MiB gzipped) by copying needed libraries; with the 16 MiB kernel the boot image is 28 MiB (boot partitions 96 MiB). Booted in QEMU virt with the port's kernel.",
+        "confidence": "confirmed (built, QEMU)",
+        "date": "2026-12-04",
+        "source": "modules/fxtec-pro1x/system/rescue.scm, cpio listing of the initramfs"
       }
     ],
     "ci": [
@@ -423,6 +431,14 @@
         "confidence": "confirmed (source read; built output)",
         "date": "2026-12-04",
         "source": "gnu/bootloader/extlinux.scm, gnu/system.scm (system-linux-image-file-name); modules/fxtec-pro1x/system/minimal.scm"
+      },
+      {
+        "title": "Store items in a root tree outside guix system init: copy them and register them in its database",
+        "general": "To add a second closure (here a recovery system) to a root file system tree that guix system init or an image made, copying the store items is not enough: the target's /var/guix/db must list them, or its guix gc treats them as garbage and nothing can root them. A guix repl script can copy each missing item (topologically-sorted, copy-store-item) and call register-valid-path with the source store's path-info (references, deriver, hash, nar size) on the target's database (store-database-file #:prefix ROOT #:state-directory ROOT/var/guix), skipping items valid-path-id already finds there. A symlink under ROOT/var/guix/gcroots then roots it.",
+        "instance": "scripts/pin-recovery.scm, run in CI after guix system init (rootfs.img) and by scripts/flash.sh on a root it builds; tested on a scratch tree (4 items, second run copies 0). On the phone, deploy.sh pins the same entry over SSH; the deploy from c21eea0 copied 55 items and the recovery shares the mobile system's kernel and initrd (plain area unchanged at 61 MB).",
+        "confidence": "confirmed (scratch tree, phone deploy); CI step not yet run",
+        "date": "2026-12-04",
+        "source": "scripts/pin-recovery.scm; guix/scripts/system.scm copy-closure"
       }
     ],
     "licensing": [

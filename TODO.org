@@ -942,9 +942,10 @@ the phone's /etc/passwd, shadow, group: saved before activation by its boot prog
 by =pro1x-recovery-accounts=.  Build-tested only: the recovery entry and system, the mobile
 system with the new boot menu script (kernel and initrd unchanged); the script run on a copy
 of the plain area on the PC.  Left, author present:
-1. deploy the mobile system from this commit (=scripts/deploy.sh=; the boot menu script
-   changes, not the kernel or initrd); the same deploy pins the recovery (about 220 MB to copy);
-2. check =/boot/boot/extlinux/menu.env= has the Recovery line at slot 6 and =recovery.conf=;
+1. DONE 2026-12-04: deployed from c21eea0 (generation 360; fallback 359), which pinned the
+   recovery (55 store items copied, =/var/lib/pro1x/recovery.conf= and its GC root);
+2. DONE: =menu.env= has the Recovery line at slot 6 and the serial gadget at 11,
+   =recovery.conf= is in the plain area (still 61 MB used), the generation lines unchanged;
 3. reboot, volume-down, pick Recovery; passphrase; SSH over USB and the tty1 login; =nmcli=;
    =herd status pro1x-recovery-accounts= (stopped, done) and =/etc/passwd= the full one;
 4. =guix system list-generations=, reboot to the current entry and check the mobile system

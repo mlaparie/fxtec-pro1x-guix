@@ -62,6 +62,11 @@ bash scripts/flash.sh --uboot u-boot-nodtb.bin --rootfs rootfs.img
 
 It asks for the passphrase in the same way.
 
+Either way the phone gets the **Recovery** entry in U-Boot's menu from the
+first boot (`--no-recovery` leaves it out), and keep a copy of
+`pro1x-rescue.img` (release file) for a phone that boots nothing at all:
+[troubleshoot.md](troubleshoot.md#truly-broken-phone).
+
 ## 4. First boot
 
 Type the passphrase when the screen asks.  The root file system grows to the partition (about 20 s, once), then
