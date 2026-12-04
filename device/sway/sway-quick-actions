@@ -519,13 +519,13 @@ choice_info() {                 # choice_info LIST CHOICE
         bluetooth:wake) pro1x-waydroid info wake ;;
         location:on|location:always|location:off)
             printf '%s\n' \
-                "On: the modem's satellite receiver runs while Android runs (and for Satellite), and Android apps get its fixes.  Indoors they keep the last position, its accuracy widening with its age." \
+                "On (always): the satellite receiver keeps searching, so a fix is taken whenever the sky allows (outdoors, by a window) and kept as the last position.  Costs battery: the receiver stays powered." \
                 "" \
-                "Always: the receiver searches all the time, Android running or not, so a fix is taken whenever the sky allows (by a window, outdoors) and kept for later.  Costs battery: the receiver stays powered." \
+                "On (Waydroid running): the receiver searches only while Waydroid runs or Satellite is open." \
                 "" \
-                "Off: no satellites, no position for Android." \
+                "Off: no satellite search, no position." \
                 "" \
-                "Now: $(location_now)." ;;
+                "Now: $(location_label "$(location_now)")." ;;
         x86:*)
             printf '%s\n' \
                 "Which emulator runs x86 programs (32 and 64-bit), for the whole phone." \
@@ -778,7 +778,7 @@ choose() {
             # (author, 2026-11-19).
             title=location
             cur=$(location_now)
-            opts=$(printf 'on\ton\nalways\talways (satellites searched all the time)\noff\toff\nsatellite\topen Satellite (turns location on)\n'
+            opts=$(printf 'always\ton (always)\non\ton (Waydroid running)\noff\toff\nsatellite\topen Satellite (turns location on)\n'
                    printf 'agps\tA-GPS: %s (satellite orbits fetched online: a fix in seconds)\n' \
                           "$(cat "$statedir/agps" 2>/dev/null || echo on)") ;;
         rotation)
@@ -897,7 +897,7 @@ choose() {
                 [ "$(location_now)" != off ] || toggle_to location on
                 qs_hide
                 swaymsg exec "pro1x-open satellite" >/dev/null
-            else confirm location "$(dim "$pick")" toggle_to location "$pick"; fi ;;
+            else confirm location "$(dim "$(location_label "$pick")")" toggle_to location "$pick"; fi ;;
         rotation) confirm rotation "$pick" rotation_to "$pick" ;;
         wifi|bluetooth)
             if [ "$pick" = powersave ]; then
@@ -1215,6 +1215,14 @@ onoff() { [ "$1" = enabled ] || [ "$1" = on ] && echo on || echo off; }
 # Location: the phone's GPS for its apps and Android's (pro1x-waydroid-bt
 # reads this file); off turns the modem's GPS off now.  On by default.
 location_now() { cat "$statedir/location" 2>/dev/null || echo on; }
+# The stored mode (always, on, off) as the menu names it.
+location_label() {
+    case "$1" in
+        always) echo "on (always)" ;;
+        on) echo "on (Waydroid running)" ;;
+        *) echo "$1" ;;
+    esac
+}
 # NFC through rfkill, as Bluetooth; "none" while the kernel shows no NFC
 # device (the device tree does not describe the chip yet, 2026-11-18).
 nfc_now() {
@@ -1430,7 +1438,7 @@ line_value() {                  # line_value KEY
               f=$(mobile_flash) && m="→ $f"
               printf '%s' "$m" ;;
         airplane) dim "$(airplane_now)" ;;
-        location) dim "$(location_now)" ;;
+        location) dim "$(location_label "$(location_now)")" ;;
         nfc) dim "$(nfc_now)" ;;
         rotation) rotation_mode ;;
         orient) o=$(orientation)
@@ -1607,7 +1615,7 @@ lines() {
         "hotspot     Hotspot                    $(h=$(hotspot_ssid); if [ -n "$h" ]; then printf '%s · %s' "$(dim on)" "$h"; else dim off; fi)" \
         "wwan        Mobile data                $mobile" \
         "airplane    Airplane mode              $(dim "$plane")" \
-        "location    Location                   $(dim "$(location_now)")" \
+        "location    Location                   $(dim "$(location_label "$(location_now)")")" \
         "nfc         NFC                        $(dim "$(nfc_now)")" \
         "rotation    Auto-rotation mode         $(rotation_mode)" \
         "orient      Orientation                $orient_shown" \
