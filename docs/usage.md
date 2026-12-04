@@ -114,8 +114,9 @@ of the power key is its Enter, a long one closes it.  In quick actions:
 
 - Enter toggles a line (Wi-Fi, Bluetooth, torch…) or opens its choices
   (mobile data, operator, CPU mode, charge limit, keyboard layout…);
-- Right and Left step brightness and volume, Right opens the Wi-Fi and
-  Bluetooth tools; Left on another line closes quick actions;
+- Right and Left step brightness and volume, and turn airplane mode,
+  caffeine, torch and the on-screen keyboard on and off; Right opens the
+  Wi-Fi and Bluetooth tools; Left on another line closes quick actions;
 - the Notifications line opens them, with the text beside (landscape) or
   below (portrait); Del dismisses one;
 - the GPU monitor line opens nvtop (GPU load, clock, GPU time per app),

@@ -2099,6 +2099,15 @@ case "${1:-}" in
     # about 60 ms each only to start (author, 2026-11-06: sluggish).
     --step-cached) step "$2" "$3" >/dev/null 2>&1; cached_lines; exit ;;
     --act) act "$2" >/dev/null 2>&1; exit ;;
+    # Right turns an on/off line on, Left turns it off; nothing when it
+    # already is (a Left after Enter undid airplane mode, 2026-12-04).
+    --act-to)
+        case "$(shown_value "$2")" in
+            on*|always*|shown*) cur=on ;;
+            *) cur=off ;;
+        esac
+        [ "$cur" = "$3" ] || act "$2" >/dev/null 2>&1
+        exit ;;
     # The power menu, from the last line: in this window, as Wi-Fi's
     # networks (author, 2026-11-20; only the long power press has its own
     # window).  After an action quick actions hides; Cancel comes back.
@@ -2213,7 +2222,7 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
                 esac" \
         --bind="right:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} +)\" ;;
-                  caffeine|torch|airplane|osk) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
+                  caffeine|torch|airplane|osk) echo \"execute-silent($self --act-to {1} on)+reload($self --cached)\" ;;
                   hotspot|timezone|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
                   wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
                   sim) echo \"$sync_begin+execute($self --choose sim)+reload($self --lines)+$sync_end\" ;;
@@ -2225,7 +2234,7 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
         --bind="ctrl-e:$sync_begin+execute($self --edit)+reload($self --cached)+$sync_end" \
         --bind="left:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} -)\" ;;
-                  caffeine|torch|airplane|osk|nfc) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
+                  caffeine|torch|airplane|osk|nfc) echo \"execute-silent($self --act-to {1} off)+reload($self --cached)\" ;;
                   *) echo \"execute-silent($self --hide)\" ;;
                 esac" \
         --bind="f1:transform:case {1} in
