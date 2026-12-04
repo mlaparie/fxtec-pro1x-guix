@@ -335,6 +335,20 @@ jobs:
             echo "WARNING: no kernel output to export"; tail -30 /tmp/kernel.log
           fi
 
+      # ── RAM rescue image ──────────────────────────────────────────────────
+      # pro1x-rescue.img, for `fastboot boot' on a phone that no longer
+      # boots (docs/troubleshoot.md): the kernel built above and a small
+      # initramfs.  No deploy key here: root's SSH password is 123456.
+      - name: Build the rescue image
+        if: always()
+        continue-on-error: true
+        run: |
+          TM="guix time-machine --disable-authentication -C channels-ci.scm --"
+          IMG=$($TM build --no-grafts -L modules -f systems/rescue.scm | tail -1)
+          cp "$IMG" pro1x-rescue.img
+          chmod 644 pro1x-rescue.img
+          ls -l pro1x-rescue.img
+
       # ── Build U-Boot ──────────────────────────────────────────────────────
       # After the image step: the first guix time-machine of a job builds
       # its own guix, and that has failed grafting glib-2.86.5 in this step
@@ -409,6 +423,14 @@ jobs:
           path: kernel-export/
           retention-days: 30
 
+      - name: Upload rescue image
+        if: hashFiles('pro1x-rescue.img') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: rescue-pro1x
+          path: pro1x-rescue.img
+          retention-days: 30
+
       - name: Upload rootfs
         uses: actions/upload-artifact@v4
         with:
@@ -428,6 +450,7 @@ jobs:
           split -b 1900M -d -a 1 rootfs.img.zst rootfs.img.zst.part
           rm rootfs.img.zst
           sha256sum rootfs.img.zst.part* > SHA256SUMS
+          [ ! -f pro1x-rescue.img ] || sha256sum pro1x-rescue.img >> SHA256SUMS
           ls -l rootfs.img.zst.part*
       - name: Create release
         if: startsWith(github.ref, 'refs/tags/')
@@ -438,4 +461,5 @@ jobs:
             u-boot-nodtb.bin
             sm6115-fxtec-pro1x.dtb
             rootfs.img.zst.part*
+            pro1x-rescue.img
             SHA256SUMS

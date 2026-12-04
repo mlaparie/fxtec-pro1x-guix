@@ -955,6 +955,18 @@ CI pins the recovery in rootfs.img (=scripts/pin-recovery.scm= after =guix syste
 and a =menu.env= with the Recovery line (slot 6) in the plain area.  Tested: the pin script
 on a scratch tree, the plain-area part on the PC store's recovery entry; not the CI step, not
 a flash.  Left: a CI run (rootfs has =/var/lib/pro1x/recovery.conf=), the next reflash.
+*** WAIT [#B] RAM rescue image: boot it once with the author (2026-12-04)
+=systems/rescue.scm= ((fxtec-pro1x system rescue)): an Android boot image, 28 MiB (kernel
+16 MiB gzipped with the DTB appended, initramfs 12 MiB; boot partitions are 96 MiB), for
+=fastboot boot= from the stock fastboot screen: BusyBox init, shell on tty1, USB gadget
+172.16.42.1 with udhcpd, Dropbear (deploy key when built on the PC, password 123456 in CI's
+image), =pro1x-unlock=, cryptsetup, btrfs, e2fsprogs, rsync.  CI builds it (artifact
+=rescue-pro1x=, release asset).  Tested in QEMU virt with the port's kernel: init, SSH,
+unlock + btrfs mount of a disk laid out as flash.sh's.  Untested on the phone: ABL booting
+Linux directly (header v0, Image.gz-dtb as for U-Boot; the DTB has qcom,msm-id, no board-id),
+the panel console, the keyboard, the gadget.  fastboot's RAM limit not checked (no fastboot
+from the agent).  Left, author: =fastboot boot pro1x-rescue.img=, then the tty1 shell, =ssh
+root@172.16.42.1=, =pro1x-unlock=, =reboot -f=.
 *** TODO [#C] Bootcount fallback
 2026-12-04, author: maybe not needed while U-Boot shows at boot; it matters only for kernel
 deploys while the author is away.  The pinned entry is the recovery item above.
