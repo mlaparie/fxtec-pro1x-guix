@@ -31,6 +31,7 @@
   #:use-module ((gnu packages file-systems) #:select (bindfs))
   #:use-module ((gnu packages gawk) #:select (gawk))
   #:use-module (gnu packages linux)         ; util-linux, fuse, procps
+  #:use-module ((gnu packages gnome) #:select (geoclue)) ; its demo agent
   #:use-module ((gnu packages admin) #:select (inetutils)) ; logger
   #:use-module (gnu services)
   #:use-module (gnu services dbus)
@@ -180,7 +181,11 @@ memory-limit, cpu-cores, cpu-priority.")
                                #$(file-append glibc "/bin") ":"   ; getent
                                #$e2fsprogs "/sbin:" #$inetutils "/bin:"
                                #$(file-append modem-manager-1.24 "/bin") ":"
+                               ;; waydroid-geoclue-fix
+                               #$(file-append waydroid-host-stack "/bin") ":"
                                "/run/current-system/profile/bin"))
+        (setenv "GEOCLUE_AGENT"
+                #$(file-append geoclue "/libexec/geoclue-2.0/demos/agent"))
         (apply execl #$(file-append bash-minimal "/bin/sh") "sh"
                #$(local-file (repository-file "device/waydroid/pro1x-waydroid-bt"))
                (cdr (command-line))))))
@@ -277,7 +282,13 @@ storage-view and shared-folders.")
    (extensions
     (list (service-extension dbus-root-service-type (const (list waydroid)))
           (service-extension polkit-service-type (const (list waydroid)))
-          (service-extension profile-service-type (const (list waydroid)))
+          ;; btmgmt: pro1x-bt-autoconnect (pro1x-waydroid-wake).
+          (service-extension profile-service-type
+                             (lambda (config)
+                               (cons waydroid
+                                     (if (waydroid-bluetooth? config)
+                                         (list bluez-btmgmt)
+                                         '()))))
           (service-extension etc-service-type waydroid-etc)
           (service-extension shepherd-root-service-type
                              waydroid-shepherd-services)))

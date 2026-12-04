@@ -11,15 +11,17 @@
 # Performance (the CPU mode, and bpytop and the GPU monitor, nvtop, in
 # their own windows), Waydroid (running, frozen or
 # off; Enter or Right opens pro1x-waydroid), NFC (Enter or Right opens
-# the wallet, pro1x-nfc; Left turns it on or off).
+# the wallet, pro1x-nfc; Left turns it on or off), x86 emulator (FEX or
+# QEMU, with the FEX service; the preview says which does what).
 # Enter toggles an on/off line, or opens a line's choices (mobile data,
 # operator, feedback, CPU mode, charge limit, orientation, keyboard layout, audio output, word
 # completion (several at once), and for
 # Wi-Fi and
 # Bluetooth on, off or their tool; author: a list, not stepping); Right
 # and Left step only brightness and volume, and Right opens Wi-Fi's and
-# Bluetooth's choices and the SIM and Notifications tools; Esc closes.  The header shows the battery level and charging state; the
-# Wi-Fi line the network and signal, the mobile line the access technology,
+# Bluetooth's choices and the SIM and Notifications tools; Esc, or Left on
+# a line Left does nothing else on, closes.  The header shows the battery level and charging state; the
+# Wi-Fi line the network, signal and band, the mobile line the access technology,
 # signal and operator; the charge limit line what config.scm set
 # (pro1x-hardware-configuration charge-limit, charge-resume; read only).  One fzf stays open and reloads its lines after each action.
 #
@@ -32,11 +34,12 @@
 # forced), hence the state in XDG_RUNTIME_DIR.
 #
 # The SIM line shows the lock state and asks for the PIN when the SIM is
-# PIN-locked.  The Notifications line counts those not yet seen, shown in its
+# PIN-locked.  The Notifications line counts those not cleared, shown in its
 # preview, and opens a dock of mako's notifications
 # (current ones, then history) with the text in a preview: Enter runs the
-# default action, Tab picks another, Del dismisses, Ctrl-X dismisses all,
-# PgUp/PgDn scroll the preview, Esc goes back.
+# default action, Tab picks another, Del dismisses, Ctrl-X clears all
+# (only it: opening the dock clears nothing), PgUp/PgDn scroll the
+# preview, Esc goes back.
 #
 # A change shows on its line at once and applies in the background
 # (--cached, confirm): if it did not work, the line says "failed" in red for
@@ -46,6 +49,14 @@
 # profile); gsettings, gdbus, fzf, sway-autorotate, sway-notifications (in
 # this package's PATH).  The user is in netdev (NetworkManager,
 # ModemManager, /dev/rfkill) and input (flash LEDs).
+#
+# The last line, "Edit this list", or Ctrl-E anywhere in the list, opens an
+# editor of the list itself (author, 2026-12-03): Enter, Tab or Right shows
+# or hides the highlighted line, Shift or Alt+Up/Down moves it, "Reset to
+# default" goes back to the port's order, Left or Esc returns.  The order
+# and the hidden lines are kept in ~/.config/pro1x/quick-actions, one key
+# per line, hidden ones after a "-"; lines a later deploy adds show at
+# their default place.
 #
 # State: works on the phone (author, 2026-10-30): the menu, Left/Right
 # steps, the SIM line and the notification dock.
@@ -196,6 +207,7 @@ case "${1:-}" in
         # and a deploy's new tool would otherwise wait for the next one.
         case "$2" in
             tests) /run/current-system/profile/bin/pro1x-stream --tests ;;
+            waydroid-wake) /run/current-system/profile/bin/pro1x-waydroid wake ;;
             *) "/run/current-system/profile/bin/pro1x-$2" ;;
         esac
         rm -f "$PRO1X_TOOL_SOCK" "$rt/pro1x-quick-actions-sub.pid"
@@ -314,7 +326,7 @@ dim() {                         # grey for off states
     case "$1" in
         # Faint, not a grey: readable on the selected line's grey too, where
         # the text is black (fg+; author, 2026-11-03).
-        off|hidden|"not running"|"not set up"|frozen|*"(muted)") printf '\033[2m%s\033[0m' "$1" ;;
+        off|hidden|"not running"|"not set up"|frozen|suspended|*"(muted)") printf '\033[2m%s\033[0m' "$1" ;;
         *) printf '%s' "$1" ;;
     esac
 }
@@ -501,6 +513,37 @@ choice_info() {                 # choice_info LIST CHOICE
                 "Off: steadier and quicker, more battery.  Streams turn it off while they run (the stream page's Wi-Fi setting), and back as it was after." \
                 "" \
                 "Now: $(iw dev wlan0 get power_save 2>/dev/null | awk '{ print $3 }')." ;;
+        bluetooth:classic)
+            # Kept the same as pro1x-waydroid's (info classic).
+            pro1x-waydroid info classic ;;
+        bluetooth:wake) pro1x-waydroid info wake ;;
+        location:on|location:always|location:off)
+            printf '%s\n' \
+                "On (always): the satellite receiver keeps searching, so a fix is taken whenever the sky allows (outdoors, by a window) and kept as the last position.  Costs battery: the receiver stays powered." \
+                "" \
+                "On (Waydroid running): the receiver searches only while Waydroid runs or Satellite is open." \
+                "" \
+                "Off: no satellite search, no position." \
+                "" \
+                "Now: $(location_label "$(location_now)")." ;;
+        location:wifipos)
+            printf '%s\n' \
+                "While Android runs without a satellite fix, its position from the Wi-Fi networks around (GeoClue), to tens of metres." \
+                "" \
+                "Privacy: while on, the Wi-Fi networks seen (their hardware addresses and signal) are sent to BeaconDB (beacondb.net), once a minute, from this phone's address." \
+                "" \
+                "Off by default; nothing is sent while off, or while Location is off." ;;
+        x86:*)
+            printf '%s\n' \
+                "Which emulator runs x86 programs (32 and 64-bit), for the whole phone." \
+                "" \
+                "FEX: fast.  Runs x86 programs, but Guix cannot build x86 packages with it: guix install, guix shell, guix home or a system reconfigure with an x86 package (--system=x86_64-linux or i686-linux) fail when something has to be built on the phone." \
+                "" \
+                "QEMU: much slower to run, but Guix builds of x86 packages work." \
+                "" \
+                "Both: install or build with QEMU on, then switch to FEX to run.  What was built stays in the store, so the same packages need no build again, and run with FEX on." \
+                "" \
+                "Now: $(x86-emulator).  A reboot turns FEX back on." ;;
     esac
 }
 
@@ -685,6 +728,10 @@ choose() {
             pro1x-cpu-mode temporary || cur=default
             CPU_MODE=auto; . /etc/pro1x/cpu.conf 2>/dev/null
             opts=$(printf 'default\tconfig.scm: %s\nauto\tauto (battery when dark or low)\nbattery\tbattery (capped)\nbalanced\tbalanced (schedutil)\nperformance\tperformance (top speed)\nbpytop\topen bpytop in a new window\nnvtop\topen GPU monitor in a new window\n' "$CPU_MODE") ;;
+        x86)
+            title="x86 emulator"
+            cur=$(x86-emulator)
+            opts=$(printf 'fex\tFEX (fast)\nqemu\tQEMU (slow, builds x86 packages)\n') ;;
         wifi|bluetooth)
             # Power, Right or Enter (author, 2026-11-02): on or off, or the
             # list of networks (pro1x-wifi) or devices (bluetuith).
@@ -708,6 +755,18 @@ choose() {
                        elif [ "$d" -ge 120 ] 2>/dev/null; then shown="$((d / 60)) h"
                        else shown="$d min"; fi
                        printf 'btautooff\tauto-off: %s%s\n' "$shown" "$ov"
+                       # The same toggle as in pro1x-waydroid's menu.
+                       if command -v pro1x-waydroid-admin >/dev/null; then
+                           m=$(sudo -n /run/current-system/profile/bin/pro1x-waydroid-admin classic-scan status 2>/dev/null)
+                           case "$m" in
+                               ''|off) printf 'classic\tAndroid BT scans: BLE only\n' ;;
+                               *) printf 'classic\tAndroid BT scans: all (%s min left)\n' "$m" ;;
+                           esac
+                           # pro1x-waydroid's "Auto-wake triggers" list.
+                           n=$(grep -vc '^busy	' "${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake" 2>/dev/null)
+                           printf 'wake\tAuto-wake triggers: %s\n' \
+                               "$( [ "${n:-0}" -gt 0 ] && echo "$n set" || echo none)"
+                       fi
                    fi) ;;
         sim)
             title=SIM
@@ -726,9 +785,11 @@ choose() {
             # (author, 2026-11-19).
             title=location
             cur=$(location_now)
-            opts=$(printf 'on\ton\noff\toff\nsatellite\topen Satellite (turns location on)\n'
+            opts=$(printf 'always\ton (always)\non\ton (Waydroid running)\noff\toff\nsatellite\topen Satellite (turns location on)\n'
                    printf 'agps\tA-GPS: %s (satellite orbits fetched online: a fix in seconds)\n' \
-                          "$(cat "$statedir/agps" 2>/dev/null || echo on)") ;;
+                          "$(cat "$statedir/agps" 2>/dev/null || echo on)"
+                   printf 'wifipos\tWi-Fi positioning: %s\n' \
+                          "$(cat "$statedir/wifi-positioning" 2>/dev/null || echo off)") ;;
         rotation)
             # Keyboard-dependent too (author, 2026-11-02).
             title="rotation"
@@ -748,11 +809,21 @@ choose() {
     esac
     asksock="${XDG_RUNTIME_DIR:-/tmp}/pro1x-quick-actions-ask.sock"
     # A preview for the choices that need one (choice_info: Wi-Fi's power
-    # saving), shown only while such a line is highlighted.
+    # saving, Bluetooth's classic discovery for Android), shown only while
+    # such a line is highlighted.
     pvcmd=: pvfocus=hide-preview
     if [ "$line" = wifi ]; then
         pvcmd="$self --choice-info $line {1}"
         pvfocus='transform:[ {1} = powersave ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview'
+    elif [ "$line" = bluetooth ]; then
+        pvcmd="$self --choice-info $line {1}"
+        pvfocus='transform:case {1} in classic|wake) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
+    elif [ "$line" = location ]; then
+        pvcmd="$self --choice-info $line {1}"
+        pvfocus='transform:case {1} in on|always|off|wifipos) echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" ;; *) echo hide-preview ;; esac'
+    elif [ "$line" = x86 ]; then
+        pvcmd="$self --choice-info $line {1}"
+        pvfocus='transform:[ {1} = back ] && echo hide-preview || echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview"'
     fi
     # "back" first (author: back to the main menu); the cursor starts on
     # the current choice.
@@ -812,6 +883,7 @@ choose() {
             esac
             confirm charge "$shown" charge_set "$pick" ;;
         orient) confirm orient "$pick" orientation_to "$pick" ;;
+        x86) confirm x86 "$pick" sudo -n /run/current-system/profile/bin/x86-emulator "$pick" ;;
         layout) confirm layout "$pick" layout_to "$pick" ;;
         sim)
             case "$pick" in
@@ -830,11 +902,19 @@ choose() {
                     setsid pro1x-agps >/dev/null 2>&1 </dev/null &
                 fi
                 choose location
+            elif [ "$pick" = wifipos ]; then
+                if [ "$(cat "$statedir/wifi-positioning" 2>/dev/null)" = on ]; then
+                    echo off > "$statedir/wifi-positioning"
+                else
+                    mkdir -p "$statedir"
+                    echo on > "$statedir/wifi-positioning"
+                fi
+                choose location
             elif [ "$pick" = satellite ]; then
-                [ "$(location_now)" = on ] || toggle_to location on
+                [ "$(location_now)" != off ] || toggle_to location on
                 qs_hide
                 swaymsg exec "pro1x-open satellite" >/dev/null
-            else confirm location "$(dim "$pick")" toggle_to location "$pick"; fi ;;
+            else confirm location "$(dim "$(location_label "$pick")")" toggle_to location "$pick"; fi ;;
         rotation) confirm rotation "$pick" rotation_to "$pick" ;;
         wifi|bluetooth)
             if [ "$pick" = powersave ]; then
@@ -844,6 +924,16 @@ choose() {
                         sudo -n /run/current-system/profile/bin/pro1x-wifi-powersave "$to"
             elif [ "$pick" = btautooff ]; then
                 bt_autooff_pick
+                choose bluetooth
+            elif [ "$pick" = classic ]; then
+                a=/run/current-system/profile/bin/pro1x-waydroid-admin
+                if [ "$(sudo -n "$a" classic-scan status 2>/dev/null)" = off ]; then
+                    sudo -n "$a" classic-scan on 10
+                else sudo -n "$a" classic-scan off; fi
+                choose bluetooth
+            elif [ "$pick" = wake ]; then
+                printf '\033[?2026l'
+                "$self" --tool waydroid-wake
                 choose bluetooth
             elif [ "$pick" = tool ]; then
                 # Its networks or devices need it on (author, 2026-11-02).
@@ -1142,6 +1232,14 @@ onoff() { [ "$1" = enabled ] || [ "$1" = on ] && echo on || echo off; }
 # Location: the phone's GPS for its apps and Android's (pro1x-waydroid-bt
 # reads this file); off turns the modem's GPS off now.  On by default.
 location_now() { cat "$statedir/location" 2>/dev/null || echo on; }
+# The stored mode (always, on, off) as the menu names it.
+location_label() {
+    case "$1" in
+        always) echo "on (always)" ;;
+        on) echo "on (Waydroid running)" ;;
+        *) echo "$1" ;;
+    esac
+}
 # NFC through rfkill, as Bluetooth; "none" while the kernel shows no NFC
 # device (the device tree does not describe the chip yet, 2026-11-18).
 nfc_now() {
@@ -1190,12 +1288,13 @@ charge_set() {                  # charge_set off|LIMIT
     sudo -n /run/current-system/profile/bin/pro1x-charge-limit "$1"
 }
 
-wifi_info() {                   # " · 75% SSID" for the connected network
-    nmcli -g ACTIVE,SIGNAL,SSID device wifi list ifname wlan0 --rescan no 2>/dev/null |
-        awk '/^yes:/ { sig = $0; sub(/^yes:/, "", sig); sub(/:.*/, "", sig)
-                       ssid = $0; sub(/^yes:[^:]*:/, "", ssid)
+wifi_info() {                   # " · 75% SSID 5 GHz" for the connected network
+    nmcli -g ACTIVE,SIGNAL,FREQ,SSID device wifi list ifname wlan0 --rescan no 2>/dev/null |
+        awk '/^yes:/ { split($0, f, ":"); sig = f[2]
+                       band = f[3] + 0 >= 5900 ? "6 GHz" : f[3] + 0 >= 4900 ? "5 GHz" : "2.4 GHz"
+                       ssid = $0; sub(/^yes:[^:]*:[^:]*:/, "", ssid)
                        gsub(/\\:/, ":", ssid)
-                       printf " · %s%% %s", sig, ssid; exit }'
+                       printf " · %s%% %s %s", sig, ssid, band; exit }'
 }
 
 gen() {                         # ModemManager access technology -> 2G/3G/4G/5G
@@ -1231,15 +1330,99 @@ overlay() {
         else
             printf '%s\n' "$l"
         fi
+    done | arrange
+}
+# The user's order and hidden lines (Edit this list): KEY or -KEY per line.
+qa_conf="${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/quick-actions"
+# Every line's key and "shown" or "hidden", in the user's order.  Keys no
+# longer offered are dropped; new ones go after their default predecessor.
+# "edit" is never hidden, so the editor stays reachable.
+qa_order() {
+    [ -r "$cache" ] || refresh_lines
+    sed 1d "$cache" | cut -d' ' -f1 | awk -v conf="$qa_conf" '
+        BEGIN {
+            while ((getline l < conf) > 0) {
+                if (l == "") continue
+                h = substr(l, 1, 1) == "-"; k = h ? substr(l, 2) : l
+                if (k in seen) continue
+                seen[k] = 1; ord[++n] = k; hid[k] = h
+            }
+        }
+        { def[++m] = $1; offered[$1] = 1 }
+        END {
+            for (i = 1; i <= n; i++) if (ord[i] in offered) res[++j] = ord[i]
+            n = j
+            for (i = 1; i <= m; i++) {
+                k = def[i]
+                if (k in seen) continue
+                pos = 0
+                for (p = i - 1; p >= 1 && !pos; p--)
+                    for (q = 1; q <= n; q++) if (res[q] == def[p]) { pos = q; break }
+                for (q = n; q > pos; q--) res[q + 1] = res[q]
+                res[pos + 1] = k; n++; seen[k] = 1
+            }
+            for (i = 1; i <= n; i++)
+                print res[i] "\t" (hid[res[i]] && res[i] != "edit" ? "hidden" : "shown")
+        }'
+}
+arrange() {                     # the menu's lines (on stdin) in that order
+    awk -v order="$(qa_order | awk -F'\t' '$2 == "shown" { print $1 }' | paste -sd' ')" '
+        NR == 1 { print; next }         # the header: battery state
+        { line[$1] = $0 }
+        END { n = split(order, o, " "); for (i = 1; i <= n; i++) if (o[i] in line) print line[o[i]] }'
+}
+qa_save() {                     # qa_save < "KEY<TAB>shown|hidden" lines
+    mkdir -p "${qa_conf%/*}"
+    awk -F'\t' '{ print ($2 == "hidden" ? "-" : "") $1 }' > "$qa_conf.$$" &&
+        mv "$qa_conf.$$" "$qa_conf"
+}
+qa_edit_lines() {               # the editor's lines: KEY<TAB>mark label
+    printf 'reset\t↺ Reset to default\n'
+    tab=$(printf '\t')
+    qa_order | while IFS=$tab read -r k st; do
+        label=$(grep -m1 "^$k " "$cache" | cut -c13-38 | sed 's/ *$//')
+        [ "$st" = shown ] && m="✓" || m=" "
+        printf '%s\t%s %s\n' "$k" "$m" "$label"
     done
+}
+qa_toggle() {                   # qa_toggle KEY: shown <-> hidden
+    qa_order | awk -F'\t' -v k="$1" -v OFS='\t' \
+        '$1 == k && k != "edit" { $2 = ($2 == "shown" ? "hidden" : "shown") } { print }' | qa_save
+}
+qa_move() {                     # qa_move KEY -1|+1: one place up or down
+    qa_order | awk -F'\t' -v k="$1" -v d="$2" '
+        { l[NR] = $0; if ($1 == k) at = NR }
+        END {
+            to = at + d
+            if (at && to >= 1 && to <= NR) { t = l[at]; l[at] = l[to]; l[to] = t }
+            for (i = 1; i <= NR; i++) print l[i]
+        }' | qa_save
+}
+qa_edit() {                     # the editor, in this window
+    printf '\033[?2026l'
+    qa_edit_lines |
+        fzf --delimiter='\t' --with-nth=2 --track --id-nth=1 --no-sort \
+            --prompt="edit list > " --layout=reverse-list --no-info --cycle \
+            --margin=1,2 --color=16,gutter:-1 \
+            --header="Enter show/hide · Shift+↑↓ move · Esc done" \
+            --bind="enter:transform:[ {1} = reset ] && echo \"execute-silent($self --edit-reset)+reload($self --edit-lines)\" || echo \"execute-silent($self --edit-toggle {1})+reload($self --edit-lines)\"" \
+            --bind="tab:execute-silent($self --edit-toggle {1})+reload($self --edit-lines)" \
+            --bind="right:execute-silent($self --edit-toggle {1})+reload($self --edit-lines)" \
+            --bind="shift-up:execute-silent($self --edit-move {1} -1)+reload($self --edit-lines)" \
+            --bind="alt-up:execute-silent($self --edit-move {1} -1)+reload($self --edit-lines)" \
+            --bind="shift-down:execute-silent($self --edit-move {1} +1)+reload($self --edit-lines)" \
+            --bind="alt-down:execute-silent($self --edit-move {1} +1)+reload($self --edit-lines)" \
+            --bind="left:abort" >/dev/null
+    return 0
 }
 refresh_lines() {
     lines > "$cache.$$" && mv "$cache.$$" "$cache"
 }
-# Notifications not yet seen, on screen or in mako's history: those after
-# the last one when the dock was last open.  A pop-up that timed out stays
-# counted, with its preview on the root line, until the dock is opened or
-# all are cleared there (author, 2026-11-20: they went with the pop-up).
+# Notifications not cleared, on screen or in mako's history: those after
+# the last one when ^X was pressed in the dock.  A pop-up that timed out
+# stays counted, with its preview on the root line (author, 2026-11-20:
+# they went with the pop-up), and opening the dock clears nothing: only ^X
+# does (author, 2026-12-03).
 notif_seen="${XDG_RUNTIME_DIR:-/tmp}/pro1x-notif-seen"
 notif_ids() {
     { makoctl list; makoctl history; } 2>/dev/null |
@@ -1272,7 +1455,7 @@ line_value() {                  # line_value KEY
               f=$(mobile_flash) && m="→ $f"
               printf '%s' "$m" ;;
         airplane) dim "$(airplane_now)" ;;
-        location) dim "$(location_now)" ;;
+        location) dim "$(location_label "$(location_now)")" ;;
         nfc) dim "$(nfc_now)" ;;
         rotation) rotation_mode ;;
         orient) o=$(orientation)
@@ -1288,9 +1471,11 @@ line_value() {                  # line_value KEY
         layout) layout_now ;;
         cpu) cpu_mode ;;
         touchpad) touch_mode ;;
+        x86) x86-emulator ;;
         fingerprint) dim "$(fingerprint_state)" ;;
         timezone) timezone_now ;;
         charge) charge_limit ;;
+        energy) pro1x-power --status 2>/dev/null ;;
         *) return 1 ;;
     esac
 }
@@ -1428,6 +1613,10 @@ lines() {
     vol=$(volume_shown "$(cat "$d/vol")")
     mobile="$(dim "$wwan")$(mobile_info "$kv")"
     flash=$(mobile_flash) && mobile="→ $flash"
+    # Only with the FEX service (x86-emulator in the system profile).
+    x86=
+    command -v x86-emulator >/dev/null &&
+        x86="x86         x86 emulator               $(x86-emulator)"
     # First line: the header (fzf --header-lines=1), battery state.
     printf '%s\n' \
         "battery     Battery $(battery_state)" \
@@ -1444,7 +1633,7 @@ lines() {
         "hotspot     Hotspot                    $(h=$(hotspot_ssid); if [ -n "$h" ]; then printf '%s · %s' "$(dim on)" "$h"; else dim off; fi)" \
         "wwan        Mobile data                $mobile" \
         "airplane    Airplane mode              $(dim "$plane")" \
-        "location    Location                   $(dim "$(location_now)")" \
+        "location    Location                   $(dim "$(location_label "$(location_now)")")" \
         "nfc         NFC                        $(dim "$(nfc_now)")" \
         "rotation    Auto-rotation mode         $(rotation_mode)" \
         "orient      Orientation                $orient_shown" \
@@ -1457,10 +1646,13 @@ lines() {
         "layout      On-screen keyboard layout  $(cat "$d/layout")" \
         "cpu         Performance                $(cpu_mode)" \
         "touchpad    Touch input mode           $(touch_mode)" \
+        ${x86:+"$x86"} \
         "fingerprint Fingerprint                $(dim "$(fingerprint_state)")" \
         "timezone    Timezone                   $(timezone_now)" \
         "charge      Charge limit               $(charge_limit)" \
-        "power       Power menu                 lock, suspend, reboot, auto-sleep"
+        "energy      Power use                  $(pro1x-power --status 2>/dev/null)" \
+        "power       Power menu                 lock, suspend, reboot, auto-sleep" \
+        "edit        Edit this list             show, hide, reorder"
     rm -rf "$d"
 }
 
@@ -1554,7 +1746,9 @@ set_to() {
             mkdir -p "$statedir"
             echo "$2" > "$statedir/location"
             # On: whoever needs the GPS turns it on (Satellite, Android's
-            # watcher); off: now, for all.
+            # watcher); always: the watcher keeps it on (pro1x-waydroid-bt),
+            # with A-GPS's orbits now; off: now, for all.
+            [ "$2" = always ] && { setsid pro1x-agps >/dev/null 2>&1 </dev/null & }
             [ "$2" = off ] &&
                 { mmcli -m any --location-disable-gps-raw \
                         --location-disable-gps-nmea >/dev/null 2>&1 & } ;;
@@ -1672,7 +1866,7 @@ act() {                         # Enter
             esac ;;
         *)
             case "$(shown_value "$1")" in
-                on*|shown*|touchpad*) want=off ;;
+                on*|always*|shown*|touchpad*) want=off ;;
                 *) want=on ;;
             esac
             case "$1:$want" in
@@ -1739,7 +1933,9 @@ step() {                        # Right (+) and Left (-)
 notif_lines() {
     printf 'back\t-\t← back\n'
     sway-notifications list 2>/dev/null |
-        awk -F'\t' '{ app = ($4 == "notify-send" ? "" : $4 ": ")   # no app given
+        awk -F'\t' -v s="$(cat "$notif_seen" 2>/dev/null || echo 0)" '
+                    $2 <= s { next }                    # cleared by ^X
+                    { app = ($4 == "notify-send" ? "" : $4 ": ")   # no app given
                       printf "%s\t%s\t%s %s  %s%s%s\n", $1, $2,
                       ($1 == "new" ? "•" : " "), $6,
                       ($3 == "critical" ? "urgent " : ""), app, $5 }'
@@ -1841,12 +2037,11 @@ notif_dock() {
                 printf "change-preview-window(down,60%%,wrap,border-top)"
             fi
             test "$FZF_POS" -gt 1 || printf "+pos(2)"'
-    notif_mark_seen
     notif_lines |
         fzf --listen="${XDG_RUNTIME_DIR:-/tmp}/pro1x-quick-actions-notif.sock" \
             --prompt="notifications > " --layout=reverse --no-sort --cycle \
             --delimiter='\t' --with-nth=3 \
-            --header='Enter open · Tab action · Del dismiss · ^X all · PgUp/PgDn scroll · Esc back' \
+            --header='Enter open · Tab action · Del dismiss · ^X clear all · PgUp/PgDn scroll · Esc back' \
             --preview="$self --notif-preview {1} {2}" \
             --preview-window=down,60%,wrap,border-top \
             --bind="load:transform~$layout~+$sync_end" \
@@ -1858,10 +2053,8 @@ notif_dock() {
                     esac" \
             --bind="tab:execute($self --notif-pick {1} {2})+reload($self --notif-lines)" \
             --bind="del:execute-silent($self --notif-dismiss {1} {2})+reload($self --notif-lines)" \
-            --bind="ctrl-x:execute-silent(makoctl dismiss -a)+reload($self --notif-lines)" \
+            --bind="ctrl-x:execute-silent($self --notif-clear)+reload($self --notif-lines)" \
             --bind='pgup:preview-page-up,pgdn:preview-page-down' >/dev/null
-    # Those that came while it was open were seen too.
-    notif_mark_seen
     rm -f "${XDG_RUNTIME_DIR:-/tmp}/pro1x-quick-actions-notif.sock"
 }
 
@@ -1899,10 +2092,24 @@ case "${1:-}" in
         rm -f "$pidf"
         exit ;;
     --cached) cached_lines; exit ;;
+    --edit) qa_edit; exit ;;
+    --edit-lines) qa_edit_lines; exit ;;
+    --edit-toggle) qa_toggle "$2"; exit ;;
+    --edit-move) qa_move "$2" "$3"; exit ;;
+    --edit-reset) rm -f "$qa_conf"; exit ;;
     # A step, then the lines, in one run: a held key made two runs per step,
     # about 60 ms each only to start (author, 2026-11-06: sluggish).
     --step-cached) step "$2" "$3" >/dev/null 2>&1; cached_lines; exit ;;
     --act) act "$2" >/dev/null 2>&1; exit ;;
+    # Right turns an on/off line on, Left turns it off; nothing when it
+    # already is (a Left after Enter undid airplane mode, 2026-12-04).
+    --act-to)
+        case "$(shown_value "$2")" in
+            on*|always*|shown*) cur=on ;;
+            *) cur=off ;;
+        esac
+        [ "$cur" = "$3" ] || act "$2" >/dev/null 2>&1
+        exit ;;
     # The power menu, from the last line: in this window, as Wi-Fi's
     # networks (author, 2026-11-20; only the long power press has its own
     # window).  After an action quick actions hides; Cancel comes back.
@@ -1938,7 +2145,7 @@ case "${1:-}" in
         # no urgency line (an urgent one is marked !) and no actions (the
         # dock has them).  The full file: summary, "app · urgency", a blank
         # line, the body, maybe "Actions: …".
-        # Only the unseen ones, as the line counts them.
+        # Only those not cleared, as the line counts them.
         # Easier to read (author, 2026-11-25): the time dimmed, the app in
         # cyan, the summary and the body in white, folded under it to the
         # pane's width less 4 (at most 60).
@@ -1965,6 +2172,7 @@ case "${1:-}" in
     --notif-default) notif_default "$2" "$3" >/dev/null 2>&1; exit ;;
     --notif-pick) notif_pick "$2" "$3"; exit ;;
     --notif-dismiss) [ "$2" = new ] && makoctl dismiss -n "$3"; exit ;;
+    --notif-clear) makoctl dismiss -a; notif_mark_seen; exit ;;
 esac
 
 # Enter runs the line's action and reloads; the SIM and notification lines
@@ -2006,26 +2214,30 @@ preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
         --bind="load:transform:$preview" \
         --bind="resize:transform:$preview" \
         --bind="enter:transform:case {1} in
-                  hotspot|timezone|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
-                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
+                  hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
+                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
                   sim) echo \"$sync_begin+execute($self --choose sim)+reload($self --lines)+$sync_end\" ;;
                   notif) echo \"$sync_begin+execute($self --notif)+reload($self --lines)+$sync_end\" ;;
+                  edit) echo \"$sync_begin+execute($self --edit)+reload($self --cached)+$sync_end\" ;;
                   power) echo \"execute($self --power)+reload($self --cached)\" ;;
                   *) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
                 esac" \
         --bind="right:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} +)\" ;;
-                  caffeine|torch|airplane|osk) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
-                  hotspot|timezone|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
-                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
+                  caffeine|torch|airplane|osk) echo \"execute-silent($self --act-to {1} on)+reload($self --cached)\" ;;
+                  hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
+                  wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"$sync_begin+execute($self --choose {1})+reload-sync($self --refreshed {1})+$sync_end\" ;;
                   sim) echo \"$sync_begin+execute($self --choose sim)+reload($self --lines)+$sync_end\" ;;
                   notif) echo \"$sync_begin+execute($self --notif)+reload($self --lines)+$sync_end\" ;;
+                  edit) echo \"$sync_begin+execute($self --edit)+reload($self --cached)+$sync_end\" ;;
                   power) echo \"execute($self --power)+reload($self --cached)\" ;;
                   *) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
                 esac" \
+        --bind="ctrl-e:$sync_begin+execute($self --edit)+reload($self --cached)+$sync_end" \
         --bind="left:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} -)\" ;;
-                  caffeine|torch|airplane|osk|nfc) echo \"execute-silent($self --act {1})+reload($self --cached)\" ;;
+                  caffeine|torch|airplane|osk|nfc) echo \"execute-silent($self --act-to {1} off)+reload($self --cached)\" ;;
+                  *) echo \"execute-silent($self --hide)\" ;;
                 esac" \
         --bind="f1:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} +)\" ;;

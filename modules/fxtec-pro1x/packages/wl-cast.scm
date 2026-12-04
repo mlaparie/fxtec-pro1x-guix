@@ -44,7 +44,7 @@
   #:use-module (guix utils))
 
 (define-public wl-cast
-  (let ((commit "29bee3e9eaf9a25b39edef65d0cc4f3367c8018e")
+  (let ((commit "de30d645d3aea54c10ce9b78045438a726779398")
         (revision "0"))
     (package
       (name "wl-cast")
@@ -57,7 +57,7 @@
                (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "12b2vd7qvkm2wc079vcqyichw4a18va3fc7q0br6frvmqvjj39p3"))))
+          (base32 "1spa8xq4xbzsljw6k13qx01x5lzfgmwgavlhkbdlsdi017nmvrg5"))))
       (build-system gnu-build-system)
       (arguments
        (list
@@ -111,6 +111,9 @@
                               (wrap-program (string-append bin "/" f)
                                 `("PATH" ":" prefix
                                   ,(cons* (string-append (assoc-ref inputs "nftables")
+                                                         "/sbin")
+                                          ;; ip, for the hotspot's address.
+                                          (string-append (assoc-ref inputs "iproute2")
                                                          "/sbin")
                                           (in "/bin" '("certbot" "curl" "openssl"
                                                        "coreutils" "gawk" "grep"

@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# pro1x-steam — start steam-pro1x (x86 Steam on the Adreno, through FEX)
+# with the settings that make it lighter on the Pro¹x, applied again at
+# every start because Steam's updates overwrite its own files:
+#
+#   FEX, for everything in Steam's container (Config.json in the container's
+#     home, merged: other keys are kept):
+#       HostFeatures=enableavx, SmallTSCScale=0   as chadmed/steam-aarch64's
+#                                                 launcher sets them
+#   FEX, for the client window's processes (AppConfig steamwebhelper.json,
+#     exe.json): no GL/Vulkan thunks, no code cache, no FEX log
+#     (after Scrumpper's Steam-ARM, MIT)
+#   the client window: one renderer process for every site
+#     (-cef-disable-site-isolation) and the network service inside the
+#     browser process (--enable-features=NetworkServiceInProcess2 in
+#     ubuntu12_64/steamwebhelper.sh), both from Steam-ARM's "light" mode.
+#     The window keeps the GPU (freedreno); PRO1X_STEAM_CEF_GPU=0 draws it
+#     on the CPU instead (-cef-disable-gpu).
+#   games: Valve's launch wrappers (ubuntu12_32/ and steamrt64/
+#     steam-launch-wrapper) are moved to <name>.real and replaced by a
+#     stand-in that runs pro1x-steam-game first (as Steam-ARM does): it tunes
+#     FEX per game by itself and logs whether the game draws on the GPU and
+#     its frame rate, in the container's ~/.local/state/pro1x-steam/.
+#
+#   pro1x-steam [STEAM ARGS]          start Steam ($PRO1X_STEAM_CLIENT, e.g.
+#                                     steam-pro1x's bin/steam)
+#   pro1x-steam --reset-tuning [ID]   forget the FEX tuning of game ID (all
+#                                     games without ID)
+#   pro1x-steam --report              the games' tuning and last runs
+#
+# The container's home is $GUIX_SANDBOX_HOME, else nonguix's default
+# $XDG_DATA_HOME/guix-sandbox-home.  FEX reads ~/.fex-emu there if it
+# exists, else ~/.config/fex-emu (FEX 2611, Source/Common/Config.cpp).
+set -u
+
+# Steam itself: steam-pro1x's bin/steam, from the caller (a store path, so
+# that it is the grafted one), else steam in PATH.
+steam=${PRO1X_STEAM_CLIENT:-steam}
+game_handler=@GAME@
+
+sandbox=${GUIX_SANDBOX_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/guix-sandbox-home}
+state=$sandbox/.local/state/pro1x-steam
+if [ -d "$sandbox/.fex-emu" ]; then fexdir=$sandbox/.fex-emu
+else fexdir=$sandbox/.config/fex-emu; fi
+client=$sandbox/.local/share/Steam
+
+case "${1:-}" in
+    --reset-tuning)
+        if [ -n "${2:-}" ]; then rm -rf "$state/games/$2"
+        else rm -rf "$state/games"; fi
+        echo "FEX tuning reset${2:+ for game $2}."
+        exit 0 ;;
+    --report)
+        for d in "$state"/games/*/; do
+            [ -d "$d" ] || { echo "No game run yet."; break; }
+            id=$(basename "$d")
+            printf '%s: kept %s\n' "$id" "$(cat "$d/best" 2>/dev/null || echo none)"
+            tail -n 5 "$d/runs.log" 2>/dev/null | sed 's/^/  /'
+        done
+        exit 0 ;;
+esac
+
+# Merge JSON (second argument) into a file, keeping its other keys.
+merge_json() {
+    local file=$1 want=$2 cur
+    mkdir -p "$(dirname "$file")"
+    cur=$(cat "$file" 2>/dev/null)
+    printf '%s' "$cur" | jq -e . >/dev/null 2>&1 || cur='{}'
+    printf '%s' "$cur" | jq --argjson w "$want" '. * $w' > "$file.new" &&
+        mv -f "$file.new" "$file"
+}
+
+merge_json "$fexdir/Config.json" \
+    '{"Config": {"HostFeatures": "enableavx", "SmallTSCScale": "0"}}'
+for app in steamwebhelper exe; do
+    merge_json "$fexdir/AppConfig/$app.json" \
+        '{"ThunksDB": {"GL": 0, "Vulkan": 0}, "Config": {"DiskCache": "0", "SilentLog": "1"}}'
+done
+
+# Steam's own files, present once Steam has installed itself.
+if [ -f "$client/ubuntu12_64/steamwebhelper.sh" ] &&
+       ! grep -q NetworkServiceInProcess2 "$client/ubuntu12_64/steamwebhelper.sh"; then
+    sed -i 's|^\(\s*"${DIR}/steamwebhelper_sniper_wrap\.sh" "\$@"\)\s*$|\1 --enable-features=NetworkServiceInProcess2|' \
+        "$client/ubuntu12_64/steamwebhelper.sh"
+fi
+mkdir -p "$state"
+install -m 755 "$game_handler" "$state/pro1x-steam-game"
+for w in ubuntu12_32/steam-launch-wrapper steamrt64/steam-launch-wrapper; do
+    f=$client/$w
+    [ -f "$f" ] || continue
+    # A Steam update puts its ELF back: move it aside again.
+    if [ "$(head -c 4 "$f")" = $'\x7fELF' ]; then
+        mv -f "$f" "$f.real"
+    elif grep -q 'pro1x-steam stand-in' "$f"; then
+        [ -f "$f.real" ] || continue
+    else
+        continue
+    fi
+    cat > "$f" <<EOF
+#!/bin/sh
+# pro1x-steam stand-in: Valve's launch wrapper ($(basename "$w").real) started
+# through pro1x-steam-game (per-game FEX tuning and logs).
+h=\$HOME/.local/state/pro1x-steam/pro1x-steam-game
+[ -x "\$h" ] && exec "\$h" "\$0.real" "\$@"
+exec "\$0.real" "\$@"
+EOF
+    chmod 755 "$f"
+done
+
+# FEX's and Hangover's files in the container, and Steam's extra
+# compatibility tools (services/fex.scm, services/hangover.scm): read here,
+# not taken from the session, which may predate them.
+unset GUIX_SANDBOX_EXTRA_SHARES STEAM_EXTRA_COMPAT_TOOLS_PATHS
+for f in /etc/profile.d/fex-sandbox.sh /etc/profile.d/steam-hangover.sh; do
+    # shellcheck disable=SC1090
+    [ -r "$f" ] && . "$f"
+done
+
+flags=(-no-cef-sandbox -cef-disable-site-isolation)
+[ "${PRO1X_STEAM_CEF_GPU:-1}" = 0 ] && flags+=(-cef-disable-gpu -cef-disable-gpu-compositing)
+exec "$steam" "${flags[@]}" "$@"

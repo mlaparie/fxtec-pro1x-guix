@@ -2,7 +2,8 @@
 # scripts/deploy.sh — update the phone over USB Ethernet without reflashing
 #
 # Usage:
-#   bash scripts/deploy.sh [--system] [--home] [host]   the phone's own configuration
+#   bash scripts/deploy.sh [--system] [--home] [--from-ci[=RUN]] [host]
+#                                                       the phone's own configuration
 #   bash scripts/deploy.sh --repo [system-file] [host]  a system from this tree
 #   bash scripts/deploy.sh --help                       this text
 #   defaults: --system, host 172.16.42.1, system-file systems/mobile.scm
@@ -25,6 +26,15 @@
 # Changes the owner made in config.scm are kept.  -L modules puts this
 # tree's modules in front of the fxtec-pro1x channel's, so unpushed work on
 # the port is tested on top of the owner's configuration.
+#
+# --from-ci first imports what the author-home workflow built on GitHub
+# (the kernel too) from its last successful run, or from run RUN, so that
+# only what CI did not build is built here.  It warns when the branch's
+# configuration or modules differ from the phone's and this tree's: the
+# archive then matches less, and the rest is built here under QEMU.  It
+# needs gh logged in as mlaparie (switched to for the download and back)
+# and sudo, to authorize the run's signing key (each run has its own).
+# GitHub keeps the archives for 90 days.
 #
 # --repo deploys a system file from this tree with this host's guix
 # instead (the old behaviour): it replaces the phone's configuration.
@@ -62,11 +72,15 @@ usage() { sed -n '2,/^$/{/^$/d;s/^# \?//;p}' scripts/deploy.sh; }
 
 want_system=
 want_home=
+from_ci=
+ci_run=
 while [[ "${1:-}" == -* ]]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
         --system) want_system=1 ;;
         --home) want_home=1 ;;
+        --from-ci) from_ci=1 ;;
+        --from-ci=*) from_ci=1; ci_run=${1#--from-ci=} ;;
         --repo) break ;;
         *) echo "error: unknown option $1 (see --help)" >&2; exit 1 ;;
     esac
@@ -76,6 +90,7 @@ done
 
 if [[ "${1:-}" == "--repo" ]]; then
     [[ -z "$want_home" ]] || { echo "error: --repo deploys a system, not a home" >&2; exit 1; }
+    [[ -z "$from_ci" ]] || { echo "error: --from-ci is for the phone's configuration" >&2; exit 1; }
     shift
     PRO1X_SYSTEM="${1:-systems/mobile.scm}" \
     PRO1X_HOST="${2:-172.16.42.1}" \
@@ -131,7 +146,73 @@ if grep -q "$srht" "$tmp$dir/channels.scm" &&
    ! timeout 20 git ls-remote "$srht" HEAD >/dev/null 2>&1; then
     echo "sr.ht not answering: fetching the channel from $mirror." >&2
     sed -i "s|$srht|$mirror|" "$tmp$dir/channels.scm"
+    # The other sr.ht channels have no mirror: pinned to the commit the
+    # phone's running system was built from, which Guix then takes from this
+    # host's cache without fetching (git.sr.ht was down for hours on
+    # 2026-12-01).
+    "${ssh_root[@]}" cat /run/current-system/channels.scm > "$tmp/running.scm"
+    for c in ~/.cache/guix/checkouts-v2/*/ ~/.cache/guix/checkouts/*/; do
+        url=$(git -C "$c" config remote.origin.url 2>/dev/null) || continue
+        case $url in https://git.sr.ht/*) ;; *) continue ;; esac
+        grep -q "\"$url\"" "$tmp$dir/channels.scm" || continue
+        commit=$(grep -A3 "(url \"$url\")" "$tmp/running.scm" |
+                     sed -n 's/.*(commit "\([0-9a-f]*\)").*/\1/p')
+        if [[ -z "$commit" ]] || ! git -C "$c" cat-file -e "$commit" 2>/dev/null; then
+            echo "error: $url does not answer and its commit is not cached here" >&2
+            exit 1
+        fi
+        grep -q "(commit \"$commit\")" "$tmp$dir/channels.scm" && continue
+        echo "sr.ht not answering: $url at ${commit:0:7}, from this host's cache." >&2
+        guile --no-auto-compile scripts/channel-from-cache.scm \
+            "$tmp$dir/channels.scm" "$url" "$url" "$commit"
+    done
 fi
+
+# What the author-home workflow built: download, authorize, import.
+repo=mlaparie/fxtec-pro1x-guix
+import_from_ci() {
+    local sha f
+    # Global: the EXIT trap uses them.
+    gh=(gh)
+    command -v gh >/dev/null || gh=(guix shell github-cli -- gh)
+    account=$("${gh[@]}" api user --jq .login)
+    if [[ "$account" != mlaparie ]]; then
+        "${gh[@]}" auth switch -u mlaparie >/dev/null
+        trap '"${gh[@]}" auth switch -u "$account" >/dev/null; rm -rf "$tmp"' EXIT
+    fi
+    if [[ -z "$ci_run" ]]; then
+        ci_run=$("${gh[@]}" run list -R "$repo" -w author-home.yml -b author-home \
+            -s success -L 1 --json databaseId --jq '.[0].databaseId // empty')
+        [[ -n "$ci_run" ]] || { echo "error: no successful author-home run" >&2; exit 1; }
+    fi
+    sha=$("${gh[@]}" run view "$ci_run" -R "$repo" --json headSha --jq .headSha)
+    echo "CI: author-home run $ci_run (commit ${sha:0:7})"
+    # The password now, not after the download: sudo gives up after 5 min,
+    # and the archive is gone with it (twice, 2026-12-02).
+    sudo -v
+
+    for f in config home channels; do
+        [[ -f "$tmp$dir/$f.scm" ]] || continue
+        "${gh[@]}" api "repos/$repo/contents/author-home/$f.scm?ref=$sha" \
+                --jq .content | base64 -d | cmp -s - "$tmp$dir/$f.scm" ||
+            echo "warning: the phone's $f.scm differs from the one CI built" >&2
+    done
+    if git cat-file -e "$sha" 2>/dev/null || git fetch -q github author-home 2>/dev/null; then
+        git diff --quiet "$sha" -- modules ||
+            echo "warning: modules/ here differs from the branch CI built" >&2
+    else
+        echo "warning: commit ${sha:0:7} not found here; modules/ not compared" >&2
+    fi
+
+    "${gh[@]}" run download "$ci_run" -R "$repo" -n author-home-built -D "$tmp/ci"
+    sudo guix archive --authorize < "$tmp/ci/signing-key.pub"
+    if command -v zstd >/dev/null; then
+        zstd -dc "$tmp/ci/items.nar.zst"
+    else
+        guix shell zstd -- zstd -dc "$tmp/ci/items.nar.zst"
+    fi | guix archive --import >/dev/null
+    echo "CI: imported $(wc -l < "$tmp/ci/items.txt") store items."
+}
 
 deploy_system() {
     echo "Configuration: $dir/config.scm, channels: $dir/channels.scm (phone)"
@@ -202,5 +283,6 @@ EOF
     echo "Home deployed: $new_home"
 }
 
+[[ -z "$from_ci" ]] || import_from_ci
 [[ -z "$want_system" ]] || deploy_system
 [[ -z "$want_home" ]] || deploy_home

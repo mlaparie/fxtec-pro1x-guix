@@ -50,5 +50,10 @@ if [[ "$err" = 1 ]]; then
   nmcli -a device wifi connect ${ssid} ifname wlan0
 fi
 : > "$rt/pro1x-tool.done"
-printf "Press any key to go back.\n" && read -n1
+printf "Press any key to go back.\n"
+# Any key, arrows too: an arrow is an escape sequence (ESC [ D), whose rest
+# is read away here rather than left for the next screen (Left did not go
+# back, author 2026-12-04).
+IFS= read -rsn1 _
+IFS= read -rsn8 -t 0.05 _ || true
 

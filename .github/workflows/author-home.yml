@@ -1,0 +1,189 @@
+name: Build the author's phone configuration
+
+# Builds the author's own phone system (author-home/config.scm) and home
+# (author-home/home.scm) with the phone's channels (author-home/
+# channels.scm) and this tree's modules in front of the fxtec-pro1x channel,
+# as scripts/deploy.sh does, so the derivations are the deploy's.  What no
+# substitute server has (outputs of the derivations this job built) is
+# uploaded as a signed archive, to import on the PC before deploying:
+#
+#   gh run download <run> -n author-home-built -D /tmp/acb
+#   sudo guix archive --authorize < /tmp/acb/signing-key.pub
+#   zstd -dc /tmp/acb/items.nar.zst | guix archive --import
+#   bash scripts/deploy.sh --system --home <phone>
+#
+# Refresh the copies from the phone first:
+#   scp root@<phone>:/home/user/.config/guix/{config,home,channels}.scm author-home/
+# They hold no secrets (checked 2026-11-29); check again before each push.
+
+on:
+  push:
+    branches: [author-home]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    env:
+      LANG: en_US.utf8
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── Free disk space ───────────────────────────────────────────────────
+      # Runners arrive ~70% full; guix system image needs 15-25 GB headroom.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost /usr/lib/jvm \
+                      /usr/share/swift /usr/local/julia* \
+                      /opt/hostedtoolcache/CodeQL \
+                      /opt/hostedtoolcache/node \
+                      /opt/hostedtoolcache/Python \
+                      /usr/share/doc /usr/share/man \
+                      /usr/lib/firefox /snap
+          sudo apt-get remove -y --purge \
+            firefox mysql-server postgresql-* \
+            libgl1-mesa-dri moby-* docker* \
+            2>/dev/null || true
+          sudo apt-get autoremove -y
+          sudo apt-get clean
+          sudo swapoff -a && sudo rm -f /swapfile /mnt/swapfile 2>/dev/null || true
+          df -h /
+
+      # ── Host tools needed for image extraction ────────────────────────────
+      - name: Install host tools
+        run: sudo apt-get install -y --no-install-recommends util-linux e2fsprogs zstd
+
+      # ── Install Guix ──────────────────────────────────────────────────────
+      - name: Install Guix
+        run: |
+          # codeberg.org's name did not resolve during an outage
+          # (2026-11-18, run 44282796481); its address is pinned meanwhile,
+          # only when the lookup fails.
+          getent hosts codeberg.org >/dev/null ||
+            echo "217.197.84.140 codeberg.org" | sudo tee -a /etc/hosts
+          curl -fsSL https://codeberg.org/guix/guix/raw/branch/master/etc/guix-install.sh \
+            -o /tmp/guix-install.sh
+          chmod +x /tmp/guix-install.sh
+          echo | sudo -E /tmp/guix-install.sh
+          sudo guix --version
+
+      - name: Authorize nonguix substitute server
+        run: |
+          # Key from https://gitlab.com/nonguix/nonguix (README §Substitutes)
+          sudo guix archive --authorize <<'EOF'
+          (public-key
+           (ecc
+            (curve Ed25519)
+            (q #C1FD53E5D4CE971933EC50C9F307AE2171A2D3B52C804642A7A35F84F3A4EA98#)))
+          EOF
+          # bordeaux.guix.gnu.org — has aarch64 substitutes that ci.guix.gnu.org lacks
+          sudo guix archive --authorize <<'EOF'
+          (public-key
+           (ecc
+            (curve Ed25519)
+            (q #7D602902D3A2DBB83F8A0FB98602A754C5493B0B778C8D1DD4E0F41DE14DE34F#)))
+          EOF
+          # ARM runners lack CAP_SYS_ADMIN for build namespace mounts, so disable
+          # the chroot/sandbox entirely (--disable-chroot is the current Guix flag;
+          # --no-sandbox was removed).
+          # guix-install.sh (Guix 1.5) runs the daemon as an unprivileged
+          # guix-daemon user and creates no guixbuild group; builds run as
+          # that user.  It also loads AppArmor profiles (guix-daemon,
+          # guix-builder) that confine the daemon and its builders: builders
+          # may only use /tmp (TMPDIR=/var/tmp broke the kernel repack, run
+          # 40741411010) and a root daemon cannot bind its socket (run
+          # 40767260888).  Unload them; the rootfs partition.img builder's
+          # sqlite "database is locked" (run 40751831198) is suspected to be
+          # the same confinement.
+          for p in /etc/apparmor.d/guix-daemon /etc/apparmor.d/guix; do
+            [ -f "$p" ] && sudo apparmor_parser -R "$p" || true
+          done
+          sudo aa-status 2>/dev/null | grep -i guix || echo "no guix AppArmor profile loaded"
+
+          # Override ExecStart via drop-in; quote the substitute-urls value so
+          # systemd treats the space-separated list as one argument.
+          DAEMON=/var/guix/profiles/per-user/root/current-guix/bin/guix-daemon
+          SUBS="https://ci.guix.gnu.org https://bordeaux.guix.gnu.org https://substitutes.nonguix.org"
+          # Mount a fresh, empty /tmp BEFORE restarting the daemon so it
+          # inherits the new mount.  guix perform-download calls
+          # mkdtemp("/tmp/...") which fails if the daemon was started before
+          # this remount.  It is a bind mount of root-disk space, not a tmpfs:
+          # the daemon builds in /tmp (--disable-chroot), and the rootfs
+          # partition.img builder stages the system closure plus the ext4
+          # image there, which overflowed a 4G tmpfs (run 40702633350).
+          # Building under TMPDIR=/var/tmp instead broke the kernel source
+          # repack (scandir of its build directory returned #f, run
+          # 40741411010), so the path stays /tmp.
+          sudo mkdir -p /var/guix-tmp && sudo chmod 1777 /var/guix-tmp
+          sudo mount --bind /var/guix-tmp /tmp
+          # Ensure git-minimal (used by git-fetch builders) can read gitconfig.
+          sudo touch /etc/gitconfig && sudo chmod 644 /etc/gitconfig
+          sudo mkdir -p /etc/systemd/system/guix-daemon.service.d
+          printf '[Service]\nExecStart=\nExecStart=%s --disable-chroot "--substitute-urls=%s"\nEnvironment="LANG=en_US.utf8"\nPrivateTmp=no\nOOMPolicy=continue\nTasksMax=8192\n' \
+            "$DAEMON" "$SUBS" \
+            | sudo tee /etc/systemd/system/guix-daemon.service.d/ci.conf
+          sudo systemctl daemon-reload
+          sudo systemctl restart guix-daemon || {
+            echo "==> guix-daemon failed to start:"; sudo journalctl -xeu guix-daemon --no-pager -n 50; exit 1
+          }
+          PID=$(systemctl show guix-daemon -p MainPID --value)
+          echo "Daemon PID: $PID, user: $(ps -o user= -p "$PID")"
+          # Create per-user profile dir expected by guix on ubuntu-24.04
+          # (missing by default; fix from SystemCrafters/guix-installer).
+          sudo mkdir -p /var/guix/profiles/per-user/runner
+          sudo chown runner:runner /var/guix/profiles/per-user/runner
+
+      # ── This workflow's own build cache ──────────────────────────────────
+      - name: Restore build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /var/tmp/guix-cache
+          key: author-home-built-${{ github.run_id }}
+          restore-keys: author-home-built-
+
+      - name: Import build cache
+        run: bash .github/guix-cache.sh import /var/tmp/guix-cache
+
+      # As in build.yml: the first time-machine call can fail a graft once.
+      - name: Build the phone's Guix
+        run: |
+          TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
+          $TM describe || { echo "==> first attempt failed; retrying"; $TM describe; }
+
+      - name: Build the system
+        run: |
+          TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
+          $TM system build -L modules author-home/config.scm
+
+      - name: Build the home
+        if: always()
+        run: |
+          TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
+          $TM home build -L modules author-home/home.scm
+
+      # What this job built, with closures, signed (also on failure).
+      - name: Export what was built
+        id: export
+        if: always()
+        run: bash .github/guix-cache.sh export /var/tmp/guix-cache
+
+      - name: Save build cache
+        if: always() && steps.export.outputs.archive == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /var/tmp/guix-cache
+          key: author-home-built-${{ github.run_id }}
+
+      - name: Upload what was built
+        if: always() && steps.export.outputs.archive == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: author-home-built
+          path: |
+            /var/tmp/guix-cache/items.nar.zst
+            /var/tmp/guix-cache/items.txt
+            /var/tmp/guix-cache/signing-key.pub
+          retention-days: 30

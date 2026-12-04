@@ -22,9 +22,24 @@
 # from ModemManager (the modem's GNSS, unlocked by pro1x-gnss-unlock), its
 # GPS turned on while Android runs and off after; it goes to Android's test
 # location providers, as waydroid-host-stack's waydroid-gps-inject does.
+# Each fix is kept in the user's ~/.local/state/pro1x/last-fix ("LAT LON
+# ALT TIME"); while no fresh one comes (indoors), the last is given to
+# Android every round with an accuracy widening with its age, 10 m plus 1 m
+# per second up to 2 km, and at Android's start: Google Maps dropped the
+# position indoors (author, 2026-12-03).  Quick actions' Location "always"
+# keeps the GPS on whether Android runs or not, so a fix is taken whenever
+# the sky allows.
+#
+# Wi-Fi positioning: while Android runs with no fresh GPS fix and quick
+# actions' "Wi-Fi positioning" is on (off by default), GeoClue is asked
+# once a minute (waydroid-geoclue-fix --once; GeoClue's Wi-Fi source sends
+# the networks seen to BeaconDB, services/geoclue.scm).  A position under
+# 2 minutes old, more precise than the last GPS fix by then, goes to the
+# network provider instead of that fix.
 #
 # State: the setup steps done by hand on the phone, Bluetooth on in Android
-# (author, 2026-11-18); this script and the GPS part not yet run.
+# (author, 2026-11-18); this script and the GPS part not yet run.  Last fix
+# and "always" (2026-12-03): see the commit.
 set -u
 images=/var/lib/waydroid/images
 overlay=/var/lib/waydroid/overlay
@@ -143,44 +158,108 @@ gps_off() {
         log "modem GPS off"
 }
 
-# Quick actions' Location toggle, in USER's state directory: on unless off.
-location_on() {
-    [ "$(cat "$home/.local/state/pro1x/location" 2>/dev/null)" != off ]
+# Quick actions' Location, in USER's state directory: on (absent), always
+# or off.
+location_mode() {
+    case "$(cat "$home/.local/state/pro1x/location" 2>/dev/null)" in
+        off) echo off ;;
+        always) echo always ;;
+        *) echo on ;;
+    esac
+}
+
+# Quick actions' Wi-Fi positioning: on, or off (absent).
+wifi_positioning() {
+    [ "$(cat "$home/.local/state/pro1x/wifi-positioning" 2>/dev/null)" = on ]
+}
+
+# GeoClue's position into $wifi_fix, in the background, once a minute.
+wifi_fix=/run/pro1x-waydroid-bt/wifi-fix
+wifi_ask() {
+    now=$(date +%s)
+    [ $(( now - ${wifi_asked:-0} )) -ge 60 ] || return 0
+    wifi_asked=$now
+    mkdir -p "${wifi_fix%/*}"
+    # GeoClue answers no client of a user without an agent: its demo
+    # agent, for the query only.
+    { timeout 35 "$GEOCLUE_AGENT" >/dev/null 2>&1 & agent=$!
+      sleep 1
+      timeout 30 waydroid-geoclue-fix --once --out "$wifi_fix" >/dev/null 2>&1 ||
+          log "no Wi-Fi position from GeoClue"
+      kill $agent 2>/dev/null; } &
+}
+
+# A fix kept for later, owned by USER.
+save_fix() {                    # save_fix LAT LON ALT
+    f=$home/.local/state/pro1x/last-fix
+    mkdir -p "${f%/*}"
+    printf '%s %s %s %s\n' "$1" "$2" "$3" "$(date +%s)" > "$f.new" &&
+        chown "$user:" "$f.new" "${f%/*}" && mv -f "$f.new" "$f"
+}
+
+# The last fix to Android's providers, its accuracy widening with its age.
+inject() {
+    cmds= net= acc=99999
+    if read -r lat lon alt t < "$home/.local/state/pro1x/last-fix" 2>/dev/null; then
+        age=$(( $(date +%s) - ${t:-0} ))
+        [ "$age" -ge 0 ] || age=0
+        acc=$(( 10 + age )); [ "$acc" -le 2000 ] || acc=2000
+        cmds="cmd location providers set-test-provider-location gps --location $lat,$lon --accuracy $acc --altitude $alt"
+        net="$lat,$lon --accuracy $(( acc + 20 ))"
+    fi
+    # GeoClue's (lat|lon|accuracy|...|time|...), when recent and better.
+    if wifi_positioning && IFS='|' read -r wlat wlon wacc _ _ _ wt _ < "$wifi_fix" 2>/dev/null; then
+        wacc=${wacc%.*}
+        # Over 5 km: BeaconDB's guess from the IP address, not the networks.
+        [ $(( $(date +%s) - ${wt:-0} )) -le 120 ] && [ "${wacc:-99999}" -lt "$acc" ] &&
+            [ "${wacc:-99999}" -le 5000 ] &&
+            net="$wlat,$wlon --accuracy $wacc"
+    fi
+    [ -n "$net" ] || return 0
+    in_android "$cmds
+cmd location providers set-test-provider-location network --location $net" >/dev/null
 }
 
 watch() {
     gps=${1:-}
-    home=$(getent passwd "${2:-user}" | cut -d: -f6)
-    last= on=
+    user=${2:-user}
+    home=$(getent passwd "$user" | cut -d: -f6)
+    last= on= seeded=
     while sleep 10; do
         lxc_include
-        id=$(stat -c %i "$cg" 2>/dev/null) || {
-            # Android stopped.
-            [ -n "$on" ] && gps_off
-            last= on=
-            continue
-        }
-        if [ "$id" != "$last" ]; then
-            booted || continue
-            last=$id on=
+        # Android's container, by its cgroup's inode; empty when stopped.
+        id=$(stat -c %i "$cg" 2>/dev/null) || { id= last= seeded=; }
+        if [ -n "$id" ] && [ "$id" != "$last" ] && booted; then
+            last=$id seeded=
             hal
             grant
         fi
         [ -n "$gps" ] || continue
-        if location_on; then
-            [ -n "$on" ] || { providers; gps_on && on=1; }
-        else
-            [ -n "$on" ] && {
-                gps_off
+        mode=$(location_mode)
+        if [ "$mode" = off ]; then
+            [ -n "$on" ] && { gps_off; on=; }
+            [ -n "$seeded" ] && {
                 in_android 'cmd location set-location-enabled false' >/dev/null
-                on=
+                seeded=
             }
             continue
         fi
-        set -- $(fix)
-        [ $# -eq 3 ] || continue
-        in_android "cmd location providers set-test-provider-location gps --location $1,$2 --accuracy 10 --altitude $3
-cmd location providers set-test-provider-location network --location $1,$2 --accuracy 30" >/dev/null
+        # The GPS while Android runs, or always.
+        if [ "$mode" = always ] || [ -n "$id" ]; then
+            [ -n "$on" ] || { gps_on && on=1; }
+        elif [ -n "$on" ]; then
+            gps_off; on=
+        fi
+        fresh=
+        if [ -n "$on" ]; then
+            set -- $(fix)
+            [ $# -eq 3 ] && { save_fix "$@"; fresh=1; }
+        fi
+        # Android, booted: its providers once, then a position each round.
+        [ -n "$id" ] && [ "$id" = "$last" ] || continue
+        [ -n "$seeded" ] || { providers; seeded=1; }
+        [ -n "$fresh" ] || ! wifi_positioning || wifi_ask
+        inject
     done
 }
 

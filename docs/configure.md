@@ -119,6 +119,12 @@ a downloaded Android image stays in `/var/lib/waydroid` until removed by
 hand.  Its settings (one window per app, sleep when unused) are Android's,
 in the Waydroid menu of quick actions.
 
+Wi-Fi positioning: `pro1x-geoclue-configuration` in `(fxtec-pro1x services geoclue)`.
+
+| field | default | |
+|---|---|---|
+| `url` | `"https://api.beacondb.net/v1/geolocate"` | where GeoClue sends the Wi-Fi networks seen for a position, only while quick actions' "Wi-Fi positioning" is on (off by default) and Android has no GPS fix.  GeoClue's other sources (modem GPS, cell towers) are off |
+
 Camera: `pro1x-camera-configuration` in `(fxtec-pro1x services camera)`.
 
 | field | default | |

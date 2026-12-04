@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# pro1x-waydroid-wake — resume a frozen Waydroid when a trigger holds: the
+# phone is near or on a chosen Wi-Fi network, a chosen Bluetooth device is
+# near or connected, or a charger is plugged in.  So an app that must answer
+# a device nearby (a car's phone key, a headset's app) works although Android
+# sleeps when unused (persist.waydroid.suspend, pro1x-waydroid).
+#
+# The triggers are lines of ~/.config/pro1x/waydroid-wake, set from
+# pro1x-waydroid's "Auto-wake triggers" list (also in quick actions' Bluetooth list):
+#   wifi<TAB>CONNECTION[<TAB>seen|connected]
+#                  the network is in range (in NetworkManager's own scan
+#                  results, no extra scan), or the connection is active;
+#                  connected when the field is missing
+#   bt<TAB>ADDRESS<TAB>NAME[<TAB>seen|connected]
+#                  the device advertises nearby, or is connected; seen when
+#                  the field is missing
+#   charger        a charger or USB power is plugged in
+#   busy<TAB>off|1|5
+#                  classic Bluetooth pages paused while Wi-Fi carries more
+#                  than 1 or 5 Mbit/s (default 1), see below
+# Started at login (desktop.conf); with no trigger set it only waits.  It
+# checks every 15 s; while a trigger holds it resumes Android again when its
+# sleep timer freezes it.  It never starts a stopped Android, and never
+# resumes one frozen by hand (Freeze or Sleep in pro1x-waydroid, which
+# leave $XDG_RUNTIME_DIR/pro1x-waydroid-hold; cleared here once Android
+# runs again, however it was resumed).
+#
+# Bluetooth, without scanning: while Android is frozen, the chosen devices
+# are on the kernel's background list (pro1x-bt-autoconnect, by sudo),
+# watched by the controller in its low-duty background scan.  "seen": the
+# kernel reports an LE device when it advertises (nothing connects), and a
+# classic one (a car's audio, a headset: they do not advertise) is paged
+# (pro1x-bt-autoconnect ping).  A page of an absent device takes 5.2 s of
+# radio time from 2.4 GHz Wi-Fi (measured 2026-12-03), so pages come every
+# 3 min, then every 6 and at most every 10 while the devices stay absent
+# (about 3% of the radio time, under 1% after), and none while Wi-Fi is
+# busy (wlan0 and ap0 together above the "busy" setting: a download, a
+# stream, a deploy) or while no Bluetooth trigger is set; nothing at all
+# while Android runs.  "connected": the controller connects to an LE
+# device, and an app that wanted it finds the link up; classic devices
+# connect to the phone by themselves when they come on, if paired.  When
+# Android runs again, a paired LE device "seen" had set to report-only is
+# set back to connect (BlueZ's and waydroid-bt-host's own use).  A device
+# taken off the trigger list is taken off the kernel's list too.
+#   pro1x-waydroid-wake            the daemon (one per session)
+#   pro1x-waydroid-wake --check    which trigger holds now, if any
+#
+# State: Wi-Fi and charger triggers run on the phone; the busy pause
+# tested with a download (2026-12-04); Bluetooth connected:
+# untested with a device in range; Bluetooth seen: written 2026-12-03, the
+# kernel's report not yet seen with a listed device in range.
+
+rt="${XDG_RUNTIME_DIR:-/tmp}"
+conf="${XDG_CONFIG_HOME:-$HOME/.config}/pro1x/waydroid-wake"
+log="$rt/pro1x-waydroid.log"
+lock="$rt/pro1x-waydroid-wake.lock"
+hold="$rt/pro1x-waydroid-hold"
+
+frozen() { [ "$(cat /sys/fs/cgroup/lxc.payload.waydroid/cgroup.freeze 2>/dev/null)" = 1 ]; }
+
+unfreeze() {
+    gdbus call --system --dest id.waydro.Container \
+        --object-path /ContainerManager \
+        --method id.waydro.ContainerManager.Unfreeze >/dev/null 2>&1
+}
+
+charger() {
+    local d
+    for d in /sys/class/power_supply/*; do
+        case "$(cat "$d/type" 2>/dev/null)" in
+            USB|Mains) [ "$(cat "$d/online" 2>/dev/null)" = 1 ] && return 0 ;;
+        esac
+    done
+    return 1
+}
+
+wifi_on() {                     # wifi_on CONNECTION
+    nmcli -t -f NAME,TYPE connection show --active 2>/dev/null |
+        grep -qxF "$1:802-11-wireless"
+}
+
+# BlueZ's properties by D-Bus: bluetoothctl loads every device BlueZ knows
+# first, 30 s per call here with the 1600 that Android's scans leave
+# (2026-12-03); these take 20 ms.
+bz_get() {                      # bz_get PATH INTERFACE PROPERTY: its value
+    dbus-send --system --print-reply=literal --dest=org.bluez "$1" \
+        org.freedesktop.DBus.Properties.Get string:"$2" string:"$3" 2>/dev/null |
+        awk '{ print $NF }'
+}
+bz_dev() { bz_get "/org/bluez/hci0/dev_$(echo "$1" | tr : _ | tr a-f A-F)" org.bluez.Device1 "$2"; }
+
+bt_powered() { [ "$(bz_get /org/bluez/hci0 org.bluez.Adapter1 Powered)" = true ]; }
+
+bt_connected() { [ "$(bz_dev "$1" Connected)" = true ]; }
+
+autoconnect() { sudo -n /run/current-system/profile/bin/pro1x-bt-autoconnect "$@"; }
+
+# The Bluetooth triggers, as ADDRESS MODE lines (seen by default).
+bt_triggers() {
+    awk -F'\t' '$1 == "bt" { print $2, ($4 == "connected" ? "connected" : "seen") }' "$conf" 2>/dev/null
+}
+
+# Classic devices have a Class of Device; LE ones do not (cached).
+declare -A classic_cache
+bt_classic() {
+    if [ -z "${classic_cache[$1]:-}" ]; then
+        [ -n "$(bz_dev "$1" Class)" ] && classic_cache[$1]=y || classic_cache[$1]=n
+    fi
+    [ "${classic_cache[$1]}" = y ]
+}
+
+bt_paired() { [ "$(bz_dev "$1" Paired)" = true ]; }
+
+# LE devices on the kernel's list (ADDRESS MODE), and the classic ones to page.
+bt_le_triggers() { bt_triggers | while read -r a m; do bt_classic "$a" || echo "$a $m"; done; }
+
+# Wi-Fi CONNECTION's network in NetworkManager's cached scan results.
+wifi_seen() {
+    local ssid
+    ssid=$(nmcli -g 802-11-wireless.ssid connection show "$1" 2>/dev/null) || return 1
+    [ -n "$ssid" ] && nmcli -t -f SSID device wifi list --rescan no 2>/dev/null |
+        sed 's/\\:/:/g' | grep -qxF "$ssid"
+}
+
+# The devices the kernel reported seen in the last check (pro1x-bt-autoconnect
+# seen, while Android is frozen).
+seen_now=
+
+# The devices this session put on the auto-connect list.
+listed="$rt/pro1x-waydroid-wake.listed"
+
+# While frozen: the chosen devices on the list (report for seen, connect for
+# connected), when Android freezes and again every 2 min (waydroid-bt-host
+# may have taken one off, or set it to connect for itself).  Only while
+# frozen: Android's own connects keep the list while it runs.  Always: those
+# no longer chosen off it.
+last_add=0
+autoconnect_sync() {
+    local a m want now
+    want=$(bt_le_triggers)
+    for a in $(awk '{ print $1 }' "$listed" 2>/dev/null); do
+        printf '%s\n' "$want" | awk '{ print $1 }' | grep -qixF "$a" || autoconnect remove "$a"
+    done
+    if frozen && [ ! -e "$hold" ] && [ -n "$want" ] && bt_powered; then
+        now=$(date +%s)
+        if [ "$want" != "$(cat "$listed" 2>/dev/null)" ] || [ $((now - last_add)) -ge 120 ]; then
+            printf '%s\n' "$want" | while read -r a m; do
+                autoconnect add "$a" "$([ "$m" = seen ] && echo report || echo connect)"
+            done
+            last_add=$now
+        fi
+        printf '%s\n' "$want" > "$listed"
+    else
+        # Report-only off again: back to connect if paired, else off.
+        awk '$2 == "seen" { print $1 }' "$listed" 2>/dev/null | while read -r a; do
+            if bt_paired "$a"; then autoconnect add "$a" connect
+            else autoconnect remove "$a"; fi
+        done
+        last_add=0
+        printf '%s\n' "$want" | awk '$2 != "seen"' | grep -ixFf - "$listed" > "$listed.new" 2>/dev/null
+        mv -f "$listed.new" "$listed" 2>/dev/null
+    fi
+}
+
+# Wi-Fi's traffic, wlan0 and ap0 together: rate, in Mbit/s over the last
+# round (sampled every round).
+net_last=0 net_t=0 rate=0
+net_sample() {
+    local b=0 i f t
+    for i in wlan0 ap0; do
+        for f in rx_bytes tx_bytes; do
+            b=$((b + $(cat "/sys/class/net/$i/statistics/$f" 2>/dev/null || echo 0)))
+        done
+    done
+    t=$(date +%s)
+    if [ "$net_t" -gt 0 ] && [ "$t" -gt "$net_t" ]; then
+        rate=$(( (b - net_last) * 8 / (t - net_t) / 1000000 ))
+    fi
+    net_last=$b net_t=$t
+}
+
+# The "busy" setting: the Mbit/s above which pages wait (0: never wait).
+busy_limit() {
+    case "$(awk -F'\t' '$1 == "busy" { print $2 }' "$conf" 2>/dev/null)" in
+        off) echo 0 ;;
+        5) echo 5 ;;
+        *) echo 1 ;;
+    esac
+}
+
+# The classic devices "seen" pages while Android is frozen, every 3 min, 6,
+# then 10 while none answers; those that answered, until the next round.
+last_ping=0
+ping_every=180
+pinged=
+busy_said=
+classic_ping() {
+    local a m now limit
+    now=$(date +%s)
+    [ $((now - last_ping)) -ge "$ping_every" ] || return 0
+    bt_triggers | awk '$2 == "seen"' | while read -r a m; do bt_classic "$a" && echo "$a"; done |
+        grep -q . || return 0
+    limit=$(busy_limit)
+    if [ "$limit" -gt 0 ] && [ "$rate" -ge "$limit" ]; then
+        [ -n "$busy_said" ] || echo "[$(date +%T)] Bluetooth pages paused: Wi-Fi busy ($rate Mbit/s)" >>"$log"
+        busy_said=1
+        return 0
+    fi
+    busy_said=
+    last_ping=$now
+    pinged=$(bt_triggers | while read -r a m; do
+        [ "$m" = seen ] && bt_classic "$a" && autoconnect ping "$a" && echo "$a"
+    done)
+    if [ -n "$pinged" ]; then ping_every=180
+    elif [ "$ping_every" -lt 360 ]; then ping_every=360
+    else ping_every=600; fi
+}
+
+# The trigger that holds, as a short text, or nothing.
+holds() {
+    local kind a b c
+    [ -r "$conf" ] || return 1
+    while IFS=$'\t' read -r kind a b c; do
+        case "$kind" in
+            charger) charger && { echo "charger"; return 0; } ;;
+            wifi)
+                if [ "$b" = seen ]; then
+                    wifi_seen "$a" && { echo "Wi-Fi ${a} in range"; return 0; }
+                else
+                    wifi_on "$a" && { echo "Wi-Fi ${a}"; return 0; }
+                fi ;;
+            bt)
+                bt_connected "$a" && { echo "Bluetooth ${b:-$a} connected"; return 0; }
+                [ "$c" != connected ] && printf '%s\n' "$seen_now" "$pinged" | grep -qixF "$a" &&
+                    { echo "Bluetooth ${b:-$a} nearby"; return 0; } ;;
+        esac
+    done < "$conf"
+    return 1
+}
+
+if [ "${1:-}" = --check ]; then
+    why=$(holds) && echo "$why" || echo none
+    exit
+fi
+
+# One per session: flock on a file in the runtime directory.
+exec 9>"$lock"
+flock -n 9 || exit 0
+
+while :; do
+    frozen || rm -f "$hold" "$rt/pro1x-waydroid-asleep"
+    autoconnect_sync
+    net_sample
+    if frozen && [ ! -e "$hold" ] && bt_powered; then classic_ping
+    else last_ping=0 ping_every=180 pinged= busy_said=; fi
+    if frozen && [ ! -e "$hold" ] && why=$(holds); then
+        echo "[$(date +%T)] wake: $why, resuming Android" >>"$log"
+        unfreeze
+        # The menu's cached Android properties, read again now it runs.
+        { sleep 5; pro1x-waydroid props-refresh; } >/dev/null 2>&1 &
+    fi
+    # The pause between checks, spent listening for the seen devices while
+    # Android is frozen (no extra radio use: the kernel's background scan).
+    seen=$(bt_le_triggers | awk '$2 == "seen" { print $1 }')
+    if frozen && [ ! -e "$hold" ] && [ -n "$seen" ] && bt_powered; then
+        t=$(date +%s)
+        seen_now=$(autoconnect seen 15 $seen)
+        # Not a busy loop if the helper failed at once.
+        [ $(( $(date +%s) - t )) -ge 10 ] || sleep 15
+    else
+        seen_now=
+        sleep 15
+    fi
+done

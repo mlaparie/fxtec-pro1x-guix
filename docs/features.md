@@ -47,6 +47,14 @@ suspend, deep sleep, charging (it goes above the charge limit).
 - Dim, blank and lock after idle (150 s, 180 s, +2 min; config.scm).
 - Light or dark apps and shell from Phosh's dark style, in Phosh and Sway.
 - Charge limit (85/80 %) set in config.scm; quick actions override it until reboot.
+- Plugging a charger vibrates once when it charges, twice when the charge limit
+  holds it off (awake, panel on or off; Sway and Phosh).
+- Power use (quick actions): measures for 10 s to 2 min what the battery
+  gives (mW, %/h, hours left) and where it goes: CPU time and wakeups per
+  process with an estimated share of the drain, CPU clocks and deep idle,
+  GPU, display, Wi-Fi, Bluetooth, modem, DSPs, hot interrupts, wakeup
+  sources, the busiest D-Bus callers.  A 10 min log in the background
+  measures the idle drain with the phone locked.
 - Notification LED: blue for messages, purple for missed calls, white
   for the terminal bell (config.scm); breathing yellow
   while charging, green when full or held, red blip on low battery.
@@ -71,7 +79,8 @@ suspend, deep sleep, charging (it goes above the charge limit).
   notifications with a preview, camera, lock, charge limit, word completion,
   keyboard layout; Right on Wi-Fi or Bluetooth opens a picker (nmcli-fzf,
   bluetuith).  A change shows on its line at once, and "failed" in red if it
-  did not work.
+  did not work.  "Edit this list" (or Ctrl-E) shows, hides and reorders its lines, kept in
+  ~/.config/pro1x/quick-actions.
 - App launcher (Super+m): after the app, the workspace to open it on, the
   current one first, so Enter or power twice opens it here.
 - The bottom swipe keeps the focused window focused.
@@ -101,8 +110,26 @@ suspend, deep sleep, charging (it goes above the charge limit).
   (with or without Google Play), starts, freezes, resumes and stops Android,
   opens, installs and removes its apps, and switches between one window and
   a window per app.  config.scm's `autostart?` starts it at login.
+- Position for Android apps: the modem's GPS fix, through Android's test
+  providers; indoors the last fix, its accuracy widening with its age.
+  Quick actions' Location: on (always), on (Waydroid running), or off;
+  A-GPS orbits; "Wi-Fi positioning" (off by default) adds GeoClue's
+  position from the Wi-Fi networks around (BeaconDB) while there is no
+  fix, and sends those networks to BeaconDB while on.  Satellite shows the
+  sky and the fix.
 - Waydroid's menu also mutes Android's notifications (kept across
   reboots): none shows, wakes the screen or lights the LED.
+- Android, frozen when unused, resumes by itself on a trigger chosen in
+  Waydroid's "Auto-wake triggers" list (also in quick actions' Bluetooth list): a
+  Wi-Fi network in range or connected, a charger, or a paired Bluetooth
+  device seen nearby or connected (e.g. a car's phone key; untested near
+  a car).  Classic Bluetooth devices are paged every 3 min (then 6 and 10
+  while absent), and not while Wi-Fi carries more than 1 Mbit/s (the
+  list's "Pause BT checks" line: off, 1 or 5); no Bluetooth checks while
+  Android runs or with no Bluetooth trigger.
+- Bluetooth devices only heard, never paired (Android's scans heard 1600)
+  are forgotten hourly once there are more than 200, so bluetoothctl and
+  the device lists stay fast.
 - Banking apps and Play Integrity (experimental, not working; this entry
   goes away if it stays so).  Play Integrity has three levels, BASIC,
   DEVICE and STRONG.  Since May 2025, on Android 13 and later, Google
@@ -126,7 +153,12 @@ suspend, deep sleep, charging (it goes above the charge limit).
   programs to FEX, so `./program` runs as if native.  Programs with
   libraries need an x86 root file system (`FEXRootFSFetcher`, once per
   user) or a runtime that brings them; x86-64 Electron and Chromium
-  programs run (2026-11-29).
+  programs run (2026-11-29).  Guix's own x86 packages need no root file
+  system, but FEX cannot build them on the phone: `sudo x86-emulator qemu`
+  (or quick actions' x86 emulator) switches to QEMU, slower, with which
+  Guix builds them (`guix install`, `guix shell`, `guix home` with
+  `--system=x86_64-linux`); `sudo x86-emulator fex` switches back to run
+  them fast.
 - x86 Windows programs through Hangover (experimental): Wine for AArch64
   with FEX or Box64 for the x86 code, `pro1x-hangover-service-type`
   (backend `'fex` or `'box64`).  A 32-bit Direct3D 9 game runs with OpenGL

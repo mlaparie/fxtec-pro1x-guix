@@ -1,0 +1,39 @@
+#!/bin/sh
+# pro1x-power-admin dbus [SECONDS] — the system bus's traffic by sender, as
+# root (sudoers in system/mobile.scm; only root may watch the bus).  For
+# pro1x-power: method calls per second, the calling process, the
+# destination and the method.  A daemon that polls another over D-Bus
+# shows here as CPU time of dbus-daemon and of both ends.
+#
+# State: run over ssh on the phone (2026-12-04).
+
+PATH=/run/current-system/profile/bin:$PATH
+
+case "${1:-}" in
+    dbus)
+        secs=${2:-5}
+        timeout "$secs" dbus-monitor --system 2>/dev/null |
+            awk -v secs="$secs" '
+                /^method call/ {
+                    s = ""; d = ""; m = ""
+                    for (k = 1; k <= NF; k++) {
+                        if ($k ~ /^sender=/) s = substr($k, 8)
+                        if ($k ~ /^destination=/) d = substr($k, 13)
+                        if ($k ~ /^member=/) m = substr($k, 8)
+                    }
+                    sub(/;$/, "", d); sub(/;$/, "", m)
+                    n[s "\t" d "\t" m]++
+                }
+                END { for (k in n) if (n[k] / secs >= 1) printf "%d\t%s\n", n[k] / secs, k }' |
+            sort -rn | head -n 6 |
+            while IFS="$(printf '\t')" read -r rate sender dest member; do
+                # The unique name's process, then its command name.
+                pid=$(dbus-send --system --print-reply --dest=org.freedesktop.DBus \
+                          /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixProcessID \
+                          "string:$sender" 2>/dev/null | awk '/uint32/ { print $2 }')
+                comm=$(cat "/proc/$pid/comm" 2>/dev/null || echo "$sender")
+                printf '%6d %s → %s %s\n' "$rate" "$comm" "${dest#org.}" "$member"
+            done ;;
+    *) echo "usage: pro1x-power-admin dbus [SECONDS]" >&2; exit 2 ;;
+esac
+exit 0

@@ -25,22 +25,37 @@ pidfile="$rt/pro1x-notify-wake.pid"
 # running for good, turning the panel off after every 8 s without input.
 if [ "${1:-}" = --wake-idle ]; then
     echo $$ > "$pidfile"
-    exec swayidle timeout 1 true resume "pro1x-dim restore; kill $$" \
+    # Input: awake for good, out of the pro1x-blanked mode too (keys went
+    # nowhere while the panel was lit, author 2026-12-01).
+    exec swayidle timeout 1 true resume "pro1x-dim restore; swaymsg -t get_binding_state -r | jq -e '.name == \"pro1x-blanked\"' >/dev/null && swaymsg mode default; kill $$" \
          timeout "$WAKE_FOR" "swaymsg 'input 1046:9286:Goodix_Capacitive_TouchScreen events disabled'; swaymsg 'output * power off'; kill $$"
 fi
 
 id=${1:-}
+
+# This notification as mako lists it (fr.emersion.Mako, gdbus text).
+entry() {
+    gdbus call --session --dest org.freedesktop.Notifications \
+          --object-path /fr/emersion/Mako \
+          --method fr.emersion.Mako.ListNotifications 2>/dev/null |
+        sed 's/}, {/}\n{/g' | grep "'id': <uint32 $id>"
+}
+
+# One with neither summary nor body (Android's group summaries): hidden by
+# pro1x-mako's config, kept out of the list and the history, no wake.
+if [ -n "$id" ] && e=$(entry) &&
+   printf '%s' "$e" | grep -qF "'summary': <''>" &&
+   printf '%s' "$e" | grep -qF "'body': <''>"; then
+    makoctl dismiss --no-history -n "$id"
+    exit 0
+fi
 
 # Android's notifications, while muted in quick actions (the file below):
 # dismissed at once, kept out of the history, and nothing wakes for them.
 # Waydroid names each app's desktop entry waydroid.<package>.
 muted="${XDG_STATE_HOME:-$HOME/.local/state}/pro1x/waydroid-muted"
 if [ -n "$id" ] && [ -e "$muted" ] &&
-   gdbus call --session --dest org.freedesktop.Notifications \
-         --object-path /fr/emersion/Mako \
-         --method fr.emersion.Mako.ListNotifications 2>/dev/null |
-       sed 's/}, {/}\n{/g' | grep "'id': <uint32 $id>" |
-       grep -q "'desktop-entry': <'waydroid\."; then
+   entry | grep -q "'desktop-entry': <'waydroid\."; then
     makoctl dismiss --no-history -n "$id"
     exit 0
 fi

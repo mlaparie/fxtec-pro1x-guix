@@ -6,6 +6,19 @@
 #   upgrade              update it
 #   android-id           the ID Google asks for to register the device
 #                        (Android must run, and Google Play opened once)
+#   reclaim              move a frozen Android's memory to swap (the
+#                        container's cgroup memory.reclaim); prints the MB
+#                        in RAM before and after
+#   classic-scan on [MIN]|off|status
+#                        let Android's Bluetooth scans find classic
+#                        (BR/EDR) devices for MIN minutes (10), or stop;
+#                        LE only otherwise, which leaves Wi-Fi its 2.4 GHz
+#                        time (waydroid-bt-host reads the file below);
+#                        status prints the minutes left, or off
+#   media-scan PATH|all  have Android's media index scan PATH (a path
+#                        under /sdcard: a new, changed or deleted file of
+#                        a shared folder), or its whole storage
+#                        (pro1x-waydroid-mediascan)
 #
 # State: not yet run on the phone.
 
@@ -23,5 +36,38 @@ case "${1:-}" in
     android-id)
         "$waydroid" shell -- sh -c "sqlite3 /data/data/com.google.android.gsf/databases/gservices.db \
             \"select value from main where name = 'android_id';\"" ;;
-    *) echo "usage: pro1x-waydroid-admin init VANILLA|GAPPS, upgrade, or android-id" >&2; exit 2 ;;
+    reclaim)
+        cg=/sys/fs/cgroup/lxc.payload.waydroid
+        [ "$(cat "$cg/cgroup.freeze")" = 1 ] || { echo "Android is not frozen" >&2; exit 1; }
+        before=$(cat "$cg/memory.current")
+        # It stops short (EAGAIN) when the rest cannot go; what went, went.
+        echo "$before" > "$cg/memory.reclaim" 2>/dev/null || true
+        echo "$((before / 1048576)) $(($(cat "$cg/memory.current") / 1048576))" ;;
+    classic-scan)
+        f=/run/waydroid-bt/classic-scan
+        case "${2:-}" in
+            on)
+                min=${3:-10}
+                case "$min" in ''|*[!0-9]*) echo "minutes: a number" >&2; exit 2 ;; esac
+                mkdir -p "${f%/*}"
+                echo $(( $(date +%s) + min * 60 )) > "$f" ;;
+            off) rm -f "$f" ;;
+            status)
+                left=$(( $(cat "$f" 2>/dev/null || echo 0) - $(date +%s) ))
+                if [ "$left" -gt 0 ]; then echo $(( (left + 59) / 60 )); else echo off; fi ;;
+            *) echo "classic-scan on [MINUTES], off or status" >&2; exit 2 ;;
+        esac ;;
+    media-scan)
+        case "${2:-}" in
+            all) exec "$waydroid" shell -- content call --uri content://media \
+                     --method scan_volume --arg external_primary ;;
+            /sdcard/*)
+                # Not out of the storage.  waydroid shell passes it as one
+                # argument (spaces kept, no shell in between).
+                case "$2" in *..*) echo "media-scan: bad path" >&2; exit 2 ;; esac
+                exec "$waydroid" shell -- content call --uri content://media \
+                     --method scan_file --arg "$2" ;;
+            *) echo "media-scan /sdcard/PATH or all" >&2; exit 2 ;;
+        esac ;;
+    *) echo "usage: pro1x-waydroid-admin init VANILLA|GAPPS, upgrade, android-id, reclaim, classic-scan or media-scan" >&2; exit 2 ;;
 esac

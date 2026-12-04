@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# pro1x-bt-autoconnect — the kernel's Bluetooth background list, as root:
+# sudo without a password (system/mobile.scm), for pro1x-waydroid-wake.
+#
+# A device on the list is watched by the controller in a low-duty
+# background scan (BlueZ's ScanIntervalAutoConnect and ScanWindowAutoConnect,
+# 30 ms every 1.28 s here, system/mobile.scm), with nothing on the CPU until
+# it advertises.  Two actions (mgmt Add Device; BlueZ's D-Bus interface does
+# this only for bonded devices, hence btmgmt):
+#   connect  the controller connects when it advertises; BlueZ then shows
+#            it Connected (LE devices; classic ones, if paired, connect to
+#            the phone by themselves);
+#   report   the kernel only reports it seen (MGMT Device Found); bluetoothd
+#            drops such reports outside a discovery, so they are read from
+#            the management channel (btmon -M) by "seen".
+# Classic (BR/EDR) devices do not advertise: "ping" pages one (an L2CAP
+# echo, l2ping; no profile connects) to learn whether it is in range.
+# waydroid-bt-host uses the same list for its passive connects and may take
+# a device off it when one ends, so pro1x-waydroid-wake adds it again on
+# each check.
+#
+#   pro1x-bt-autoconnect add ADDRESS [connect|report]   on the list (LE
+#                                      public or random, from BlueZ's
+#                                      AddressType); connect by default
+#   pro1x-bt-autoconnect remove ADDRESS   off it
+#   pro1x-bt-autoconnect seen SECONDS ADDRESS...
+#                                      waits SECONDS, prints each ADDRESS
+#                                      the kernel reported seen meanwhile
+#   pro1x-bt-autoconnect ping ADDRESS  exit 0 if the classic device answers
+#                                      (up to the 5 s page timeout)
+#
+# State (2026-12-03, on the phone): add, remove, seen and ping tested by
+# hand; an LE device advertising (the PC) reported seen, not when it
+# stopped; ping answered by the PC when connectable, not by an absent device
+# (5.2 s).  Before this date, add from the daemon did nothing (btmgmt's
+# input at end of file), so the "connected" LE wake never listed a device.
+set -u
+PATH=/run/current-system/profile/bin:$PATH
+
+usage() {
+    echo "Usage: pro1x-bt-autoconnect add ADDRESS [connect|report] | remove ADDRESS | seen SECONDS ADDRESS... | ping ADDRESS" >&2
+    exit 1
+}
+valid() {
+    case "$1" in
+        [0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]) ;;
+        *) usage ;;
+    esac
+}
+# btmgmt does nothing when its input is at end of file (sudo from a daemon
+# started by Sway: /dev/null; 2026-12-03), and can wait: an input held open,
+# and never more than 5 s.
+mgmt() { timeout 5 btmgmt --index 0 "$@" < <(sleep 10) >/dev/null; }
+
+# btmgmt's address types: 1 LE public, 2 LE random.  BlueZ's AddressType by
+# D-Bus (bluetoothctl takes 30 s here, loading 1600 devices first).
+addr_type() {
+    case "$(dbus-send --system --print-reply=literal --dest=org.bluez \
+                "/org/bluez/hci0/dev_$(echo "$1" | tr : _ | tr a-f A-F)" \
+                org.freedesktop.DBus.Properties.Get \
+                string:org.bluez.Device1 string:AddressType 2>/dev/null |
+            awk '{ print $NF }')" in
+        random) echo 2 ;;
+        *) echo 1 ;;
+    esac
+}
+
+[ $# -ge 2 ] || usage
+case "$1" in
+    add)
+        valid "$2"
+        case "${3:-connect}" in
+            connect) action=2 ;;
+            report) action=0 ;;
+            *) usage ;;
+        esac
+        mgmt add-device -a "$action" -t "$(addr_type "$2")" "$2" ;;
+    remove)
+        valid "$2"
+        mgmt del-device -t "$(addr_type "$2")" "$2" ;;
+    seen)
+        secs=$2; shift 2
+        case "$secs" in ''|*[!0-9]*) usage ;; esac
+        [ $# -gt 0 ] || usage
+        for a; do valid "$a"; done
+        # The management channel only (btmon -M), for SECONDS; each Device
+        # Found event names its address on one of the next lines.
+        timeout "$secs" btmon -M 2>/dev/null |
+            awk -v want="$(echo "$*" | tr a-f A-F)" '
+                BEGIN { n = split(want, w, " ") }
+                /MGMT Event: Device Found/ { left = 3; next }
+                left > 0 {
+                    left--
+                    line = toupper($0)
+                    for (i = 1; i <= n; i++)
+                        if (!(w[i] in seen) && index(line, w[i])) {
+                            seen[w[i]] = 1; print w[i]; fflush()
+                        }
+                }' ;;
+    ping)
+        valid "$2"
+        l2ping -c 1 -t 3 "$2" >/dev/null 2>&1 ;;
+    *) usage ;;
+esac
