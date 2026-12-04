@@ -28,7 +28,7 @@ Important, larger:
    (the modem restart too); step 1 later, ask the author again.
 4. [#A] [[*Guix bump: merge =next= with the newest Guix pin, once tested][Guix bump]]: the author wants =next= merged with the newest
    pin, once tested; closes [[*Drop json-c/pro1x's leak patch once the pinned Guix has c4a2ab4]].
-5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (they need DEVICE)][Play Integrity]]: the author wants Boursorama.
+5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)][Play Integrity]]: the author wants Boursorama; route is an Android 11 image.
 6. [#B] [[*A port branch on wl-cast instead of its own stream tools]]: the port still ships
    pro1x-stream-webrtc beside wl-cast.
 7. [#C] (was A) [[*Bootcount fallback; a pinned known-good boot entry]]: the author sees U-Boot at
@@ -333,8 +333,29 @@ not seen on screen (locked).  Nuisance found: the launcher's Google feed gets it
 not written yet.  Property restored to false; takes effect at Android's next restart.
 *** DONE [#A] Waydroid 1.6.3: first start, the quick-actions menu, Freeze and Resume
 Runs with GAPPS and Google Play (2026-11-20, session and container running).
-*** WAIT [#A] Play Integrity for banking apps in Waydroid (they need DEVICE)
+*** WAIT [#A] Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)
 2026-12-04, author: important; the author wants Boursorama.
+2026-12-04, agent (research, no bank login, no logging): the DEVICE/STRONG chase was the wrong
+target.  Boursorama reads two things: a Play license (LICENSED + PLAY_RECOGNIZED: needs genuine
+Google Play services, a Google account, and a Play-Store install; microG cannot, it never
+implements requestAndShowDialog and the app hangs, microG GmsCore #3738, open) and a device
+verdict for which it accepts MEETS_BASIC_INTEGRITY alone (GrapheneOS users work at BASIC only;
+PrivSec banking-apps-compat #147/#719).  Our image already has real Play services, a Google
+account and Boursorama installed via vending, so the Play-license half is fine; only BASIC is
+missing.  But since May 2025 MEETS_BASIC_INTEGRITY on Android 13+ needs hardware Android
+Platform Key Attestation (Google's improvements page), which a container's software keymaster
+cannot give, so Android 13 fails BASIC natively and a fake needs an unrevoked keybox, the same
+blocker as DEVICE.  On Android 11/12 BASIC has no key-attestation requirement; a certified
+fingerprint in build props is enough, which is how degoogled/Waydroid setups passed in
+2023-2024 (matches the author's Droidian memory).
+Best route: switch Waydroid to a GAPPS LineageOS 18.1 (Android 11) image, keep the Google
+account and Play-Store install, set a certified Android 11 fingerprint.  Matched 18.1 GAPPS
+system + MAINLINE vendor (2025-06-28) downloaded to =/root/wd-test= on the phone (downloading;
+not swapped in).  Needs the author: swapping destroys the Android 13 Waydroid data (Tesla,
+2FA app) and breaks the LineageOS-20 Bluetooth/GPS overlay, so ask before swapping; and a new
+device enrolment at the bank usually needs a call to deregister old trusted devices and redo
+KYC (ID+selfie), which only the author can do.  Not yet tested on the device.
+Earlier (2026-11-27) notes below kept for the record.
 2026-11-27, agent, all on the phone: the native verdict fails BASIC, DEVICE and STRONG (Play
 Integrity API Checker).  Official Magisk v31.1 runs in the container when set up live the
 way Magisk's =scripts/avd_setup.sh= does (binaries from the release APK, SHA-256
