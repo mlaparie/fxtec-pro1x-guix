@@ -67,6 +67,9 @@
     ;;                        (the parked car never reached the app's scans)
     ;;   scan-refresh         devices heard in the discovery go to guest scans
     ;;                        every second (the car reached them once in 34 s)
+    ;;   scan-from-signals    (last) the same from BlueZ's property signals:
+    ;;                        each device read once, then repeated from what
+    ;;                        we keep (the per-second reads cost half a core)
     ;;   le-only-while-connected
     ;;                        no BR/EDR Inquiry while the guest connects or is
     ;;                        linked over LE (the car was heard 3 times in
@@ -87,7 +90,8 @@
                "waydroid-host-stack-scan-refresh.patch"
                "waydroid-host-stack-le-only-while-connected.patch"
                "waydroid-host-stack-pause-scans-while-frozen.patch"
-               "waydroid-host-stack-classic-scan-opt-in.patch")))))
+               "waydroid-host-stack-classic-scan-opt-in.patch"
+               "waydroid-host-stack-scan-from-signals.patch")))))
     (build-system cargo-build-system)
     (arguments
      (list
