@@ -111,13 +111,13 @@ if [ "${1:-}" = info ]; then
                 "" \
                 "Bluetooth: the device is seen nearby (nothing connects), or connected.  E.g. a car with a phone key, a headset with its app." \
                 "" \
-                "Seen: a Bluetooth Low Energy device is heard in the phone's low-duty background scan; a classic one (a car's audio, a headset) is called every 3 min while Android sleeps (6, then 10 while it stays away): 5 s of radio time from 2.4 GHz Wi-Fi each, none while the network is busy (the Pause line).  No checks at all while Android runs or with no Bluetooth line on." \
+                "Seen: a Bluetooth LE device heard in a low-duty background scan; a classic one (car audio, headset) called every 3 to 10 min while Android sleeps, 5 s of 2.4 GHz Wi-Fi radio time each, none while the network is busy.  No checks while Android runs." \
                 "" \
                 "Wi-Fi: the network is in range (seen in NetworkManager's own scans), or connected." \
                 "" \
                 "Charger: plugged in." \
                 "" \
-                "Enter turns a line on or off; Right chooses seen or connected.  Only paired devices and networks used before are listed.  A stopped Android is not started.  Checked every 15 s." ;;
+                "Enter: on or off; Right: seen or connected.  Paired devices and known networks only; a stopped Android is not started." ;;
     esac
     exit
 fi
@@ -145,12 +145,13 @@ clear_screen() { printf '\033[H\033[2J\033[3J'; }
 pause() { printf '\nPress any key to go back.\n'; read -rsn1; }
 
 menu() {                        # menu PROMPT: tab-separated lines on stdin
-    # A preview only for the lines that have one (info, below).
+    # A preview only for the lines that have one (info, below), in the
+    # right half, as in quick actions' lists.
     fzf --listen="$sock" --bind='left:abort' --bind='right:accept' --delimiter='\t' --with-nth=2 --prompt="$1 > " \
         --layout=reverse-list --no-info --cycle --margin=1,2 \
         --color=16,gutter:-1 --bind='load:pos(2)' \
-        --preview="pro1x-waydroid info {1}" --preview-window='down,40%,wrap,hidden' \
-        --bind='focus:transform:[ -n "$(pro1x-waydroid info {1})" ] && echo show-preview || echo hide-preview' | cut -f1
+        --preview="pro1x-waydroid info {1}" --preview-window='right,50%,wrap,border-left,hidden' \
+        --bind='focus:transform:[ -n "$(pro1x-waydroid info {1})" ] && echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)+show-preview" || echo hide-preview' | cut -f1
 }
 
 gapps() { grep -q '^system_ota = .*GAPPS' /var/lib/waydroid/waydroid.cfg 2>/dev/null; }
@@ -465,8 +466,9 @@ wake_menu() {
                 --delimiter='\t' --with-nth=3 --prompt="Wake a frozen Android when > " \
                 --layout=reverse-list --no-info --cycle --margin=1,2 \
                 --color=16,gutter:-1 \
-                --preview="$0 info wake | fmt -w 50" \
-                --preview-window=right,50%,wrap,border-left)
+                --preview="$0 info wake" \
+                --preview-window=right,50%,wrap,border-left \
+                --bind='focus:transform:echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)"')
         [ -n "$choices" ] || return
         key=$(printf '%s\n' "$choices" | head -1)
         choices=$(printf '%s\n' "$choices" | tail -n +2)
