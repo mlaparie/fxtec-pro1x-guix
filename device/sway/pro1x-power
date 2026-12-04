@@ -68,26 +68,34 @@ mah=3150000; read -r mah 2>/dev/null < $bat/charge_full_design; mah=$(( mah / 10
 
 # ── The logger ────────────────────────────────────────────────────────────
 # The columns, tab-separated.  mA is negative while discharging; mW is
-# mV * mA / 1000; busy is the CPU's busy share since the previous line, in
-# %; susp, forks and wlan are counters since boot (suspend_stats/success,
-# /proc/stat processes, wlan0 rx + tx bytes): their differences between two
-# lines say what happened in between.
-header=$'time\tst\tmV\tmA\tpct\tmAh\tdC\tscr\tbri\tbusy\tsusp\tforks\twlan'
+# mV * mA / 1000; ocv is the gauge's open-circuit voltage (the battery's
+# charge without the load); soc is the CPU cluster's temperature in tenths
+# of a degree (cpu0123-thermal; the gauge has no temperature); busy is the
+# CPU's busy share since the previous line, in %; susp, forks and wlan are
+# counters since boot (suspend_stats/success, /proc/stat processes, wlan0
+# rx + tx bytes): their differences between two lines say what happened in
+# between.
+header=$'time\tst\tmV\tmA\tpct\tocv\tsoc\tscr\tbri\tbusy\tsusp\tforks\twlan'
 
 watch() {                       # watch SECONDS: the sampler; builtins only
-    local iv=$1 fd st v i cap chg tmp scr br susp rx tx forks k a b c d e f g h _
-    local busy tot pbusy ptot b10 now scrb
+    local iv=$1 fd st v i cap ocv tmp scr br susp rx tx forks k a b c d e f g h _
+    local busy tot pbusy ptot b10 now scrb zone z t
     exec {fd}<> <(:)            # a pipe never at EOF: read -t on it sleeps
     exec 2>/dev/null            # a file absent (wlan0 down): no message
     trap 'rm -f "$watchpid"; exit' TERM INT HUP
     printf '%s %s %s\n' "$$" "$iv" "$EPOCHSECONDS" > "$watchpid"
     [ -s "$tsv" ] || printf '%s\n' "$header" > "$tsv"
+    # The CPU cluster's thermal zone, by its type: the numbers move.
+    zone=/dev/null
+    for z in /sys/class/thermal/thermal_zone*; do
+        read -r t < "$z/type" && [ "$t" = cpu0123-thermal ] && { zone=$z/temp; break; }
+    done
     pbusy= ptot=
     while :; do
-        st=? v=0 i=0 cap=0 chg=0 tmp=0 scr=? br=0 susp=0 rx=0 tx=0 forks=0
+        st=? v=0 i=0 cap=0 ocv=0 tmp=0 scr=? br=0 susp=0 rx=0 tx=0 forks=0
         read -r st < $bat/status; read -r v < $bat/voltage_now
         read -r i < $bat/current_now; read -r cap < $bat/capacity
-        read -r chg < $bat/charge_counter; read -r tmp < $bat/temp
+        read -r ocv < $bat/voltage_ocv; read -r tmp < "$zone"
         read -r scr < "$dsi/dpms"; read -r br < "$backlight/brightness"
         read -r susp < /sys/power/suspend_stats/success
         read -r rx < /sys/class/net/wlan0/statistics/rx_bytes
@@ -105,12 +113,14 @@ watch() {                       # watch SECONDS: the sampler; builtins only
         scrb=0; [ "$scr" = On ] && scrb=1
         printf '%s\t%s\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%d.%d\t%s\t%s\t%d\n' \
             "$EPOCHSECONDS" "${st:0:1}" "$(( v / 1000 ))" "$(( i / 1000 ))" "$cap" \
-            "$(( chg / 1000 ))" "$tmp" "$scrb" "$br" \
+            "$(( ocv / 1000 ))" "$(( tmp / 100 ))" "$scrb" "$br" \
             "$(( b10 / 10 ))" "$(( b10 % 10 ))" "$susp" "$forks" "$(( rx + tx ))" >> "$tsv"
-        # Until the next multiple of the interval: the lines keep their grid
-        # after a suspend, whose time the sleep below does not count.
-        now=$EPOCHSECONDS
-        read -r -t $(( iv - now % iv )) -u "$fd" _
+        # Until the next multiple of the interval, to the microsecond: the
+        # lines keep their grid after a suspend, whose time the sleep does
+        # not count.
+        now=${EPOCHREALTIME/./}; now=$(( iv * 1000000 - now % (iv * 1000000) ))
+        printf -v now '%d.%06d' $(( now / 1000000 )) $(( now % 1000000 ))
+        read -r -t "$now" -u "$fd" _
     done
 }
 
@@ -635,7 +645,7 @@ hint() {                        # hint KEY: the right pane's explanation
         10|30|120) echo "What draws the battery now: the gauge's mW and %/h, then the CPU, GPU, display, radios and DSPs, and the processes, interrupts and wakeups with their share.  Keep using the phone, or leave it.  Unplug first: on USB the drain reads zero." ;;
         bg) echo "The same report over 10 min, measured in the background.  Start it, lock the phone, read it under Reports: the idle drain and what ran meanwhile." ;;
         reports) echo "The saved 10 min reports.  Enter reads one, Del removes it." ;;
-        logger) echo "A sampler in the background: every $(cat "$logflag" 2>/dev/null || echo 30) s it writes the battery (mV, mA, %, temperature), the screen, the CPU load and a few counters to ~/.local/state/pro1x/power.tsv.  One bash process and no commands; it stops while the phone sleeps and never wakes it.  Starts at login while on."
+        logger) echo "A sampler in the background: every $(cat "$logflag" 2>/dev/null || echo 30) s it writes the battery (mV, mA, %), the screen, the CPU load and temperature and a few counters to ~/.local/state/pro1x/power.tsv.  One bash process and no commands; it stops while the phone sleeps and never wakes it.  Starts at login while on."
             watch_cost | sed 's/^/\nNow: /' ;;
         interval) echo "How often the logger writes a line.  A line is 60 bytes: 30 s is 3 MB a year." ;;
         plot) echo "The drain (mW) and the battery (%) over the last hours or days, from the log, and the average drain with the screen off and on.  Redrawn at the logger's interval while it runs." ;;
