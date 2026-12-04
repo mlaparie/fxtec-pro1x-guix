@@ -540,9 +540,9 @@ screen-keyboard-enabled=true
 
 (define* (pro1x-mobile-operating-system #:key (root-ssh-keys '()))
   "Return the Pro¹x mobile operating system; ROOT-SSH-KEYS are public key
-files root may log in with.  It boots on both layouts
-of scripts/flash.sh, plain or encrypted: it finds out which from the disk
-(services/fde.scm)."
+files root may log in with.  It boots the encrypted layout of
+scripts/flash.sh, and a plain one flashed before: it finds out which from
+the disk (services/fde.scm)."
 (operating-system
   (host-name "pro1x")
   (timezone "UTC")

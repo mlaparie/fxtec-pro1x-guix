@@ -168,7 +168,7 @@ downloads them (mobile internet pauses briefly).
   `123456`; change it then, and again after a reflash (the backup does not
   carry it).
 - Another account's, as root: `sudo passwd NAME`.
-- The disk passphrase (encrypted phones): it is in the LUKS header on
+- The disk passphrase: it is in the LUKS header on
   `/dev/mapper/pro1x-part`, and `sudo guix shell cryptsetup -- cryptsetup
   luksChangeKey /dev/mapper/pro1x-part` changes it (not yet tried on the
   phone; before 2026-11-18 the container was on `/dev/loop0`).  The prompt at boot has the US layout.

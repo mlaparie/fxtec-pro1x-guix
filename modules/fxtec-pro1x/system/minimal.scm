@@ -6,8 +6,9 @@
 ;;; Or on an aarch64 machine / via offloading:
 ;;;   guix system reconfigure systems/minimal.scm
 ;;;
-;;; Flash (after building u-boot-pro1x separately):
-;;;   See scripts/flash.sh
+;;; It cannot be flashed: scripts/flash.sh writes only the encrypted layout,
+;;; and this system's initrd cannot unlock it (the mobile system's can).  It
+;;; is kept as a quick build baseline.
 
 (define-module (fxtec-pro1x system minimal)
   #:export (pro1x-minimal-operating-system))

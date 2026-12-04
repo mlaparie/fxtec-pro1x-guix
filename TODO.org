@@ -35,7 +35,7 @@ Important, larger:
    each boot; it matters only for kernel deploys while the author is away.
 Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, sensor power off when idle][fingerprint interrupt]] A to B (comfort);
 [[*Wi-Fi: 500 ms to the router on the home network's 2.4 GHz band][2.4 GHz Wi-Fi]] B to C (40 ms now);
-[[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user).
+[[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user; cancelled 2026-12-04, encryption mandatory).
 
 * State on the phone
 - 2026-12-01: generation 301 (=main= ca1c134, deployed from the PC over Tailscale), same
@@ -810,7 +810,14 @@ Code done (the commit after this note): btrfs root only, no root-type check in t
 resize btrfs only; the phone's config.scm had no ext4 pin.  The flash scripts keep reading an
 ext4 rootfs (a locally built image is ext4).
 The phone runs btrfs since 2026-11-08; no one else installed the port (author).
-*** TODO [#B] Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)
+*** CANCELLED [#B] Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)
+2026-12-04, author: encryption is mandatory.  =scripts/flash.sh= is the encrypted flash now
+(flash-encrypted.sh merged into it, the plain path removed; =--encrypt= accepted, ignored).
+The initrd still boots a plain layout flashed before.  =systems/minimal.scm= stays as a build
+baseline but cannot be installed (no unlock in its initrd): drop it, or give it the mobile
+system's initrd, if it is ever wanted on the phone.  The merged script made images with
+=--output= from a dummy U-Boot and ext4 root (passphrase checked on the header); not yet run
+against the phone.
 *** WAIT [#B] After the reflash: a reboot test, the new U-Boot entry
 *** TODO [#C] Bootcount fallback; a pinned known-good boot entry
 2026-12-04, author: maybe not needed while U-Boot shows at boot; it matters only for kernel

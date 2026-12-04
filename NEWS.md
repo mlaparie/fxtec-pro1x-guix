@@ -40,6 +40,8 @@ Being tested on the phone; the next release will sum it up.
 
 - Licence: AGPL-3.0-or-later (GPL-3.0-or-later until 2026-11-22).
 - The root is btrfs only.
+- The root is always encrypted (LUKS2): `scripts/flash.sh` is the encrypted
+  flash (flash-encrypted.sh merged into it); the unencrypted install is gone.
 - Opacity down is Shift+Super+o (Ctrl+Super+o names a workspace).
 
 ## 0.5.0 — 2026-11-12

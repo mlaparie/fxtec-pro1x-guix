@@ -1,7 +1,25 @@
 #!/usr/bin/env bash
-# scripts/flash.sh — flash U-Boot and a Guix system onto the F(x)tec Pro1X
+# scripts/flash.sh — flash U-Boot and an encrypted Guix system onto the F(x)tec Pro¹x
 #
 # Run with --help for usage.
+#
+# Writes: dtbo (erase), boot_a, boot_b, vbmeta_a, vbmeta_b, userdata (erase, then
+# flash), active slot A.  With --boot-only: boot_a and boot_b alone.  With
+# --output: nothing, it stops before.  It never touches persist, modemst1,
+# modemst2, fsg or fsc.
+#
+# The root is always encrypted (LUKS2): the passphrase is asked here, on the PC,
+# and typed at the phone's slide-out keyboard at each boot, in the initrd: plain
+# US layout, no keyd: a symbol is where a US keyboard has it (the author's
+# passphrase with symbols worked, 2026-11-05).  The unencrypted layout was
+# dropped on 2026-12-04 (it could not flash a btrfs root); the systems' initrd
+# still boots a phone flashed that way before (services/fde.scm).
+#
+# State: the encrypted flash runs on the phone since 2026-11-05 (CI rootfs, then
+# a btrfs one on 2026-11-08), tested in QEMU (tools/fde-qemu-test.py).  The
+# first flash sent an empty userdata (fastboot 7.1.2); now sent as sparse parts
+# (mksparse.py).  The script was flash.sh (front end) plus flash-encrypted.sh
+# (assembly) until 2026-12-04; merged, the merged script not yet run on a phone.
 
 set -euo pipefail
 
@@ -14,7 +32,6 @@ OPT_UBOOT=""
 OPT_DTB=""
 OPT_ROOTFS=""
 OPT_BOOT_ONLY=false
-OPT_ENCRYPT=false
 OPT_OUTPUT=""
 VERBOSE=false
 
@@ -23,8 +40,16 @@ PAGESIZE=4096
 BASE=0x00000000
 KERNEL_OFFSET=0x00008000
 RAMDISK_OFFSET=0x01000000
-SECOND_OFFSET=0x00f00000
 TAGS_OFFSET=0x00000100
+
+# ── Encrypted layout ─────────────────────────────────────────────────────────
+BOOT_MIB=512                    # %pro1x-boot-area-mib in services/fde.scm
+LUKS_PAYLOAD_MIB=16
+DTB=qcom/sm6115-fxtec-pro1x.dtb
+# Fixed, not --pbkdf-force-time: that would be measured on this PC and take far
+# longer on the phone, at every boot.
+PBKDF_ITERATIONS=4
+PBKDF_MEMORY_KIB=262144
 
 die()  { echo "error: $*" >&2; exit 1; }
 ask()  { local yn; read -r -p "$1 [Y/n] " yn; [[ "${yn:-Y}" =~ ^[Yy]$ ]]; }
@@ -121,27 +146,25 @@ show_help() {
     cat <<EOF
 Usage: bash scripts/flash.sh [OPTIONS]
 
-Flash U-Boot and a Guix root filesystem onto the F(x)tec Pro1X via fastboot.
-The device must be in fastboot mode (hold Vol-Down at power-on).
+Flash U-Boot and an encrypted Guix system onto the F(x)tec Pro¹x via fastboot.
+The root is always encrypted (LUKS2): the script asks for the passphrase, and
+the phone asks for it at each boot, typed at the slide-out keyboard (US layout).
+The device must be in the stock fastboot mode (hold Vol-Down at power-on).
 fastboot commands are run via sudo internally (USB device access).
 
 Options:
   --uboot FILE     Path to u-boot-nodtb.bin
   --dtb FILE       Path to sm6115-fxtec-pro1x.dtb (default: same dir as --uboot)
   --rootfs FILE    Path to rootfs.img (the root alone: btrfs from CI, or ext4)
-  --system FILE    Guix system .scm (prompted interactively if omitted)
+  --system FILE    Guix system .scm built on (fxtec-pro1x system mobile), whose
+                   initrd unlocks the disk  [default: systems/mobile.scm]
   --boot-only      Flash U-Boot alone (boot_a, boot_b): userdata is kept
-  --encrypt        LUKS2 full-disk encryption (flash-encrypted.sh), asks for the
-                   passphrase; mobile.scm only.  With --rootfs: an image that
-                   finds the layout itself (built after 2026-11-04).  Without
-                   this flag, a terminal is asked whether to encrypt (mobile.scm)
   --output DIR     Write the images to DIR and stop: nothing is flashed
   -v, --verbose    Show all dd progress and suppress no stderr output
   -h, --help       Show this help
 
-Systems in systems/:
-  mobile.scm           The phone system  [default]
-  minimal.scm          Headless, SSH only (fast build, good for testing)
+Writes: dtbo (erase), boot_a, boot_b, vbmeta_a, vbmeta_b, userdata (erase,
+then flash), active slot A.  --boot-only: boot_a and boot_b only.
 
 Artifact discovery (tried in order for both U-Boot and rootfs):
   1. Explicit flag (--uboot / --rootfs)
@@ -150,8 +173,9 @@ Artifact discovery (tried in order for both U-Boot and rootfs):
   4. Guix build — offered interactively if not cached (U-Boot: ~2 h; rootfs: ~30 min)
 
 If guix is in PATH, the script re-execs itself inside "guix shell -m manifest.scm"
-for a reproducible tooling environment (fastboot, mkbootimg, partx, e2label).
-Without guix, those tools must already be installed.
+for a reproducible tooling environment (fastboot, mkbootimg, util-linux,
+e2fsprogs, cryptsetup).  Without guix, those tools must already be installed,
+and pro1x-xts-encrypt is still built with guix.
 
 Examples:
   bash scripts/flash.sh
@@ -170,7 +194,7 @@ while [[ $# -gt 0 ]]; do
         --rootfs)       OPT_ROOTFS="$2"; shift 2 ;;
         --system)       SYSTEM="$2";     shift 2 ;;
         --boot-only)    OPT_BOOT_ONLY=true; shift ;;
-        --encrypt)      OPT_ENCRYPT=true; shift ;;
+        --encrypt)      shift ;;        # the default now; kept for old commands
         --output)       OPT_OUTPUT="$2"; shift 2 ;;
         -v|--verbose)   VERBOSE=true;    shift ;;
         -h|--help)      show_help; exit 0 ;;
@@ -178,10 +202,6 @@ while [[ $# -gt 0 ]]; do
         *) die "Unknown argument: $1  (try --help)" ;;
     esac
 done
-# Only the mobile system's initrd can unlock the disk.
-if [[ "$OPT_ENCRYPT" == true && "$SYSTEM" != "systems/mobile.scm" ]]; then
-    die "--encrypt needs systems/mobile.scm"
-fi
 
 # ── Tool environment ──────────────────────────────────────────────────────────
 # Re-exec inside guix shell for a reproducible tooling environment.
@@ -191,50 +211,26 @@ if [[ -z "${_IN_GUIX_SHELL:-}" ]] && command -v guix >/dev/null 2>&1; then
     export _IN_GUIX_SHELL=1
     exec guix shell -m "$MANIFEST" -- bash "$0" "${ORIG_ARGS[@]}"
 fi
-for _t in fastboot mkbootimg partx e2label python3; do
+for _t in fastboot mkbootimg partx blkid e2label mke2fs debugfs cryptsetup python3; do
     command -v "$_t" >/dev/null 2>&1 \
-        || die "$_t not found (Guix unavailable; install fastboot mkbootimg util-linux e2fsprogs python3)"
+        || die "$_t not found (Guix unavailable; install fastboot mkbootimg util-linux e2fsprogs cryptsetup python3)"
 done
 
 # fastboot needs USB device access — wrap with sudo.
 # Capture the real path now so sudo gets the store path, not a shell function.
-export _FASTBOOT_BIN="$(command -v fastboot)"
+_FASTBOOT_BIN="$(command -v fastboot)"
 fastboot() { sudo "$_FASTBOOT_BIN" "$@"; }
 
 TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
+cleanup() {
+    [[ -f "$TMPDIR/volkey.bin" ]] && shred -u "$TMPDIR/volkey.bin"
+    [[ -f "$TMPDIR/passphrase.bin" ]] && shred -u "$TMPDIR/passphrase.bin"
+    rm -rf "$TMPDIR"
+}
+trap cleanup EXIT
 
-# ── Select system (when we'll need to build one) ──────────────────────────────
-# Prompt only if no --system flag, no --rootfs flag, and no local rootfs.img.
-if [[ -z "$OPT_ROOTFS" && "$OPT_BOOT_ONLY" == false && "$OPT_ENCRYPT" == false && "$SYSTEM" == "systems/mobile.scm" ]]; then
-    mapfile -t SCMS < <(ls systems/*.scm 2>/dev/null | sort)
-    if [[ ${#SCMS[@]} -gt 1 ]]; then
-        echo "Available systems:"
-        for i in "${!SCMS[@]}"; do
-            printf "  %d) %s\n" "$((i+1))" "${SCMS[$i]}"
-        done
-        # Default to mobile.scm if present, else item 1
-        default_idx=1
-        for i in "${!SCMS[@]}"; do
-            [[ "${SCMS[$i]}" == "systems/mobile.scm" ]] && default_idx=$((i+1)) && break
-        done
-        read -r -p "Select [$default_idx]: " _pick
-        _pick="${_pick:-$default_idx}"
-        [[ "$_pick" =~ ^[0-9]+$ && "$_pick" -ge 1 && "$_pick" -le "${#SCMS[@]}" ]] \
-            || die "invalid selection"
-        SYSTEM="${SCMS[$((_pick-1))]}"
-    fi
-fi
-echo "System: $SYSTEM"
-echo ""
-
-# ── Encryption ────────────────────────────────────────────────────────────────
-# Asked when flashing by hand without --encrypt.  Only the mobile system's
-# initrd can unlock the disk; U-Boot alone does not touch userdata.
-if [[ "$OPT_ENCRYPT" == false && "$OPT_BOOT_ONLY" == false && "$SYSTEM" == "systems/mobile.scm" && -t 0 ]]; then
-    read -r -p "Encrypt the disk (LUKS2, asks for a passphrase)? [y/N] " _encrypt
-    _encrypt="${_encrypt//$'\r'/}"
-    [[ "$_encrypt" =~ ^[Yy]$ ]] && OPT_ENCRYPT=true
+if [[ "$OPT_BOOT_ONLY" == false && -z "$OPT_ROOTFS" ]]; then
+    echo "System: $SYSTEM"
     echo ""
 fi
 
@@ -282,31 +278,29 @@ fi
 [[ -f "$UBOOT_BIN" ]] || die "not found: $UBOOT_BIN"
 [[ -f "$UBOOT_DTB" ]] || die "not found: $UBOOT_DTB"
 
-wrap_uboot() {
-    echo "==> Wrapping U-Boot as boot.img…"
-    # U-Boot's ARM64 Image header has text_offset = -0x80000000 (bytes 8-15).
-    # The Qualcomm ABL rejects that and falls straight back to fastboot.
-    # Zero the field so ABL sees offset=0 (same as Linux) and accepts the image.
-    # Gzip-compress and append the DTB so ABL extracts it and passes it in x0.
-    cp "$UBOOT_BIN" "$TMPDIR/u-boot.bin"
-    chmod +w "$TMPDIR/u-boot.bin"
-    printf '\x00\x00\x00\x00\x00\x00\x00\x00' \
-        | quiet dd of="$TMPDIR/u-boot.bin" bs=1 seek=8 count=8 conv=notrunc
-    gzip --no-name -9 -c "$TMPDIR/u-boot.bin" > "$TMPDIR/u-boot.bin.gz"
-    cat "$TMPDIR/u-boot.bin.gz" "$UBOOT_DTB" > "$TMPDIR/u-boot.bin.gz-dtb"
-    mkbootimg \
-        --kernel  "$TMPDIR/u-boot.bin.gz-dtb" \
-        --pagesize  $PAGESIZE \
-        --base      $BASE \
-        --kernel_offset  $KERNEL_OFFSET \
-        --ramdisk_offset $RAMDISK_OFFSET \
-        --tags_offset    $TAGS_OFFSET \
-        --output "$TMPDIR/boot.img"
-}
+# ── Wrap U-Boot as boot.img ───────────────────────────────────────────────────
+# U-Boot's ARM64 Image header has text_offset = -0x80000000 (bytes 8-15).
+# The Qualcomm ABL rejects that and falls straight back to fastboot.
+# Zero the field so ABL sees offset=0 (same as Linux) and accepts the image.
+# Gzip-compress and append the DTB so ABL extracts it and passes it in x0.
+echo "==> Wrapping U-Boot as boot.img…"
+cp "$UBOOT_BIN" "$TMPDIR/u-boot.bin"
+chmod +w "$TMPDIR/u-boot.bin"
+printf '\x00\x00\x00\x00\x00\x00\x00\x00' \
+    | quiet dd of="$TMPDIR/u-boot.bin" bs=1 seek=8 count=8 conv=notrunc
+gzip --no-name -9 -c "$TMPDIR/u-boot.bin" > "$TMPDIR/u-boot.bin.gz"
+cat "$TMPDIR/u-boot.bin.gz" "$UBOOT_DTB" > "$TMPDIR/u-boot.bin.gz-dtb"
+mkbootimg \
+    --kernel  "$TMPDIR/u-boot.bin.gz-dtb" \
+    --pagesize  $PAGESIZE --base $BASE \
+    --kernel_offset  $KERNEL_OFFSET \
+    --ramdisk_offset $RAMDISK_OFFSET \
+    --tags_offset    $TAGS_OFFSET \
+    --output "$TMPDIR/boot.img"
+[[ -s "$TMPDIR/boot.img" ]] || die "boot.img is empty"
 
 # U-Boot alone: the menu's environment changes, say.  Userdata is not touched.
 if [[ "$OPT_BOOT_ONLY" == true ]]; then
-    wrap_uboot
     if [[ -n "$OPT_OUTPUT" ]]; then
         mkdir -p "$OPT_OUTPUT"
         cp "$TMPDIR/boot.img" "$OPT_OUTPUT/"
@@ -324,69 +318,167 @@ if [[ "$OPT_BOOT_ONLY" == true ]]; then
     exit 0
 fi
 
-# Encrypted path: find the disk image here, export everything, delegate assembly.
-if [[ "$OPT_ENCRYPT" == true ]]; then
-    DISK_IMAGE=""
-    if [[ -z "$OPT_ROOTFS" ]]; then
-        echo "==> System image ($SYSTEM)"
-        DISK_IMAGE=$(guix_select_or_build "system image" \
-            guix system image --image-type=efi-raw --system="$ARCH" -L modules "$SYSTEM")
-        [[ -f "$DISK_IMAGE" ]] || die "System image not found: $DISK_IMAGE"
-    fi
-    export _UBOOT_BIN="$UBOOT_BIN" _UBOOT_DTB="$UBOOT_DTB" _DISK_IMAGE="$DISK_IMAGE" _ROOTFS="$OPT_ROOTFS" _OUTPUT_DIR="$OPT_OUTPUT"
-    exec bash "$SCRIPT_DIR/flash-encrypted.sh"
-fi
-
-# The plain layout puts the image's ext4 root on userdata as it is, and the
-# systems declare a btrfs root now (system/common.scm): that phone would not
-# boot.  Until the plain layout gets the btrfs root too, only U-Boot alone.
-if [[ "$OPT_BOOT_ONLY" == false ]]; then
-    die "the plain layout is not ready for the btrfs root yet: use --encrypt (or --boot-only)"
-fi
-
-# ── Find rootfs ───────────────────────────────────────────────────────────────
-echo "==> Rootfs"
-ROOTFS_FLASH=""   # final path passed to fastboot
-NEED_EXTRACT=false
+# ── Find the system image ─────────────────────────────────────────────────────
 DISK_IMAGE=""
-
-if [[ -n "$OPT_ROOTFS" ]]; then
-    ROOTFS_FLASH="$OPT_ROOTFS"
-elif command -v guix >/dev/null 2>&1; then
+if [[ -z "$OPT_ROOTFS" ]]; then
+    command -v guix >/dev/null 2>&1 \
+        || die "Guix is not installed — pass --rootfs (a CI or release rootfs.img)"
+    echo "==> System image ($SYSTEM)"
     DISK_IMAGE=$(guix_select_or_build "system image" \
         guix system image --image-type=efi-raw --system="$ARCH" -L modules "$SYSTEM")
     [[ -f "$DISK_IMAGE" ]] || die "System image not found: $DISK_IMAGE"
-    NEED_EXTRACT=true
-else
-    die "rootfs.img not found and Guix is not installed — pass --rootfs or install Guix"
 fi
 
-# ── Prepare artifacts ─────────────────────────────────────────────────────────
-wrap_uboot
-
-if [[ "$NEED_EXTRACT" == true ]]; then
-    echo "==> Extracting root partition from disk image…"
+# ── Extract root partition ────────────────────────────────────────────────────
+# A CI rootfs.img is btrfs (the systems declare a btrfs root, and CI builds
+# it so); an image built here, or an older CI one, has an ext4 root, for a
+# system that declares ext4.  Either goes into the container as it is.
+echo "==> Extracting root partition…"
+if [[ -n "$OPT_ROOTFS" ]]; then
+    ROOT_FS=$(blkid -o value -s TYPE "$OPT_ROOTFS" 2>/dev/null || true)
+    [[ "$ROOT_FS" == btrfs || "$ROOT_FS" == ext4 ]] \
+        || die "$OPT_ROOTFS is neither btrfs nor ext4 (${ROOT_FS:-unknown})"
+    ROOT="$TMPDIR/root.$ROOT_FS"
+    cp --reflink=auto "$OPT_ROOTFS" "$ROOT"
+    chmod +w "$ROOT"
+else
+    ROOT_FS=ext4
+    ROOT="$TMPDIR/root.ext4"
     PART_INFO=$(partx -o START,SECTORS -g -n 2 "$DISK_IMAGE")
     PART_START=$(echo "$PART_INFO" | awk '{print $1}')
     PART_SECTORS=$(echo "$PART_INFO" | awk '{print $2}')
-    [[ -n "$PART_START" && -n "$PART_SECTORS" ]] \
-        || die "Could not read partition table from disk image"
+    [[ -n "$PART_START" && -n "$PART_SECTORS" ]] || die "Could not read partition table"
     DD_PROGRESS=(); [[ "$VERBOSE" == true ]] && DD_PROGRESS=(status=progress)
-    dd if="$DISK_IMAGE" of="$TMPDIR/rootfs.img" \
+    dd if="$DISK_IMAGE" of="$ROOT" \
         bs=512 skip="$PART_START" count="$PART_SECTORS" "${DD_PROGRESS[@]}"
-    ROOTFS_FLASH="$TMPDIR/rootfs.img"
-    ROOTFS_MIB=$(( PART_SECTORS / 2048 ))
+fi
+ROOT_MIB=$(( $(wc -c < "$ROOT") / 1048576 ))
+[[ "$ROOT_MIB" -gt 0 ]] || die "rootfs is empty"
+echo "    root ($ROOT_FS): ${ROOT_MIB} MiB"
+if [[ "$ROOT_FS" == ext4 ]]; then
+    ACTUAL=$(e2label "$ROOT" 2>/dev/null || true)
+    [[ "$ACTUAL" == "guix" ]] || e2label "$ROOT" guix
+fi
+
+# ── Boot files ────────────────────────────────────────────────────────────────
+# The plain area as device/boot/pro1x-boot-menu keeps it on the phone: the image's
+# own entry, with its store paths under /files, at /boot/extlinux/extlinux.conf,
+# where U-Boot reads it.  From the first deploy on, the phone keeps it up to date.
+# ext4: read with debugfs; btrfs: mounted read-only (as root: sudo resets PATH,
+# the tools by their path).
+echo "==> Extracting boot files…"
+if [[ "$ROOT_FS" == btrfs ]]; then
+    MNT="$TMPDIR/root-mnt"
+    mkdir -p "$MNT"
+    sudo "$(command -v mount)" -o loop,ro "$ROOT" "$MNT"
+    unmount_root() { sudo "$(command -v umount)" "$MNT"; }
+    trap 'unmount_root 2>/dev/null; cleanup' EXIT
+    read_file() { cat "$MNT$1" 2>/dev/null; }
+    extract() {                 # extract IMAGE-PATH TARGET
+        mkdir -p "$(dirname "$2")"
+        cp "$MNT$1" "$2" 2>/dev/null
+        [[ -s "$2" ]] || die "cannot read $1 from the image"
+    }
 else
-    ROOTFS_MIB=$(( $(wc -c < "$ROOTFS_FLASH") / 1024 / 1024 ))
+    read_file() { debugfs -R "cat $1" "$ROOT" 2>/dev/null; }
+    extract() {                 # extract IMAGE-PATH TARGET
+        mkdir -p "$(dirname "$2")"
+        debugfs -R "dump $1 $2" "$ROOT" 2>/dev/null
+        [[ -s "$2" ]] || die "cannot read $1 from the image"
+    }
+fi
+EXTLINUX_CONF=$(read_file /boot/extlinux/extlinux.conf || true)
+[[ -n "$EXTLINUX_CONF" ]] || die "no /boot/extlinux/extlinux.conf in the image"
+
+field() { echo "$EXTLINUX_CONF" | awk -v f="$1" '$1 == f { print $2; exit }'; }
+KERNEL_PATH=$(field KERNEL)
+INITRD_PATH=$(field INITRD)
+FDT_DIR=$(field FDTDIR)
+[[ -n "$KERNEL_PATH" && -n "$INITRD_PATH" && -n "$FDT_DIR" ]] \
+    || die "extlinux.conf lacks KERNEL, INITRD or FDTDIR"
+
+plain_path() { echo "$1" | sed 's|^/gnu/store/|/files/|; s|/lib/dtbs$|/dtbs|'; }
+BOOT_DIR="$TMPDIR/boot-area"
+extract "$KERNEL_PATH" "$BOOT_DIR$(plain_path "$KERNEL_PATH")"
+extract "$INITRD_PATH" "$BOOT_DIR$(plain_path "$INITRD_PATH")"
+extract "$FDT_DIR/$DTB" "$BOOT_DIR$(plain_path "$FDT_DIR")/$DTB"
+if [[ "$ROOT_FS" == btrfs ]]; then
+    unmount_root
+    trap cleanup EXIT
+fi
+mkdir -p "$BOOT_DIR/boot/extlinux"
+# First entry only: the image has one generation.
+echo "$EXTLINUX_CONF" |
+    sed 's#\(KERNEL\|INITRD\|FDTDIR\) */gnu/store/#\1 /files/#; s#/lib/dtbs$#/dtbs#' \
+    > "$BOOT_DIR/boot/extlinux/extlinux.conf"
+if grep -Eq '^ *(KERNEL|INITRD|FDTDIR) +/gnu/store/' "$BOOT_DIR/boot/extlinux/extlinux.conf"; then
+    die "extlinux.conf still points into the store, out of U-Boot's reach"
 fi
 
-ACTUAL_LABEL=$(quiet e2label "$ROOTFS_FLASH" || true)
-if [[ "$ACTUAL_LABEL" != "guix" ]]; then
-    echo "    Relabelling root partition 'guix' (was: '${ACTUAL_LABEL:-<none>}')…"
-    e2label "$ROOTFS_FLASH" guix
-fi
+echo "==> Creating plain boot ext4 (${BOOT_MIB} MiB)…"
+mke2fs -q -t ext4 -L guixboot -E lazy_itable_init=0,lazy_journal_init=0 \
+    -d "$BOOT_DIR" "$TMPDIR/boot.ext4" "${BOOT_MIB}M"
 
-echo "==> Generating vbmeta with verification disabled…"
+# ── Passphrase ────────────────────────────────────────────────────────────────
+echo ""
+echo "Disk encryption passphrase: typed at the phone's keyboard at each boot,"
+echo "US layout.  Enter it (will not echo):"
+read -rs PASSPHRASE1; echo ""
+echo "Confirm passphrase:"
+read -rs PASSPHRASE2; echo ""
+[[ "$PASSPHRASE1" == "$PASSPHRASE2" ]] || die "passphrases do not match"
+[[ -n "$PASSPHRASE1" ]]                || die "passphrase must not be empty"
+PASSPHRASE="$PASSPHRASE1"
+unset PASSPHRASE1 PASSPHRASE2
+
+# ── pro1x-xts-encrypt ────────────────────────────────────────────────────────
+echo "==> pro1x-xts-encrypt"
+XTS_PKG=$(guix build pro1x-xts-encrypt -L "$SCRIPT_DIR/../modules" --fallback \
+    2>&1 | grep '^/gnu/store' | grep -v '\.drv$' | tail -1)
+XTS_ENC="$XTS_PKG/bin/pro1x-xts-encrypt"
+[[ -x "$XTS_ENC" ]] || die "pro1x-xts-encrypt not found at $XTS_ENC"
+
+# ── LUKS2 container, in place in userdata.img ─────────────────────────────────
+# The header alone goes through a small file; the encrypted root is written straight
+# into the image, so the build needs room for the root and the image, not more.
+echo "==> Creating LUKS2 header…"
+ROOT_SIZE=$(wc -c < "$ROOT")
+truncate -s "$(( LUKS_PAYLOAD_MIB + 1 ))M" "$TMPDIR/luks-header.bin"
+dd if=/dev/urandom of="$TMPDIR/volkey.bin" bs=64 count=1 2>/dev/null
+printf '%s' "$PASSPHRASE" > "$TMPDIR/passphrase.bin"
+unset PASSPHRASE
+cryptsetup luksFormat \
+    --type luks2 --cipher aes-xts-plain64 --key-size 512 \
+    --hash sha256 --pbkdf argon2id \
+    --pbkdf-memory "$PBKDF_MEMORY_KIB" --pbkdf-parallel 1 \
+    --pbkdf-force-iterations "$PBKDF_ITERATIONS" \
+    --sector-size 512 --align-payload 32768 \
+    --volume-key-file "$TMPDIR/volkey.bin" \
+    --key-file        "$TMPDIR/passphrase.bin" \
+    --batch-mode "$TMPDIR/luks-header.bin"
+shred -u "$TMPDIR/passphrase.bin"
+
+PAYLOAD_BYTES=$(cryptsetup luksDump "$TMPDIR/luks-header.bin" 2>/dev/null | \
+    awk '/Data segments:/{f=1} f && /offset:/{gsub(/[^0-9]/,"",$2); print $2; exit}')
+[[ -n "$PAYLOAD_BYTES" ]] || die "cannot read the LUKS2 payload offset"
+echo "    LUKS2 payload offset: $(( PAYLOAD_BYTES / 1024 / 1024 )) MiB"
+
+echo "==> Assembling userdata image…"
+BOOT_BYTES=$(( BOOT_MIB * 1024 * 1024 ))
+TOTAL_MIB=$(( BOOT_MIB + PAYLOAD_BYTES / (1024*1024) + (ROOT_SIZE + 1024*1024 - 1) / (1024*1024) ))
+truncate -s "${TOTAL_MIB}M" "$TMPDIR/userdata.img"
+dd if="$TMPDIR/boot.ext4"       of="$TMPDIR/userdata.img" bs=1M conv=notrunc 2>/dev/null
+dd if="$TMPDIR/luks-header.bin" of="$TMPDIR/userdata.img" bs=1M seek="$BOOT_MIB" \
+    count="$(( PAYLOAD_BYTES / (1024*1024) ))" conv=notrunc 2>/dev/null
+
+echo "==> Encrypting root partition…"
+"$XTS_ENC" "$TMPDIR/volkey.bin" "$TMPDIR/userdata.img" \
+    "$(( BOOT_BYTES + PAYLOAD_BYTES ))" < "$ROOT"
+shred -u "$TMPDIR/volkey.bin"
+rm -f "$ROOT"
+echo "    ${TOTAL_MIB} MiB  (${BOOT_MIB} MiB plain boot + $(( TOTAL_MIB - BOOT_MIB )) MiB LUKS)"
+
+# ── vbmeta ────────────────────────────────────────────────────────────────────
 # Proper AvbVBMetaImageHeader (256 bytes, big-endian) padded to 4096 bytes.
 # flags=2 (VERIFICATION_DISABLED) matches the NixOS port; no keys, algorithm NONE.
 python3 -c "
@@ -415,31 +507,34 @@ hdr = struct.pack(HEADER,
 sys.stdout.buffer.write(hdr.ljust(4096, b'\x00'))
 " > "$TMPDIR/vbmeta.img"
 
-# ── Verify ────────────────────────────────────────────────────────────────────
-BOOT_SIZE=$(wc -c < "$TMPDIR/boot.img")
-[[ "$BOOT_SIZE"  -gt 0 ]] || die "boot.img is empty"
-[[ "$ROOTFS_MIB" -gt 0 ]] || die "rootfs is empty"
-
-echo ""
-echo "==> All artifacts ready — device must be in fastboot mode before continuing."
-echo "    boot.img : $TMPDIR/boot.img  ($(( BOOT_SIZE / 1024 )) KiB)"
-echo "    rootfs   : $ROOTFS_FLASH  ($ROOTFS_MIB MiB)"
-echo "    vbmeta   : $TMPDIR/vbmeta.img"
-echo ""
+# ── Confirm & flash ───────────────────────────────────────────────────────────
 if [[ -n "$OPT_OUTPUT" ]]; then
     mkdir -p "$OPT_OUTPUT"
-    cp "$TMPDIR/boot.img" "$TMPDIR/vbmeta.img" "$OPT_OUTPUT/"
-    cp "$ROOTFS_FLASH" "$OPT_OUTPUT/rootfs.img"
+    mv "$TMPDIR/boot.img" "$TMPDIR/vbmeta.img" "$TMPDIR/userdata.img" "$OPT_OUTPUT/"
     echo "==> Wrote $OPT_OUTPUT; nothing flashed."
     exit 0
 fi
-echo "    Flashing will erase userdata and replace the bootloader on slot A."
+
+# Fastboot 7.1.2 read this image as empty when it split it itself, and sent
+# 0 KB (2026-11-05: the phone then had no /boot/extlinux/extlinux.conf).  So
+# the image goes as sparse parts under the download limit, made here.
+echo "==> Splitting userdata.img into sparse parts…"
+python3 "$SCRIPT_DIR/mksparse.py" --consume "$TMPDIR/userdata.img" "$TMPDIR/userdata" \
+    > "$TMPDIR/parts.txt"
+rm -f "$TMPDIR/userdata.img"
+mapfile -t PARTS < "$TMPDIR/parts.txt"
+(( ${#PARTS[@]} > 0 )) || die "no sparse parts written"
+echo ""
+echo "==> All artifacts ready — device must be in fastboot mode."
+echo "    boot.img:     $TMPDIR/boot.img  ($(( $(wc -c < "$TMPDIR/boot.img") / 1024 )) KiB)"
+echo "    userdata:     ${#PARTS[@]} sparse parts  (${TOTAL_MIB} MiB)"
+echo "    Writes: dtbo (erase), boot_a, boot_b, vbmeta_a, vbmeta_b,"
+echo "    userdata (erase, then flash: all data on it is lost), active slot A."
 echo ""
 read -r -p "Flash now? [y/N] " CONFIRM
 CONFIRM="${CONFIRM//$'\r'/}"
 [[ "$CONFIRM" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 0; }
 
-# ── Flash ─────────────────────────────────────────────────────────────────────
 echo "==> Erasing dtbo…"
 fastboot erase dtbo
 
@@ -451,8 +546,18 @@ echo "==> Disabling vbmeta verification on both slots…"
 fastboot flash vbmeta_a "$TMPDIR/vbmeta.img"
 fastboot flash vbmeta_b "$TMPDIR/vbmeta.img"
 
-echo "==> Flashing rootfs to userdata…"
-fastboot flash userdata "$ROOTFS_FLASH"
+# The image ends long before the partition: without this, the old system's
+# unencrypted data stays on the flash behind it.
+echo "==> Erasing userdata…"
+fastboot erase userdata
+
+# -u: fastboot 7.1.2 otherwise erases the whole partition before each part
+# (it reports ext4), so only the last part stayed (2026-11-08: U-Boot found
+# no /boot/extlinux/extlinux.conf).  It is erased once above.
+echo "==> Flashing userdata (${#PARTS[@]} parts)…"
+for p in "${PARTS[@]}"; do
+    fastboot -u flash userdata "$p" || die "flashing $p failed"
+done
 
 echo "==> Setting active slot to A…"
 fastboot set_active a
@@ -461,5 +566,6 @@ echo "==> Rebooting…"
 fastboot reboot
 
 echo ""
-echo "Done.  First boot initialises the Guix store (~2 min)."
-echo "SSH: ssh user@172.16.42.1  (password: 123456 — change it!)"
+echo "Done.  Open the keyboard and type the passphrase when the screen asks."
+echo "First boot grows the root to the partition (about 20 s, once)."
+echo "SSH (after boot): ssh user@172.16.42.1  (password: 123456 — change it!)"

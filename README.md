@@ -47,7 +47,7 @@ Video encoding (Venus)           Working    hardware H.264 for screen streaming
 Video decoding (Venus)           Working    H.264, HEVC, VP9 in mpv and Showtime
 Screen streaming, casting        Working    browser (with touch and keys), Miracast, Chromecast, VLC
 NFC                              Untested
-Full-disk encryption             Working    LUKS2, passphrase at boot
+Full-disk encryption             Working    LUKS2, always on, passphrase at boot
 ```
 
 ## Install
@@ -60,8 +60,9 @@ cable.
    `bash scripts/backup-stock.sh`.
 2. Unlock the bootloader: `fastboot flashing unlock`.
 3. Flash, in fastboot mode:
-   `guix shell -m manifest.scm -- bash scripts/flash.sh` (add `--encrypt`
-   for an encrypted root).
+   `guix shell -m manifest.scm -- bash scripts/flash.sh`.  The root is
+   always encrypted (LUKS2): the script asks for a passphrase, and the
+   phone asks for it at each boot, typed at the keyboard.
 4. Log in as `user`, password `123456` (change it), on the phone or with
    `ssh user@172.16.42.1`.
 

@@ -37,11 +37,20 @@ reboot` cannot pass the reason; the stock fastboot screen is reached with
 the keys.
 
 ```sh
-guix shell -m manifest.scm -- bash scripts/flash.sh systems/mobile.scm
+guix shell -m manifest.scm -- bash scripts/flash.sh
 ```
 
-Writes `boot_a/b`, `vbmeta_a/b` and `userdata`, erases `dtbo`, sets slot
-a.  Makes `~/.ssh/pro1x-guix` on the PC if missing (the deploy key).
+Writes `boot_a/b`, `vbmeta_a/b` and `userdata`, erases `dtbo` and
+`userdata` first, sets slot a.  Makes `~/.ssh/pro1x-guix` on the PC if
+missing (the deploy key).
+
+The root is always encrypted (LUKS2).  Before flashing, the script asks
+for the disk passphrase, twice; it encrypts the root on the PC.  The
+phone asks for it at each boot: open the keyboard and type it (plain US
+layout: a symbol is where a US keyboard has it).  It cannot be recovered
+if lost; [usage.md](usage.md#passwords) says how to change it on the
+phone (not yet tried there).  Details:
+[develop.md](develop.md#full-disk-encryption-luks2).
 
 From a ready-made image (a CI build's `rootfs-mobile` artifact, or a
 release's `rootfs.img.zst.part*`, joined with `cat rootfs.img.zst.part* |
@@ -51,13 +60,11 @@ zstd -d -o rootfs.img`):
 bash scripts/flash.sh --uboot u-boot-nodtb.bin --rootfs rootfs.img
 ```
 
-With `--encrypt` (or "yes" when it asks), the root is encrypted (LUKS2):
-the script asks for the passphrase, and the phone asks for it at each
-boot ([develop.md](develop.md#full-disk-encryption-luks2)).
+It asks for the passphrase in the same way.
 
 ## 4. First boot
 
-The root file system grows to the partition (about 20 s, once), then
+Type the passphrase when the screen asks.  The root file system grows to the partition (about 20 s, once), then
 tuigreet.  User `user`, password `123456`: change it with `passwd`
 ([usage.md](usage.md#passwords)).
 

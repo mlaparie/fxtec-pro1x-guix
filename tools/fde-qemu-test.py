@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot a userdata image from scripts/flash-encrypted.sh in QEMU.
+"""Boot a userdata image from scripts/flash.sh --output DIR in QEMU.
 
   fde-qemu-test.py USERDATA.IMG PASSPHRASE [--disk-gib N] [--entry N] [--keep]
   fde-qemu-test.py --plain ROOT.EXT4 [--disk-gib N] [--entry N] [--keep]

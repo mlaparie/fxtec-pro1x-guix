@@ -92,7 +92,7 @@ The agent uses the password itself (sudo over ssh) instead of handing commands b
   `scripts/backup-stock.sh` prints restore commands for them: the agent never runs those.
   Restoring is the author's own decision, done by the author by hand.
 - **The agent never runs `fastboot flash`, `fastboot erase` or `fastboot set_active`.** First
-  installs are done by the author with `scripts/flash.sh` or `scripts/flash-encrypted.sh`.
+  installs are done by the author with `scripts/flash.sh` (always encrypted).
   When the agent changes a flash script, it reads the whole script back for the partition
   names above, and says which partitions and slots the script writes.
 - **Never stop the modem remoteproc** (`echo stop > /sys/class/remoteproc/*/state`) to "reset"

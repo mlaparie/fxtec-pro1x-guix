@@ -15,7 +15,7 @@ modules/fxtec-pro1x/services/  Shepherd services: audio, boot, camera, channels,
                              snapshots, usb-network, waydroid
 modules/fxtec-pro1x/system/  The systems: common, minimal, mobile
 modules/fxtec-pro1x/home.scm The default Guix Home environment (home.md)
-systems/minimal.scm          Console + SSH system (baseline)
+systems/minimal.scm          Console + SSH system (a build baseline; cannot be flashed)
 systems/mobile.scm           Sway, Phosh and Sxmo sessions (greetd/tuigreet)
 deploy/pro1x.scm             guix deploy's machine (scripts/deploy.sh)
 device/                      Distro-independent: kernel patches + config, UCM2 profiles,
@@ -24,9 +24,8 @@ device/                      Distro-independent: kernel patches + config, UCM2 p
                              fingerprint daemon, package patches (device/patches)
 scripts/backup-stock.sh      Back up modem EFS and boot partitions before flashing
 scripts/backup-phone.sh      Save the phone's data to the PC before a reflash, restore it after
-scripts/flash.sh             Initial flash (plain, or --encrypt)
-scripts/flash-encrypted.sh   Initial flash with LUKS2 (flash.sh --encrypt)
-scripts/mksparse.py          Sparse parts for fastboot (the encrypted flash's userdata)
+scripts/flash.sh             Initial flash, always encrypted (LUKS2)
+scripts/mksparse.py          Sparse parts for fastboot (the flash's userdata)
 scripts/deploy.sh            Update the phone from the PC (guix deploy)
 scripts/check-private.sh     Refuse commits that look like they leak device identity
 scripts/gen-kernel-config.sh Regenerate device/kernel/config.aarch64
@@ -55,9 +54,13 @@ guix system build -L modules --system=aarch64-linux systems/minimal.scm
 guix system build -L modules --system=aarch64-linux systems/mobile.scm
 ```
 
+The minimal system cannot be installed: its initrd cannot unlock the
+encrypted root, the only layout `scripts/flash.sh` writes.
+
 `scripts/flash.sh` builds by itself; there is no need to run this first.
 It builds U-Boot, wraps it as an Android boot image, disables vbmeta,
-erases `dtbo_a`, and flashes boot and the root to slot A.  Before
+erases `dtbo`, encrypts the root, and flashes boot to both slots and
+userdata, then sets slot A.  Before
 building, it makes a key pair on the PC, `~/.ssh/pro1x-guix`, if there is
 none: the flashed system lets it log in as root for `scripts/deploy.sh`.
 
@@ -173,10 +176,11 @@ them, put them in `kernel-arguments`:
 
 ## Full-disk encryption (LUKS2)
 
-Encryption is chosen at the flash (`scripts/flash.sh --encrypt`), and
-there is nothing to set in `config.scm`: the same system boots on both
-layouts.  Its initrd reads the layout from the disk and asks for a
-passphrase only on the encrypted one; `/boot` is mounted from the plain
+`scripts/flash.sh` always encrypts the root (since 2026-12-04; the
+unencrypted layout could not take the btrfs root), and there is nothing
+to set in `config.scm`.  The mobile system's initrd reads the layout from
+the disk and asks for a passphrase only on the encrypted one, so a phone
+flashed unencrypted before still boots; `/boot` is mounted from the plain
 area if there is one.  Every initrd carries the unlock tools for this,
 about 1.6 MB.  Userdata layout:
 

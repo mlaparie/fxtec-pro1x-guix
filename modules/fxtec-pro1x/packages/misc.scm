@@ -288,7 +288,7 @@ device-mapper linear target.  It is static, for an initrd without dmsetup.")
 
 ;;; pro1x-xts-encrypt — host tool: offline AES-XTS-plain64 for FDE image creation
 ;;; Encrypts a disk image the same way dm-crypt does for a LUKS2 volume, without
-;;; needing root or device-mapper.  Used by scripts/flash-encrypted.sh.
+;;; needing root or device-mapper.  Used by scripts/flash.sh.
 ;;; ---------------------------------------------------------------------------
 (define-public pro1x-xts-encrypt
   (package
@@ -327,7 +327,7 @@ device-mapper linear target.  It is static, for an initrd without dmsetup.")
     (description
      "pro1x-xts-encrypt encrypts a disk image sector-by-sector using
 AES-256-XTS-plain64 with the same tweak convention as dm-crypt, without
-needing root or device-mapper.  It is used by scripts/flash-encrypted.sh
+needing root or device-mapper.  It is used by scripts/flash.sh
 to build an FDE userdata image on the host before flashing.")
     (license license:gpl2+)))
 
