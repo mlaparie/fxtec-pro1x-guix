@@ -121,15 +121,17 @@ of the power key is its Enter, a long one closes it.  In quick actions:
   below (portrait); Del dismisses one;
 - the GPU monitor line opens nvtop (GPU load, clock, GPU time per app),
   and CPU mode's choices bpytop, each in its own window;
-- Power use measures the battery drain for 10 s, 30 s or 2 min and lists
-  what draws it (processes, CPU, GPU, radios, interrupts, wakeups, D-Bus);
-  "Measure 10 min, locked" then locking the phone measures the idle drain,
-  read later under Reports (`~/.local/state/pro1x/power-*.log`).  The
-  Logger writes the battery, the screen and the CPU load every 30 s (or 10 s
-  to 5 min) to `~/.local/state/pro1x/power.tsv` until stopped, through
-  reboots; Plot draws the drain and the battery over the last hours or days
-  with the average drain screen off and on.  Each line in the menu explains
-  itself in the right pane.  Unplug first: on USB the battery current is zero;
+- Power use shows on its line whether the phone charges, and the draw in
+  mA over the last 10 min and since the last charge (from the logger; the
+  gauge once when it is off): green under 150 mA, orange over 600 mA,
+  faint on USB.  Inside, Left goes back: Logger turns the logger off, on
+  until stopped (again after a reboot) or on for 10 min to 24 h, and sets
+  its interval (`~/.local/state/pro1x/power.tsv`); Data › Reports picks a
+  period (since the last charge, the last hours, a timed run), then Read
+  (draw ± deviation, %/h, hours left, top CPU and battery users, a legend)
+  or Plot (Space picks the curves; any key leaves the plot); Data › Live
+  redraws the last hour as the log grows; Data › Measure now samples
+  10 s to 2 min by process and part.  Unplug first: on USB the current is zero;
 - Automations lists your own scripts in `~/.config/pro1x/automations`,
   which run in the background while they are on and start at login:
   Enter turns one on or off, C-e edits it with `$EDITOR`, "Add a new

@@ -49,15 +49,16 @@ suspend, deep sleep, charging (it goes above the charge limit).
 - Charge limit (85/80 %) set in config.scm; quick actions override it until reboot.
 - Plugging a charger vibrates once when it charges, twice when the charge limit
   holds it off (awake, panel on or off; Sway and Phosh).
-- Power use (quick actions): measures for 10 s to 2 min what the battery
-  gives (mW, %/h, hours left) and where it goes: CPU time and wakeups per
-  process with an estimated share of the drain, CPU clocks and deep idle,
-  GPU, display, Wi-Fi, Bluetooth, modem, DSPs, hot interrupts, wakeup
-  sources, the busiest D-Bus callers.  A 10 min report in the background
-  measures the idle drain with the phone locked.  A logger (one bash
-  process, no commands) notes the battery, the screen and the CPU load at
-  a chosen interval for days, and a terminal plot shows the drain and the
-  battery over time with the average drain screen off and on.
+- Power use (quick actions): its line shows whether the phone charges and
+  the draw over the last 10 min and since the last charge, coloured green,
+  plain or orange by level.  A logger (one bash process, no command per
+  line) notes the battery, the screen and the CPU load for days, or for a
+  timed run; reports of any period give the average draw ± its deviation,
+  %/h and hours left, and rank the processes by CPU time and the estimated
+  battery users (screen, CPU by process, the rest, from a fit over the
+  log); plots draw any of its columns as coloured curves, live or over a
+  period.  Measure now samples 10 s to 2 min by process and part: CPU,
+  GPU, display, radios, DSPs, interrupts, wakeups, D-Bus callers.
 - Notification LED: blue for messages, purple for missed calls, white
   for the terminal bell (config.scm); breathing yellow
   while charging, green when full or held, red blip on low battery.
