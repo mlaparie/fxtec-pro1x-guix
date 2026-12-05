@@ -141,8 +141,10 @@ of the power key is its Enter, a long one closes it.  In quick actions:
   until stopped (again after a reboot) or on for 10 min to 24 h, and sets
   its interval (`~/.local/state/pro1x/power.tsv`); Data › Reports picks a
   period (since the last charge, the last hours, a timed run), then Read
-  (draw ± deviation, %/h, hours left, top CPU and battery users, a legend)
-  or Plot (Space picks the curves; any key leaves the plot); Data › Live
+  (draw ± deviation, %/h, hours left, the time and draw in each Android
+  state, top CPU and battery users, a legend) or Plot (Space picks the
+  curves and the screen, suspend and Android strips; any key leaves the
+  plot); Data › Live
   redraws the last hour as the log grows; Data › Measure now samples
   10 s to 2 min by process and part.  Unplug first: on USB the current is zero;
 - Keymap and keybinds help: Keymap shows the keyboard's base layer, and
