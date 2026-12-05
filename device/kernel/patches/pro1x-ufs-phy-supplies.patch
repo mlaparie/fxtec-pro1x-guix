@@ -1,6 +1,10 @@
 From: fxtec-pro1x-guix
 Subject: [PATCH] arm64: dts: qcom: sm6115-pro1x: UFS PHY supplies as the stock tree votes them
 
+UNUSED for now (author, 2026-12-05): not in linux-pro1x's patch list.
+Only the PHY wait and its log (qmp-ufs-pcs-wait) are applied, until
+that log shows the supplies are at fault.
+
 L4A (vdda-phy of the UFS, QMP USB and QUSB2 PHYs) had the LDO's range,
 0.488-1.0 V, so with no consumer asking for a voltage the regulator core
 votes 0.488 V for it.  The stock SM6115 tree votes 0.8-0.925 V for the
