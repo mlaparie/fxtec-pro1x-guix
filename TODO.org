@@ -22,8 +22,9 @@ Low-hanging fruits (small, clear value):
 Important, larger:
 1. [#A] [[*Outgoing calls on 4G take 22-26 s and fall back to 3G]]: DONE 2026-12-04, not
    reproducible: 5 test calls, VoLTE within about 1 s; 6 s CS fallback without the bearer.
-2. [#A] [[*Lock and suspend: once frozen on wake (author, 2026-11-20)]]: pstore is mounted at
-   boot from a52b043 (to deploy); read =/var/log/pstore= after the next freeze.
+2. [#A] [[*Lock and suspend: once frozen on wake (author, 2026-11-20)]]: caught by pstore
+   2026-12-05: the UFS PHY did not start on resume; three kernel patches prepared (supplies
+   as the stock tree, 1 s wait), to build on CI and test with the author.
 3. [#A] [[*Hibernation: saved and restored, the session does not survive (2026-11-19)][Hibernation]]: steps 2 and 3 of the plan allowed
    (the modem restart too); step 1 later, ask the author again.
 4. [#A] [[*Guix bump: merge =next= with the newest Guix pin, once tested][Guix bump]]: the author wants =next= merged with the newest
@@ -938,7 +939,34 @@ compared a new touch with the previous touch's position (BTN_TOUCH comes before 
 in a frame) and never checked that a tap was short, so a grip while the phone moves passed.
 Fixed in the commit after this note: decided at the release, one finger, at most 250 ms and
 60 units.  Built on the PC; waits for a deploy and the author's handling.
-*** TODO [#A] Lock and suspend: once frozen on wake (author, 2026-11-20)
+*** WAIT [#A] Lock and suspend: once frozen on wake (author, 2026-11-20)
+2026-12-05, caught by pstore (=/var/log/pstore/0002-20261205-091234/=, 08:28, battery 20 %,
+uptime 38 h): UFS failed to come back on resume.  UFS is powered down in suspend (moWerk's
+0056, spm_lvl 5, needed for RPM vmin), so each resume starts its PHY again; this time the
+PHY never reached PCS ready: 12 x "qcom-qmp-ufs-phy 4807000.phy: phy initialization
+timed-out", 4 x "Host init failed -5", "ufshcd_wl_resume failed: -5", read errors on the
+root device, then init (shepherd) died of SIGBUS: "Attempted to kill init", and with
+kernel.panic=0 it hung.  Persistent within that resume (each retry power-cycles the PHY).
+Lowering spm_lvl is no way out (spm_lvl 3 crashed with vmin, moWerk's notes).  Inferred
+causes, all where mainline differs from the stock SM6115 tree (rag-notes power): L18A, the
+UFS reference clock pad, voted 1.104 V (stock 1.232 V); L4A, the PHY supply, voted 0.488 V
+(stock 0.8-0.925 V) with no load sent to the RPM; PCS ready waited for 10 ms (stock 1 s).
+Prepared, build-tested only (dtc, the PHY driver compiled with the port's config), not
+deployed: kernel patches pro1x-ufs-refclk-supply, pro1x-ufs-phy-supplies,
+pro1x-qmp-ufs-pcs-wait (the last also logs the PHY's state when ready comes late or never).
+Waits for: a CI kernel build (needs a pushed branch), then the author for the reboot (kernel
+and DTB; fallback the current generation in the U-Boot menu) and the suspend test below.
+Test, with the author: after the boot, =regulator_summary= shows l4 925 mV, l18 1232 mV;
+display, USB network and charging work; =dmesg | grep -i -e qmp-ufs -e ufshcd= is quiet.
+Then suspend cycles: about 20 each at >80 %, ~50 % and <25 % battery, some short (power key
+after 1 min), some long (30 min and more), a few aborted (a key during entry).  About 35
+suspends ran in November before this crash, so 60 clean cycles still leave about 5 % for a
+3-5 % failure rate.  After each: =dmesg | grep -e 'PCS ready after' -e qmp-ufs -e ufshcd=
+(a "PCS ready after N us" line means the 1 s wait saved a resume that would have failed),
+and =/sys/kernel/debug/qcom_stats/vmin= still counts.  If it hangs: long press, unlock, then
+=zcat /var/log/pstore/<newest>/dmesg-ramoops-0.gz=: "timed-out after N us" plus the SERDES
+line (C_READY bit 0 clear: the PLL never locked, so supply or reference clock) and the
+supply and clock lines.
 check (review 2026-12-04): ramoops is in the kernel since hibernate-debug and registers at boot, but pstore
 2026-12-04: pstore mounted at boot (a52b043, below); after the next freeze, if the reset kept the
 RAM, the log is in =/var/log/pstore=.
