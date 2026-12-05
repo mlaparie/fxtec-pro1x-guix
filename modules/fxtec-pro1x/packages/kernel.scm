@@ -80,13 +80,20 @@
         ;; nfc-robust makes power-up a real VEN reset and self-heals a chip
         ;; that stopped answering I2C (which hung the driver in D state on an
         ;; unbind/rebind); EXPERIMENTAL, never run, needs its own CI build.
+        ;; UFS resume after suspend (2026-12-05: the UFS PHY never became
+        ;; ready on one resume, the root file system was lost): L18A, the
+        ;; reference clock pad, at the stock 1.232 V; L4A and L12A, the PHY
+        ;; supplies, at the stock voltage with their loads sent to the RPM;
+        ;; the PHY waits up to 1 s for ready, as the stock driver does, and
+        ;; logs its state when ready comes late or never.  Not yet run.
         '("panelgap" "dpugap" "qrtr-modem-wake" "charger-awake-switch"
           "kbd-backlight-on" "qseecom-tee" "tzmem-bridge-errno"
           "qseecom-listener-rounds" "qseecom-inout" "imx582-4x3" "imx582-48mp"
           "camera-eeprom" "dw9800-ramp" "sleepstate-hibernate"
           "hibernate-debug" "adreno-zap-hibernate"
           "bt-le-conn-nodup" "ath-country-ie-no-ir"
-          "nfc" "nfc-init" "nfc-replay" "nfc-data" "nfc-robust"))))
+          "nfc" "nfc-init" "nfc-replay" "nfc-data" "nfc-robust"
+          "ufs-refclk-supply" "ufs-phy-supplies" "qmp-ufs-pcs-wait"))))
 
 (define-public linux-pro1x
   (package

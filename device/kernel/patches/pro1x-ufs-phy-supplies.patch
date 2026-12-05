@@ -1,0 +1,43 @@
+From: fxtec-pro1x-guix
+Subject: [PATCH] arm64: dts: qcom: sm6115-pro1x: UFS PHY supplies as the stock tree votes them
+
+L4A (vdda-phy of the UFS, QMP USB and QUSB2 PHYs) had the LDO's range,
+0.488-1.0 V, so with no consumer asking for a voltage the regulator core
+votes 0.488 V for it.  The stock SM6115 tree votes 0.8-0.925 V for the
+UFS PHY (phy-qcom-ufs.c VDDA_PHY_MIN_UV/MAX_UV) and 0.925-0.97 V for both
+USB PHYs (bengal-usb.dtsi qcom,vdd-voltage-level): 0.925-0.97 V meets all
+three.  The PHY drivers' loads (UFS: 51.4 mA on L4A, 14.2 mA on L12A,
+init_load_uA, the stock vdda-*-max-microamp) never reached the RPM
+without regulator-allow-set-load; the stock driver sets them, so the
+LDOs run in high-power mode while the PHY is on.
+
+Why: the UFS PHY never reached PCS ready on one resume from suspend
+(2026-12-05, see pro1x-ufs-refclk-supply).  Whether the RPM applied the
+low vote is not known (inferred; the PMIC's LDO registers are not
+readable from APPS).
+
+Ours (fxtec-pro1x-guix, 2026-12-05).  Build-tested only (dtc).
+---
+--- a/arch/arm64/boot/dts/qcom/sm6115-fxtec-pro1x.dts
++++ b/arch/arm64/boot/dts/qcom/sm6115-fxtec-pro1x.dts
+@@ -1068,8 +1068,10 @@ pm6125_l1a: l1 {
+ 		};
+ 
+ 		pm6125_l4a: l4 {
+-			regulator-min-microvolt = <488000>;
+-			regulator-max-microvolt = <1000000>;
++			/* UFS, QMP USB and QUSB2 PHYs: 0.925 V */
++			regulator-min-microvolt = <925000>;
++			regulator-max-microvolt = <970000>;
++			regulator-allow-set-load;
+ 		};
+ 
+ 		pm6125_l5a: l5 {
+@@ -1112,6 +1114,7 @@ pm6125_l11a: l11 {
+ 		pm6125_l12a: l12 {
+ 			regulator-min-microvolt = <1624000>;
+ 			regulator-max-microvolt = <1984000>;
++			regulator-allow-set-load;
+ 		};
+ 
+ 		pm6125_l13a: l13 {

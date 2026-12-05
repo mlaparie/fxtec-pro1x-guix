@@ -1,0 +1,112 @@
+From: fxtec-pro1x-guix
+Subject: [PATCH] phy: qcom-qmp-ufs: wait up to 1 s for PCS ready, report a slow or failed start
+
+On resume from suspend, with UFS powered down meanwhile (spm_lvl 5),
+the SM6115 UFS PHY did not reach PCS ready within the 10 ms the driver
+waits, twelve times in a row, and the root file system was lost
+(2026-12-05).  The stock SM6115 driver (phy-qcom-ufs-qmp-v3-660.c) polls
+for up to 1 s.  Wait as long, warn when ready came after more than
+10 ms, and in both cases log the SERDES status (C_READY, CMN, RESET_SM
+of the V2 COM block), the PCS power-down and ready registers, the
+supplies' state and voted voltages and the clocks' state and rates, so
+the next failure (pstore) tells a PLL that never locked from a PHY
+without supply or reference clock.
+
+Ours (fxtec-pro1x-guix, 2026-12-05).  Build-tested only (compiles with
+the port's config, W=1 clean).
+---
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+@@ -10,6 +10,7 @@
+ #include <linux/io.h>
+ #include <linux/iopoll.h>
+ #include <linux/kernel.h>
++#include <linux/ktime.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+@@ -38,7 +39,12 @@
+ /* QPHY_PCS_READY_STATUS bit */
+ #define PCS_READY				BIT(0)
+ 
+-#define PHY_INIT_COMPLETE_TIMEOUT		10000
++/*
++ * The downstream SM6115 driver (phy-qcom-ufs-qmp-v3-660) waits up to 1 s for
++ * PCS ready.  Readiness later than the former 10 ms limit is reported.
++ */
++#define PHY_INIT_COMPLETE_TIMEOUT		1000000
++#define PHY_INIT_COMPLETE_SLOW			10000
+ 
+ #define NUM_OVERLAY				2
+ 
+@@ -2083,6 +2089,39 @@ static int qmp_ufs_power_on(struct phy *phy)
+ 	return ret;
+ }
+ 
++/*
++ * What the PHY and its supplies looked like when PCS ready came late or not
++ * at all.  The SERDES status registers are those of the QSERDES V2 COM block
++ * (SM6115 and the other V2 PHYs).  The voltages are the ones this processor
++ * votes for; the RPM may apply more.
++ */
++static void qmp_ufs_report_state(struct qmp_ufs *qmp)
++{
++	const struct qmp_phy_cfg *cfg = qmp->cfg;
++	int i;
++
++	if (cfg->regs == ufsphy_v2_regs_layout)
++		dev_info(qmp->dev,
++			 "SERDES C_READY 0x%02x CMN 0x%02x RESET_SM 0x%02x, PCS PWRDN 0x%02x READY 0x%02x\n",
++			 readl(qmp->serdes + QSERDES_V2_COM_C_READY_STATUS),
++			 readl(qmp->serdes + QSERDES_V2_COM_CMN_STATUS),
++			 readl(qmp->serdes + QSERDES_V2_COM_RESET_SM_STATUS),
++			 readl(qmp->pcs + cfg->regs[QPHY_PCS_POWER_DOWN_CONTROL]),
++			 readl(qmp->pcs + cfg->regs[QPHY_PCS_READY_STATUS]));
++
++	for (i = 0; i < cfg->num_vregs; i++)
++		dev_info(qmp->dev, "%s: enabled %d, voted %d uV\n",
++			 qmp->vregs[i].supply,
++			 regulator_is_enabled(qmp->vregs[i].consumer),
++			 regulator_get_voltage(qmp->vregs[i].consumer));
++
++	for (i = 0; i < qmp->num_clks; i++)
++		dev_info(qmp->dev, "clock %s: enabled %d, %lu Hz\n",
++			 qmp->clks[i].id,
++			 __clk_is_enabled(qmp->clks[i].clk),
++			 clk_get_rate(qmp->clks[i].clk));
++}
++
+ static int qmp_ufs_phy_calibrate(struct phy *phy)
+ {
+ 	struct qmp_ufs *qmp = phy_get_drvdata(phy);
+@@ -2090,6 +2129,8 @@ static int qmp_ufs_phy_calibrate(struct phy *phy)
+ 	void __iomem *pcs = qmp->pcs;
+ 	void __iomem *status;
+ 	unsigned int val;
++	ktime_t start;
++	s64 waited;
+ 	int ret;
+ 
+ 	ret = reset_control_assert(qmp->ufs_reset);
+@@ -2110,12 +2151,20 @@ static int qmp_ufs_phy_calibrate(struct phy *phy)
+ 	qphy_setbits(pcs, cfg->regs[QPHY_START_CTRL], SERDES_START);
+ 
+ 	status = pcs + cfg->regs[QPHY_PCS_READY_STATUS];
++	start = ktime_get();
+ 	ret = readl_poll_timeout(status, val, (val & PCS_READY), 200,
+ 				 PHY_INIT_COMPLETE_TIMEOUT);
++	waited = ktime_us_delta(ktime_get(), start);
+ 	if (ret) {
+-		dev_err(qmp->dev, "phy initialization timed-out\n");
++		dev_err(qmp->dev, "phy initialization timed-out after %lld us\n",
++			waited);
++		qmp_ufs_report_state(qmp);
+ 		return ret;
+ 	}
++	if (waited > PHY_INIT_COMPLETE_SLOW) {
++		dev_warn(qmp->dev, "PCS ready after %lld us\n", waited);
++		qmp_ufs_report_state(qmp);
++	}
+ 
+ 	return 0;
+ }

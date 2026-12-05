@@ -1,0 +1,35 @@
+From: fxtec-pro1x-guix
+Subject: [PATCH] arm64: dts: qcom: sm6115-pro1x: L18A at 1.232 V for the UFS reference clock pad
+
+L18A feeds the UFS reference clock pad (vdd-hba here; downstream's
+qcom,vddp-ref-clk-supply) and the DSI PHY.  Its constraints were the
+LDO's range, 1.104-1.312 V, and no consumer asks for a voltage, so the
+regulator core votes the minimum, 1.104 V.  The stock SM6115 tree votes
+1.232 V for both: bengal-qrd.dtsi qcom,vddp-ref-clk-min-uV = <1232000>,
+bengal-sde.dtsi vdda-1p2 1232000-1232000.  Upstream's sm6115p-lenovo-j606f
+pins L18 at 1.232 V too.
+
+Why here: with UFS powered down in system suspend (moWerk's 0056,
+spm_lvl 5) the UFS PHY is set up again on every resume, and on
+2026-12-05 it never reached PCS ready on one resume (12 tries, each
+"qcom-qmp-ufs-phy 4807000.phy: phy initialization timed-out"), the
+root file system was lost and init died.  A reference clock pad below
+the stock supply is one candidate (inferred, not measured: APPS cannot
+read the PMIC's LDO registers, and the RPM may apply another voltage).
+
+Ours (fxtec-pro1x-guix, 2026-12-05).  Build-tested only (dtc).
+---
+--- a/arch/arm64/boot/dts/qcom/sm6115-fxtec-pro1x.dts
++++ b/arch/arm64/boot/dts/qcom/sm6115-fxtec-pro1x.dts
+@@ -1140,8 +1140,9 @@ pm6125_l17a: l17 {
+ 		};
+ 
+ 		pm6125_l18a: l18 {
+-			regulator-min-microvolt = <1104000>;
+-			regulator-max-microvolt = <1312000>;
++			/* UFS reference clock pad and DSI PHY: 1.232 V */
++			regulator-min-microvolt = <1232000>;
++			regulator-max-microvolt = <1232000>;
+ 		};
+ 
+ 		pm6125_l19a: l19 {
