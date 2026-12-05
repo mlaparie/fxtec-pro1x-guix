@@ -977,6 +977,14 @@
     "confidence": "confirmed",
     "date": "2026-12-04",
     "source": "device/sway/pro1x-power (report, status); ~/.local/state/pro1x/power.tsv on the phone"
+   },
+   {
+    "title": "Android's cost on the Pro¹x, panel off and awake: running 268 mA, frozen 247 mA, stopped 238 mA; the gauge's %/h (8, 9, 15, 10) follows its OCV table, not the draw",
+    "general": "Compare power states by the measured current, not by the fuel gauge's percentage per hour. An OCV-based percentage moves at the slope of its OCV-to-capacity table: on a Li-ion plateau (3.81-3.86 V here, 16 % in 50 mV in the table) a steady draw shows as a much faster %/h, and the order of the phases then says where they fell on the curve, not what they cost. A phase plan should also log the state on every line (here: the container's cgroup.events, populated and frozen), so the report can split time and draw by state instead of by hand-copied timestamps.",
+    "instance": "Linux 7.3, generation 369, night of 2026-12-05, caffeine on (no suspend: suspend_stats/success 0), panel off all night (dpms Off; cached brightness 51, not lit), 30 s lines. Running 03:36-04:36: 1059 mW, 268 mA, CPU 9.6 % busy (Android's boot at 85 % the first minutes), 37 °C, OCV 4034 to 3941 mV, gauge 70 to 62 %. Frozen 04:36-05:36: 954 mW, 247 mA, 6.2 %, OCV to 3856, 62 to 53 %. Stopped 05:36-06:36: 907 mW, 238 mA, 5.6 %, OCV to 3813, 53 to 38 %. Stopped, plain, 06:36-08:28: 919 mW, 244 mA, 5.6 %, 37 to 20 %. By current, every phase is 7.6-8.5 % of the 3150 mAh design an hour; the reported percentage matched the ocv-capacity table of 0008-pro1x-power.patch over each phase (table: 74-63, 63-53, 53-39, 39-20). So Android running costs about 30 mA (150 mW) over stopped, frozen about 9 mA (47 mW).",
+    "confidence": "confirmed (currents, CPU, screen and OCV from the log); the gauge mechanism inferred from the table and the driver's comment (percentage pulled towards the OCV lookup at low current)",
+    "date": "2026-12-05",
+    "source": "~/.local/state/pro1x/power.tsv and power-phases.log on the phone (not in git); pro1x-power --report run:START:END per phase; device/kernel/patches-7.3/0008-pro1x-power.patch (ocv-capacity-table-0, driver comment)"
    }
   ]
  }

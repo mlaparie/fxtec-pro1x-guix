@@ -425,6 +425,13 @@ container's cpu.stat, the host's waydroid processes' ticks and the battery in
 =~/.local/state/pro1x/power-phases.log=, the drain in the Power use logger's
 =power.tsv= (30 s).  Caffeine on since 11:58 (the author asked), so the panel stays lit:
 the phases compare Android's states, not a sleeping phone.  Results in rag-notes hardware.
+2026-12-05: the run of 03:36-08:28 (the panel was off all night, dpms Off; no suspend):
+running 268 mA (1059 mW, CPU 9.6 %), frozen 247 mA (954 mW, 6.2 %), stopped 238 mA
+(907 mW, 5.6 %), stopped later 244 mA (919 mW).  The gauge's 8, 9, 15, 10 %/h follow its
+OCV table (steep around 3.81-3.86 V), not the draw: by current every phase is 7.6-8.5 %/h.
+Android running costs about 30 mA over stopped, frozen about 9 mA.  The logger now writes an
+android column (5fc813f); the night's lines on the phone were given it by hand from the
+phases file (running from 03:35:59, frozen from 04:36:02, stopped from 05:36:09 to 08:28:20).
 *** TODO [#C] Freeze when no Android window is shown
 Only if the measurement shows it is worth it.  Android's own "Sleep when unused"
 (=persist.waydroid.suspend=) freezes it already, after its screen timeout.  Start at
