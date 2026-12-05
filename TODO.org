@@ -342,6 +342,25 @@ not written yet.  Property restored to false; takes effect at Android's next res
 Runs with GAPPS and Google Play (2026-11-20, session and container running).
 *** WAIT [#A] Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)
 2026-12-04, author: important; the author wants Boursorama.
+2026-12-05, agent, on the phone (android-11 profile, Magisk v31.1 + ReZygisk v1.0.0 + PIF v19):
+verdict now MEASURED and it is all three red, raw JSON UNEVALUATED in every field.  Before:
+not measurable.  The injection stack works: an init .rc baked into the Android overlay
+(=work/overlay/system/etc/init/magisk.rc= + =etc/magisk/setup.sh=, avd_setup-style, no zygote
+restart) brings magiskd up at post-fs-data without SELinux; ReZygisk injects; PIF loads into GMS
+and spoofs build fields, system props and the keystore provider (confirmed in verbose logs,
+fresh Pixel 8 Pro CANARY print from autopif4 on the PC, spoofProvider=1).  So build spoofing is
+not the blocker.  The blocker: the container's GMS has no GSF checkin (=gservices android_id=
+empty) — an unregistered, uncertified device — so the Integrity server returns UNEVALUATED and
+does not evaluate it.  That is a Google-account/registration step (device checkin,
+google.com/android/uncertified), only the author can do it with their account; not an injection
+fix.  Two checker runs, same UNEVALUATED → stopped per §4.5.  The overlay + =/data/adb= modules
+persist in the profile, so the stack reloads on each start; nothing committed to the image.
+Also fixed the "Android 11 resolution broken" the previous agent left: persist.waydroid.width
+1068 / height 506 and display density 252 were unset on android-11 (it came up ~half size,
+1054x1004); set now (persistent in the profile), Android 11 renders full-size (2136x1012).
+Switched back to android-13, session STOPPED, as found.
+Open question for the author: whether a GSF checkin / device registration can be completed for
+this Waydroid GMS; if not, BASIC stays out of reach on Android 11 too.
 2026-12-04 22:30, agent, on the phone (generation 357, scripts of 0ba5f1b plus the fixes of
 the next commit run from a copy in /root): Android profiles work.  "Android 13" (the old
 Waydroid, adopted at 20:08: data 5606 MB in the profile and in its reflink copy) and
