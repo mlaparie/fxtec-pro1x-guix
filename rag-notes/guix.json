@@ -811,6 +811,14 @@
         "confidence": "confirmed",
         "date": "2026-12-04",
         "source": "github.com/wlrfx/swayfx commit 663cf66, issues #618 #569; commit 3e17676; grim and get_tree on the phone"
+      },
+      {
+        "title": "Resident shell loops in a phone session cost more in process starts than in work: a cat, date or nmcli per value every 10-15 s added up to 15 % of a core",
+        "general": "A daemon written as a shell loop that checks state every few seconds pays a fork and exec per command substitution, cat, date, awk, grep, nmcli or dbus-send; on a small ARM core each costs 5-180 ms of CPU, so a round of 30 such commands is most of a second. Read sysfs with the shell's read builtin, take times from $EPOCHSECONDS, parse config once per round in the main shell (a cache filled inside $(...) is lost with the subshell), and call the expensive tools (nmcli, D-Bus clients) only when a cheap kernel counter says something changed (carrier_changes, operstate). Count with /proc/PID/stat utime+stime plus cutime+cstime (the children's time is added to the parent when they are reaped) over several minutes.",
+        "instance": "Pro¹x, generation 370 to 371, panel on, the author using the phone, /proc deltas (109 s before, 335 s after; % of one core including reaped children): pro1x-waydroid-wake 5.9 to 1.8, pro1x-kbd-backlight (Guile, rescanned /sys/class/input, /sys/class/drm and /run/user at every input event) 4.5 to 0.6, pro1x-blank-led 1.7 to 1.45 (its swaymsg plus jq every 10 s remain), pro1x-cpu-mode watch 0.8 to 0.4. Unchanged and still above 0.5 %: pro1x-waydroid-bt watch gps (root, mmcli fix and last-fix write every 10 s) 2.1-2.6, pro1x-shake-torch 1.35-2.75 plus ssccli 0.7-1.0, pro1x-waydroid-share watch 1.2-1.4, pro1x-volte-watch 0.7-0.9, pro1x-portrait-apps 0.5-0.6; the five 'while Sway lives, sleep 10' watchers 0.15-0.2 each; each resident fzf menu (Go) 0.2-0.3 with about 54 thread wakeups a second while hidden (four menus). Outside the port: tailscaled 2.1-3.2, the author's tesla-stream automation 1.6-1.7, Legcord 20-45 when shown. Conversion used: 4.2 mW per % of one core (the day fit's 33.5 mW per % of 8 cores). Panel-off ranking pending.",
+        "confidence": "confirmed",
+        "date": "2026-12-05",
+        "source": "/root/bin/pro1x-snap snapshots on the phone (on0/on1, new0/new1) compared on the PC; commits 6d49857 bc3023b 1e23892 f1e14e0"
       }
     ]
   }

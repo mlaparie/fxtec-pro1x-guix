@@ -853,6 +853,25 @@ steam-for-linux #13288: builds since 1776387948 (April 2026) need LSE; older one
 Cortex-A57/A72 (Switch, Jetson Nano, Pi 4).  So the Pro¹ (SD835) report likely runs an old build
 with updates inhibited, or LSE-Emu (not verified).  The only way left here is step 1 (LSE-Emu).
 ** Sway session
+*** NEXT [#A] Awake draw with the panel off (240 mA, 2026-12-05): what holds the SoC up
+Author: "I would love to decrease our draw when not suspended too."  Baseline from the
+2026-12-05 night (Android stopped, panel off, never suspended): about 240 mA / 910 mW,
+CPU 5.6 % busy.  Found awake (rag-notes power, 2026-12-05): qcom_stats vlow and vmin 0; the
+Bluetooth UART keeps CX at nominal (256) while Bluetooth is powered; WirePlumber's
+libcamera monitor keeps the dw9800 lens driver powered at code 100; LPASS RX/TX MCLKs
+enabled with no PCM open; modem GNSS on (Location "always"); Venus kept on by udev
+(7f86b42, a hang during streams); resident fzf menus wake about 54 times a second each.
+Done (generation 371, deploy worktree on 5fc813f plus the four commits): the session's
+shell loops without a process per value (waydroid-wake 5.9 to 1.8 % of a core,
+kbd-backlight 4.5 to 0.6, cpu-mode 0.8 to 0.4, blank-led 1.7 to 1.45).
+Pending: the A/B runner on the phone (=/root/bin/pro1x-ab=, results in =/root/pw/=:
+=phases.log=, =cur.tsv= at 5 s, =off-*-a/b.txt= per-process snapshots) runs 5-min
+phases only on battery with the panel dark (GPS off, lens at 0, fzf menus paused,
+shake-torch off, kbd-backlight off, each between baselines) and restores after each.
+Decisions for the author: Bluetooth auto-off (bt-auto-off) or a kernel fix for hci_qca's
+empty IBS clock votes; Location "on" instead of "always"; libcamera in WirePlumber (browser
+cameras) or a dw9800 default position of 0 (kernel); shake-torch's sensor stream while the
+panel is dark; Venus powered only while streaming.
 *** NEXT [#B] Power use redesign: a menu tree, reports with top users, curves to pick, a coloured status line (2026-12-04)
 The author's requests of 2026-12-04.  Root: Logger (off, continuous, 10 min to 24 h, interval)
 and Data (Reports: period, Read, Plot with curves picked by Space; Live; Measure now; Log file).

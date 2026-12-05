@@ -993,6 +993,46 @@
     "confidence": "confirmed (the failure sequence, from pstore; the votes, from regulator_summary; the stock values, read in the stock DT and driver); inferred (that a supply or the 10 ms wait is the cause)",
     "date": "2026-12-05",
     "source": "phone /var/log/pstore/0002-20261205-091234/dmesg-ramoops-0.gz; /sys/kernel/debug/regulator/regulator_summary; drivers/phy/qualcomm/phy-qcom-qmp-ufs.c qmp_ufs_phy_calibrate (v7.3); stock tree: MotorolaMobilityLLC/kernel-devicetree qcom/bengal-qrd.dtsi (qcom,vddp-ref-clk-min-uV 1232000, vdda-phy 51400 uA), bengal-sde.dtsi (vdda-1p2 1232000), bengal-usb.dtsi (vdd-voltage-level 925000-970000), bengal.dtsi (spm-level 5); LineageOS android_kernel_xiaomi_sm6250 drivers/phy/qualcomm/phy-qcom-ufs.c (VDDA_PHY 800000-925000), phy-qcom-ufs-qmp-v3-660.c (PCS poll 1000000 us); moWerk sailfishos-pro1x-mainline kernel/HANDOVER.md 0056, notes/sleep.md"
+   },
+   {
+    "title": "A powered-on Bluetooth controller on the QCA UART keeps the CX rail at nominal level for the whole uptime: the GENI UART stays runtime-active and votes CX 256",
+    "general": "On SM6115 the Bluetooth UART (qcom_geni_serial under hci_qca) stays runtime-active while the HCI device is up, and its OPP vote holds the CX power domain at RPMPD level 256 (nominal) even when no Bluetooth traffic flows: hci_qca's in-band sleep (IBS) clock votes (__serial_clock_on/off) are empty stubs upstream, so the port is never released. The vote is on cx (not cx_ao), so it also counts in the RPM sleep set. Check /sys/kernel/debug/pm_genpd/pm_genpd_summary: the serial under cx with performance 256 while every other consumer votes 64 or less.",
+    "instance": "Pro¹x, Linux 7.3, generation 370, panel on, charging: cx 'on' with performance 256; consumers 4a8c000.serial active 256, display-controller 64, dsi 64, gpu suspended 0. bluetoothctl power off: within 3 s the serial was suspended and cx went to 64 (the display's vote); power on: active again. The serial was runtime-active 2721 s of 2740 s uptime. The cost in mA is not measured (the phone was charging; an A/B with Bluetooth off was not run because the author's Android car key and wake triggers use it).",
+    "confidence": "confirmed (the vote and its release, on the device); the cost not measured",
+    "date": "2026-12-05",
+    "source": "phone over Tailscale, 2026-12-05 10:57-11:40, generations 370-371: /sys/kernel/debug/pm_genpd/{pm_genpd_summary,*/idle_states}, /sys/kernel/debug/qcom_stats, /sys/kernel/debug/regulator/regulator_summary, /sys/kernel/debug/clk/clk_summary, /proc/interrupts deltas, v4l2-ctl, mmcli --location-status"
+   },
+   {
+    "title": "The awake Pro¹x never reaches XO shutdown or vdd-min: qcom_stats vlow and vmin stay at 0, though the system power domain idles about 10 % of the time",
+    "general": "With PSCI OS-initiated idle on SM6115, the cluster and system power domains (power-domain-cpu-cluster0/1, power-domain-system in pm_genpd) are where the deep idle happens; the cpuidle sysfs shows only WFI and the per-core state. Their idle_states files give usage and time. An RPM low-power mode (vlow = XO shutdown, vmin) also needs every other master and clock vote released; /sys/kernel/debug/qcom_stats counts them.",
+    "instance": "Pro¹x, Linux 7.3, uptime 44 min, panel mostly on, plugged in: power-domain-system S0 261 s of 2644 s (12146 entries, 1353 rejected), cluster0 off 1397 s (S0 632 s + S1 765 s), cluster1 off 1727 s; cpu cores in cpu-sleep about 70 %. qcom_stats vlow Count 0 (Client Votes 0x83878387), vmin Count 0. Holding votes seen at the same time: CX 256 from the Bluetooth UART, the USB controller and both PHYs (cable in), Venus' GDSC (kept on by udev), LPASS codec clocks (see the LPASS entry). Panel-off figures pending (the A/B runner waits for battery and a dark panel).",
+    "confidence": "confirmed",
+    "date": "2026-12-05",
+    "source": "phone over Tailscale, 2026-12-05 10:57-11:40, generations 370-371: /sys/kernel/debug/pm_genpd/{pm_genpd_summary,*/idle_states}, /sys/kernel/debug/qcom_stats, /sys/kernel/debug/regulator/regulator_summary, /sys/kernel/debug/clk/clk_summary, /proc/interrupts deltas, v4l2-ctl, mmcli --location-status"
+   },
+   {
+    "title": "An open V4L2 subdevice keeps a voice-coil lens driver powered: WirePlumber's libcamera monitor holds the dw9800 at code 100 for the whole uptime",
+    "general": "libcamera opens every subdevice of a camera when its CameraManager starts and keeps them open; VCM drivers in the dw97xx family power on in their subdev open and drive the coil at their default position. A long-lived libcamera client (WirePlumber's libcamera monitor, a camera app kept in standby) therefore keeps the lens actuator and its supply on. Check runtime_status of the VCM's I2C device and the focus_absolute control.",
+    "instance": "Pro¹x, generation 370: i2c 2-000c (dw9800) runtime-active 2694 s of 2740 s uptime, its vdd vreg_l5p (PM8008, 2.8 V) and vio vreg_l7p enabled; WirePlumber (PID 1627) holds /dev/v4l-subdev20 (dw9800) open with the sensors' subdevs; focus_absolute 100 of 1023 (the driver's default, nothing moved it). Assuming the DW9800's full scale of about 100 mA (datasheet figure from memory, not checked), code 100 is about 10 mA of coil current at 2.8 V; not measured (charging). The A/B runner has a focus 0 phase for it.",
+    "confidence": "confirmed (the open subdev, runtime state, supplies, position); the current inferred",
+    "date": "2026-12-05",
+    "source": "phone over Tailscale, 2026-12-05 10:57-11:40, generations 370-371: /sys/kernel/debug/pm_genpd/{pm_genpd_summary,*/idle_states}, /sys/kernel/debug/qcom_stats, /sys/kernel/debug/regulator/regulator_summary, /sys/kernel/debug/clk/clk_summary, /proc/interrupts deltas, v4l2-ctl, mmcli --location-status"
+   },
+   {
+    "title": "LPASS codec clocks stay enabled with no PCM open: RX and TX core MCLK at 19.2 MHz while the macros are runtime-suspended",
+    "general": "On SM6115 with the LPASS macros (rx_macro, tx_macro, va_macro) and WCD937x, clk_summary can show LPASS_CLK_ID_RX_CORE_MCLK, TX_CORE_MCLK, their NPL clocks and HW_DCODEC enabled although every macro and SoundWire device is runtime-suspended and every PCM closed: some enable is not balanced (WCD937x logs 'clk already disabled'). Such a vote keeps the LPASS core clocked through the ADSP.",
+    "instance": "Pro¹x, Linux 7.3, generation 370, 44 min uptime: enable counts RX_CORE_MCLK 1, RX_CORE_NPL_MCLK 1, TX_CORE_MCLK 2, TX_CORE_NPL_MCLK 3 (fsgen 2), HW_DCODEC 4; /proc/asound/card0/pcm*/sub0/status all closed; rx/tx/va macros, both SoundWire masters and the wcd9370 slaves suspended; dmesg 'wcd937x_codec audio-codec: clk already disabled' at 2071 s and 2602 s. Which path leaks is not found; the cost is not measured.",
+    "confidence": "confirmed (state); cause and cost unknown",
+    "date": "2026-12-05",
+    "source": "phone over Tailscale, 2026-12-05 10:57-11:40, generations 370-371: /sys/kernel/debug/pm_genpd/{pm_genpd_summary,*/idle_states}, /sys/kernel/debug/qcom_stats, /sys/kernel/debug/regulator/regulator_summary, /sys/kernel/debug/clk/clk_summary, /proc/interrupts deltas, v4l2-ctl, mmcli --location-status"
+   },
+   {
+    "title": "Location 'always' keeps the modem's GNSS engine tracking for the whole uptime",
+    "general": "Enabling gps-raw and gps-nmea through ModemManager (QMI LOC) starts the modem's GNSS session and keeps it until disabled; every NMEA report wakes the application processor through QRTR. On a phone that must idle well, the GNSS session should follow its consumers.",
+    "instance": "Pro¹x, generation 370: Quick actions' Location set to 'always' (~/.local/state/pro1x/location); pro1x-waydroid-bt watch keeps gps-raw and gps-nmea enabled (mmcli --location-status: enabled 3gpp-lac-ci, gps-raw, gps-nmea, cdma-bs; refresh 30 s) and reads a fix every 10 s, writing ~/.local/state/pro1x/last-fix each time. qrtr-modem wakeups 4.7-12 a second were seen on earlier days. Cost pending: the A/B runner has a GPS-off phase.",
+    "confidence": "confirmed (the state); the cost not measured yet",
+    "date": "2026-12-05",
+    "source": "phone over Tailscale, 2026-12-05 10:57-11:40, generations 370-371: /sys/kernel/debug/pm_genpd/{pm_genpd_summary,*/idle_states}, /sys/kernel/debug/qcom_stats, /sys/kernel/debug/regulator/regulator_summary, /sys/kernel/debug/clk/clk_summary, /proc/interrupts deltas, v4l2-ctl, mmcli --location-status"
    }
   ]
  }
