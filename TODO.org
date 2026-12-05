@@ -849,9 +849,12 @@ FZF_SYNC_SCREENS) and --sync in quick actions and its tools; lists from their la
 (choice lists, notification dock, Waydroid menu); hints through pro1x-hint (one sentence
 per line, 44 columns, below the list in portrait).  Recorded output stream in tmux at
 112x16 and 52x38 on the phone: blank frames 20 -> 0 over 13 transitions.  Waits for the
-author's look in the real window.  Deployed as generation 364 (80a24ca); the resident
-menu was restarted on it (hidden).  Not done: the launcher and the window
-switcher still use the old sync binds (same fzf issue).
+author's look in the real window.  Deployed as generation 364 (80a24ca).  Author
+(2026-12-05): short hints hard to understand, >200 ms lag on moves.  82c770f: full hint
+texts back; focus binds async (moves 3-6 ms, were 24-152 ms in lists with hints).
+aa7c07a: launcher and window switcher too (blank frames 9 -> 0 and 8 -> 0; the
+launcher's app list takes 0.85 s to come back, the old screen staying meanwhile).
+Generation 366; the three resident menus restarted on it (hidden).
 *** NEXT [#B] Sway: windows next to a fullscreen workspace not drawn (SwayFX 0.6 bug)
 The author (2026-12-01): with a heavy program running (Legcord, the game),
 footclient windows on other workspaces are often not visible until set
