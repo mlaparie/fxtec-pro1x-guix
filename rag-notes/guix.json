@@ -819,6 +819,22 @@
         "confidence": "confirmed",
         "date": "2026-12-05",
         "source": "/root/bin/pro1x-snap snapshots on the phone (on0/on1, new0/new1) compared on the PC; commits 6d49857 bc3023b 1e23892 f1e14e0"
+      },
+      {
+        "title": "A resident fzf never stops its spinner ticker: 10 timer wakeups a second, about 54 thread wakeups with Go's netpoller and sysmon, even hidden and idle",
+        "general": "fzf (0.74) starts a goroutine that sleeps spinnerDuration (100 ms) in a loop for its whole life and only redraws while input is being read. In Go each timer expiry wakes the netpoller thread, which wakes a worker, and sysmon follows, so an idle fzf left running (a menu kept in a scratchpad and shown through --listen) wakes its threads about 50 times a second. strace shows it as epoll_pwait with a 99 ms timeout and nanosleep(10 ms) pairs; select() on the tty has no timeout and the reader poller exits once input ends, so the spinner is the only timer. Fix: wait on a channel while not reading and wake it from UpdateCount (not final) and reload.",
+        "instance": "Pro¹x, fzf 0.74.2 with fzf-sync-screens.patch, three resident menus (quick actions, switcher, launcher), each 51-54 context switches/s while hidden. fzf-idle-spinner.patch, aarch64 build run on the phone in a tmux pty next to the old binary: idle 51 -> 0 cs/s; the spinner still turns during reload(sleep 2; seq 3) and the count returns to 0/s after it. Commit b7f2398; not yet deployed (the deploy needs the CI kernel's signing key authorized on the PC).",
+        "confidence": "confirmed (strace, source, A/B on the device)",
+        "date": "2026-12-05",
+        "source": "fzf src/terminal.go (Keep the spinner spinning), src/reader.go, src/tui/light_unix.go; device/patches/fzf-idle-spinner.patch"
+      },
+      {
+        "title": "Legcord on the phone: GPU-accelerated (ANGLE on Mesa EGL), but its process scanning for Discord rich presence costs 3-4 % of a core continuously, shown or hidden",
+        "general": "Legcord (Electron) with processScanning on rescans /proc and every /proc/N/cmdline every scanInterval (5 s) in a worker thread of the main process and matches them against Discord's game list: a burst of JS every 5 s, visible as a 'WorkerThread' using CPU while the window is hidden. It is useless on a phone. Turning GPU acceleration off would not help: the GPU process already uses Mesa's EGL on the render node (gpu rasterization on), so disabling it moves raster to the CPU. Other knobs: performanceMode 'battery' (force_low_power_gpu, enable-low-end-device-mode, low-res tiling, process-per-site), Discord's own Reduced Motion and GIF/emoji autoplay off; sleepInBackground throttles hidden pages but Legcord warns it breaks notifications. Custom Chromium switches go in <userData>/flags.json (switches, enableFeatures, disableFeatures).",
+        "instance": "Pro¹x, Legcord 1.3.1 flatpak (Electron 44.9), ~/.var/app/app.legcord.Legcord/config/legcord/storage/settings.json: processScanning true, scanInterval 5000, performanceMode none, vaapi true (no VA-API driver here), sleepInBackground false. Hidden, 20 s: main process 3.25 % (its WorkerThread 3.75 % over another 20 s), renderer 1.85 %, GPU process 0.3 %; strace: /proc and 14 /proc/N/cmdline reads per scan (flatpak PID namespace). GPU process maps libEGL_mesa, dri_gbm, libvulkan_freedreno, renderD128; flags --use-angle=gl --enable-gpu-rasterization --ozone-platform=wayland. The 20-45 % when shown was not split up (it needs the window shown; not done while the author used the phone).",
+        "confidence": "confirmed (hidden cost, flags, code read in app.asar); shown cost not analysed",
+        "date": "2026-12-05",
+        "source": "phone /proc, strace of PID 6345; app.asar getPreset(), loadCustomFlags(), settings-sleepInBackground-desc"
       }
     ]
   }

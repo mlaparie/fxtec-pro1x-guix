@@ -519,6 +519,14 @@
     "confidence": "confirmed (kernel source 7.3: f_uvc.c, uvc_configfs.c, uvc_v4l2.c, uvc_video.c, drivers/media/common/uvc.c; phone sysfs); the gadget itself untested",
     "date": "2026-11-27",
     "source": "linux-7.3 drivers/usb/gadget/function/uvc_configfs.c (uvcg_framebased_make, uvcg_frame_attrs2, dw_max_video_frame_buffer_size = 460800), uvc_v4l2.c uvc_v4l2_try_format, Documentation/ABI/testing/configfs-usb-gadget-uvc; device/usb-video/README"
+   },
+   {
+    "title": "Venus's encoder and decoder hold runtime PM only around buffer work: a paused session lets the core power-collapse between frames; holding a reference from open to close avoids that",
+    "general": "venc/vdec take pm_runtime references per operation and autosuspend 2 s after the last one, and the core suspends (hfi_core_suspend, firmware power collapse) when both are idle, even with a session initialised. A stream that sends no frame while the picture is still therefore collapses and resumes Venus inside a session. Taking a reference at open and dropping it at close keeps a session's Venus powered and still powers it down when no instance is open. It does not remove the resume at open, which on 7.2 also hung the phone when the stream server was restarted every minute or two.",
+    "instance": "Pro¹x, 7.3: the udev rule of 7f86b42 (power/control=on on 5a00000.video-codec and its encoder and decoder) keeps Venus active the whole uptime; no process held video12/video13 open at idle (2026-12-05). pro1x-venus-hold-while-open.patch on branch power-kernel (d2783ae), venc.o/vdec.o cross-compiled. To apply only after mpv hwdec, browser playback and wl-cast streams pass after idle periods with power/control set back to auto by hand; the udev rule stays until then.",
+    "confidence": "confirmed (source, device state); hang mechanism inferred from the 2026-11-20 hangs",
+    "date": "2026-12-05",
+    "source": "drivers/media/platform/qcom/venus/{venc,vdec,core}.c v7.3; commit 7f86b42; rag-notes video 2026-11-20"
    }
   ],
   "keyboard": [
@@ -621,6 +629,14 @@
     "confidence": "confirmed",
     "date": "2026-10-30",
     "source": "/proc/interrupts on the phone; drivers/remoteproc/qcom_q6v5.c q6v5_handover_interrupt; arch/arm64/boot/dts/qcom/sm6115.dtsi remoteproc@a400000 interrupts"
+   },
+   {
+    "title": "The SSC batches a continuous sensor when the request body carries batch_spec.batch_period: 13 Hz accelerometer samples arrive in bursts every 250 ms instead of one QMI message each",
+    "general": "A continuous SSC stream sends one QMI indication per sample, waking the application processor and its client at the sensor rate. Field 1 of the client request body (libssc's 'unknown' bytes) is the SSC's batch_spec, whose field 1 is batch_period in microseconds; set it in the enable request and the SSC delivers the samples it collected once per period, still one indication each but back to back. The rate stays (13 Hz is the lowest the LSM6DS3C on SSC offers here). A consumer that times events by arrival must count samples instead.",
+    "instance": "Pro¹x, libssc 0.4.4 + libssc-batch-period.patch (LIBSSC_BATCH_PERIOD_US), ssccli --sensor accelerometer: unset, 59 messages spread over 5 s at 77 ms; 250000 us, groups of 3 every 250 ms, config response HIGH_PERF 13 Hz unchanged. pro1x-shake-torch with it (window in samples), panel on, 90 s each, by PID: guile + ssccli 180 -> 92 ticks (2.0 -> 1.0 % of a core), 26 -> 8 context switches/s. Shake detection with the batched stream not yet tried by the author.",
+    "confidence": "confirmed (on the device); field layout inferred from Qualcomm's sns_std_request and confirmed by the bursts",
+    "date": "2026-12-05",
+    "source": "device/patches/libssc-batch-period.patch; commit df42be8; test runs on the phone 2026-12-05 13:10 and 13:26"
    }
   ],
   "camera": [
@@ -687,6 +703,14 @@
     "confidence": "confirmed",
     "date": "2026-11-17",
     "source": "2e4d76d; dump read with i2ctransfer (kept out of git)"
+   },
+   {
+    "title": "A lens can follow its sensor's power with a runtime PM device link (sensor consumer, lens supplier), as ipu-bridge does, instead of powering up at subdev open",
+    "general": "VCM drivers that power on in their subdev open stay powered as long as any client keeps the node open, which libcamera does for its whole lifetime. Linking the sensor (the node whose lens-focus phandle points at the lens) as a DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS consumer of the lens makes the sensor's runtime resume at stream start resume the lens first, and its suspend release it; the lens open/close then take no power reference. Find the sensor with for_each_node_with_property(lens-focus) and of_find_i2c_device_by_node (defer if the sensor node is available but its client not yet created); a supplier without a bound driver would make the sensor's resume fail (-EACCES), so the link is created from the lens driver's probe and deleted in its remove.",
+    "instance": "Pro¹x: pro1x-dw9800-sensor-pm.patch on branch power-kernel (4a539b4), dw9800.o cross-compiled with the port config; IMX582 autosuspend 1 s, lens ramp 16 x 4 ms at power-up and park. Not built on CI or run yet. Expected: i2c 2-000c runtime-suspended and vreg_l5p off with WirePlumber running, active only while a camera streams.",
+    "confidence": "confirmed (driver and runtime PM source); not run",
+    "date": "2026-12-05",
+    "source": "drivers/media/pci/intel/ipu-bridge.c device_link_add(..., DL_FLAG_PM_RUNTIME); drivers/base/power/runtime.c rpm_get_suppliers; drivers/media/i2c/dw9800.c, imx582.c (v7.3 + port patches)"
    }
   ],
   "haptics": [
@@ -821,6 +845,14 @@
     "confidence": "confirmed (on the device)",
     "date": "2026-12-04",
     "source": "device/sway/pro1x-waydroid-wake"
+   },
+   {
+    "title": "hci_qca runs in-band sleep on WCN3950, but its UART clock votes are empty: the GENI port stays powered while open, at the CX level its 3.2 Mbaud clock needs",
+    "general": "IBS (WAKE_IND 0xFD, WAKE_ACK 0xFC, SLEEP_IND 0xFE, host TX idle 2 s, wake retransmission 100 ms) works for the wcn399x family including wcn3950, gated only by QCA_IBS_DISABLED (set during firmware download, memdump, SSR, power-off and with ROM firmware). serial_clock_vote() tracks both sides but __serial_clock_on/off are empty TODO stubs, and qcom_geni_serial holds a runtime PM reference from port startup to shutdown, so an open HCI UART is never released. Its OPP follows the SE clock: 3.2 Mbaud x 32 oversampling = 102.4 MHz -> OPP 128 MHz -> CX nominal (256); 2 Mbaud would give 64 MHz -> low_svs (64). A fix needs a client vote down to the UART (downstream msm_geni_serial used TIOCPMGET/TIOCPMPUT ioctls), the RX GPIO as wake IRQ while suspended, and the controller's first WAKE_IND re-injected since the RX pin is a GPIO then. Side finding: qca_power_shutdown's switch omits QCA_WCN3950, so power off leaves its regulators on.",
+    "instance": "Linux 7.3 + port patches, board node qcom,wcn3950-bt, max-speed 3200000, uart3 wake IRQ tlmm 11. Prepared on branch power-kernel (68917e9): pro1x-bt-uart-sleep.patch (serdev pm vote, geni sleep on it, hci_qca votes), cross-compiled W=1 clean, off unless hci_uart.qca_uart_pm=1. Expected: no gain while LE scanning (advertising reports keep the controller awake), sleep between car-key exchanges, a few ms per wake. Not built on CI or run.",
+    "confidence": "confirmed (source); behaviour on the device not run; resume latency and controller-side retransmission inferred",
+    "date": "2026-12-05",
+    "source": "drivers/bluetooth/hci_qca.c, btqca.c, drivers/tty/serial/qcom_geni_serial.c, drivers/soc/qcom/qcom-geni-se.c, gcc-sm6115.c QUP table, sm6115.dtsi qup_opp_table"
    }
   ],
   "nfc": [

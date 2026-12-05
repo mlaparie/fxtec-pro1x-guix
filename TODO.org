@@ -872,6 +872,21 @@ Decisions for the author: Bluetooth auto-off (bt-auto-off) or a kernel fix for h
 empty IBS clock votes; Location "on" instead of "always"; libcamera in WirePlumber (browser
 cameras) or a dw9800 default position of 0 (kernel); shake-torch's sensor stream while the
 panel is dark; Venus powered only while streaming.
+2026-12-05 afternoon (rag-notes guix desktop, hardware sensors/camera/bluetooth/video):
+- b7f2398 fzf: the spinner's 100 ms ticker stops once input is read; idle menus 51 -> 0
+  wakeups/s (tested on the phone in a pty).  df42be8 shake-torch: SSC batches of 250 ms
+  (libssc/batching), window in samples; 2.0 -> 1.0 % of a core, 26 -> 8 cs/s (tested by hand
+  on the phone).  Both not deployed: main's kernel is CI run 47508466957's
+  (nk3z9bnc…linux-pro1x), downloaded, but its signing key needs the author's sudo
+  (=sudo guix archive --authorize < ci-signing-key.pub=) before a deploy.  Then ask the author
+  to shake twice (detection with batched samples untried).
+- Branch power-kernel (not on main, needs a CI kernel, build-tested only): dw9800 powered with
+  its sensor (runtime PM link), Venus held from open to close (udev rule stays until mpv
+  hwdec, browser playback and wl-cast pass after idle periods), Bluetooth UART sleep via IBS
+  votes (off unless hci_uart.qca_uart_pm=1; test the car key and scans before turning it on).
+- Legcord (author's app, not changed): processScanning costs 3-4 % of a core at all times;
+  proposed processScanning false, optionally performanceMode "battery" and Discord's
+  Reduced Motion.  GPU already used (ANGLE on Mesa EGL); the shown cost not split up.
 *** NEXT [#B] Power use redesign: a menu tree, reports with top users, curves to pick, a coloured status line (2026-12-04)
 The author's requests of 2026-12-04.  Root: Logger (off, continuous, 10 min to 24 h, interval)
 and Data (Reports: period, Read, Plot with curves picked by Space; Live; Measure now; Log file).
