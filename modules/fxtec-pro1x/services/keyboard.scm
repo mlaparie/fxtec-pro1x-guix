@@ -112,6 +112,19 @@
                 (system* #$(file-append evtest "/bin/evtest") "--query"
                          slider "EV_SW" "SW_KEYPAD_SLIDE"))))
 
+       ;; THUNK's value, computed again only once SECONDS have passed.  The
+       ;; loop below runs at every input event (several per key press), and
+       ;; scanning /sys/class/input, /sys/class/drm and /run/user each time
+       ;; cost 4.5 % of a core while typing (2026-12-05).
+       (define (cached seconds thunk)
+         (let ((at #f) (value #f))
+           (lambda ()
+             (let ((now (current-time)))
+               (unless (and at (< (- now at) seconds))
+                 (set! value (thunk))
+                 (set! at now))
+               value))))
+
        (define (panel-on?)
          (any-dsi-on? (or (scandir "/sys/class/drm"
                                    (lambda (f) (string-contains f "-DSI-")))
@@ -163,7 +176,7 @@
           (call-with-input-file
               (string-append "/sys/class/input/" event "/device/name")
             read-line)))
-       (define (key-event)
+       (define (key-event*)
          (let* ((events (or (scandir "/sys/class/input"
                                      (lambda (f) (string-prefix? "event" f)))
                             '()))
@@ -175,6 +188,8 @@
            (or (named (lambda (name) (string-prefix? "xremap" name)))
                (named (lambda (name)
                         (string=? name "keyd virtual keyboard"))))))
+       ;; xremap starting or stopping is noticed within 5 s.
+       (define key-event (cached 5 key-event*))
        (define current-event #f)
        (define (open-keyboard)
          (let ((event (key-event)))
@@ -201,13 +216,26 @@
            (and (bytevector? event) (= 24 (bytevector-length event))
                 event)))
 
+       ;; Read at most once a second: the loop's own poll interval.
+       (define panel-on?/cached (cached 1 panel-on?))
+       (define by-hand-off?/cached
+         (cached 1
+                 (lambda ()
+                   (any (lambda (uid)
+                          (file-exists?
+                           (string-append "/run/user/" uid
+                                          "/pro1x-kbd-light-off")))
+                        (or (scandir "/run/user"
+                                     (lambda (f) (not (string-prefix? "." f))))
+                            '())))))
+
        (let ((port (open-input-file slider #:binary #t)))
          (setvbuf port 'none)
          ;; ACTIVE: time of the last key press, slide-out or panel-on.
          (let loop ((open? (slider-open?)) (last #f) (keyboard #f)
                     (active (current-time)) (panel? (panel-on?)))
            (let* ((keyboard (keyboard-for keyboard))
-                  (panel-now? (panel-on?))
+                  (panel-now? (panel-on?/cached))
                   (active (if (and panel-now? (not panel?))
                               (current-time)
                               active))
@@ -215,14 +243,7 @@
                                (< (- (current-time) active) timeout)))
                   ;; Off by hand (Fn+Space, pro1x-kbd-light): a flag in a
                   ;; user's runtime directory keeps it off.
-                  (by-hand-off?
-                   (any (lambda (uid)
-                          (file-exists?
-                           (string-append "/run/user/" uid
-                                          "/pro1x-kbd-light-off")))
-                        (or (scandir "/run/user"
-                                     (lambda (f) (not (string-prefix? "." f))))
-                            '())))
+                  (by-hand-off? (by-hand-off?/cached))
                   (value (if (and open? panel-now? recent? (not by-hand-off?))
                              "1" "0")))
              (unless (equal? value last)
