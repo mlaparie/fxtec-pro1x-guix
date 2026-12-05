@@ -1083,7 +1083,7 @@ A burst of ~8 raw frames at a shorter exposure, aligned (whole-frame shift, then
 HDR+) and merged with a robust average in pro1x-develop: about 1.5 stops less noise without
 Night's blur.  Measure the CPU time per photo first.
 *** WAIT [#B] Camera: generation 67 to try (2026-11-17)
-Remind the author: commit c800aac (libcamera AF scan after the lens settles, highlights per
+Remind the author: the libcamera commit ( AF scan after the lens settles, highlights per
 channel, AWB without saturated pixels) is deployed since generation 358 but not pushed; push it
 once the author has used the camera and found it no worse (author, 2026-12-04).
 libcamera 0029 (controls set while streaming were lost: MF, tap windows, EV), 0028 (AF stats
