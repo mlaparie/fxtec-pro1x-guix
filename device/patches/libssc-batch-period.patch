@@ -1,0 +1,80 @@
+libssc: batch a continuous stream when LIBSSC_BATCH_PERIOD_US is set
+
+The SSC delivers every sample of a continuous sensor as its own QMI
+indication: 13 a second for the accelerometer on the F(x)tec Pro1x, each
+waking the application processor, libssc and its consumer.  The SSC's
+request body has a batch_spec (field 1, batch_period in microseconds),
+which libssc leaves empty.  With LIBSSC_BATCH_PERIOD_US set above 0, an
+enable request for a continuous stream carries it, and the SSC sends the
+samples it collected once per period.  Unset, nothing changes.
+
+For the Pro1x Guix port (fxtec-pro1x-guix), not sent upstream.
+libssc is GPL-3.0; this patch is under the same terms.
+
+diff --git a/src/libssc-client.c b/src/libssc-client.c
+index 1448312..df33ef2 100644
+--- a/src/libssc-client.c
++++ b/src/libssc-client.c
+@@ -161,6 +161,38 @@ ssc_client_send_finish (SSCClient *self, GAsyncResult *res, GError **error)
+ 	return g_task_propagate_boolean (G_TASK (res), error);
+ }
+ 
++/*
++ * LIBSSC_BATCH_PERIOD_US (microseconds), when set and above 0, asks the SSC
++ * to batch the samples of a continuous stream and deliver them together at
++ * that period, so that a slow consumer is woken once per batch instead of
++ * once per sample.  It goes in field 1 of the request body, the SSC's
++ * batch_spec { uint32 batch_period = 1; }, encoded here by hand.
++ */
++static gsize
++ssc_client_batch_spec (guint8 *out)
++{
++	const gchar *env = g_getenv ("LIBSSC_BATCH_PERIOD_US");
++	guint64 period;
++	gsize n = 0;
++
++	if (!env)
++		return 0;
++	period = g_ascii_strtoull (env, NULL, 10);
++	if (period == 0 || period > G_MAXUINT32)
++		return 0;
++
++	out[n++] = 0x08;	/* field 1, varint */
++	do {
++		out[n] = period & 0x7f;
++		period >>= 7;
++		if (period)
++			out[n] |= 0x80;
++		n++;
++	} while (period);
++
++	return n;
++}
++
+ void
+ ssc_client_send (SSCClient *self, guint64 uid_high, guint64 uid_low, guint32 message_id, GArray *protobuf, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data)
+ {
+@@ -173,6 +205,8 @@ ssc_client_send (SSCClient *self, guint64 uid_high, guint64 uid_low, guint32 mes
+ 	SscClientConfig config_msg;
+ 	SscClientRequest client_msg;
+ 	SscUid uid_msg;
++	guint8 batch[8];
++	gsize batch_len = 0;
+ 
+ 	task = g_task_new (self, cancellable, callback, user_data);
+ 	buf = g_array_new (FALSE, FALSE, 1);
+@@ -188,6 +222,14 @@ ssc_client_send (SSCClient *self, guint64 uid_high, guint64 uid_low, guint32 mes
+ 		body_msg.msg.data = (uint8_t *)protobuf->data;
+ 		body_msg.msg.len = protobuf->len;
+ 	}
++	if (message_id == SSC_MSG_REQUEST_ENABLE_REPORT_CONTINUOUS)
++		batch_len = ssc_client_batch_spec (batch);
++	if (batch_len > 0) {
++		body_msg.has_unknown = true;
++		body_msg.unknown.data = batch;
++		body_msg.unknown.len = batch_len;
++		g_debug ("Batch period: %s us", g_getenv ("LIBSSC_BATCH_PERIOD_US"));
++	}
+ 
+ 	ssc_uid__init (&uid_msg);
+ 	uid_msg.low = uid_low;

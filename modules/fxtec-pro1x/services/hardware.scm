@@ -771,6 +771,10 @@ esac
   ;; sensitive, then still too permissive (author).  The recorded double
   ;; shakes had reversals of 5.5-31 m/s²: at 11 they need to be firmer.
   ;; 2026-11-06: still too easy (author): 15 m/s², within 1.0 s (1.2).
+  ;; 2026-12-05: the SSC batches the samples and sends them every 250 ms
+  ;; (libssc/batching), so the phone wakes 4 times a second for them, not
+  ;; 13.  Times are counted in samples at the sensor's 13 Hz, since a batch
+  ;; arrives all at once.
   (program-file
    "pro1x-shake-torch"
    #~(begin
@@ -779,9 +783,13 @@ esac
        (define threshold 15.0)          ;m/s² of motion (gravity removed)
        (define needed 3)                ;reversals …
        (define window 1.0)              ;… within this many seconds
+       (define rate 13.0)               ;samples a second (the SSC's lowest)
+       (define batch-us 250000)         ;the SSC sends samples this often
        (define torch "/sys/class/leds/white:flash-0")
-       (define (now)
-         (/ (get-internal-real-time) 1.0 internal-time-units-per-second))
+       ;; Seconds of samples received, for the shake timing: the batches
+       ;; come all at once, so their arrival time says little.
+       (define samples 0)
+       (define (now) (/ samples rate))
        (define (read-number file)
          (or (false-if-exception
               (string->number (call-with-input-file file read-line)))
@@ -820,6 +828,7 @@ esac
        (define g #f) (define last-motion #f)
        (define reversals '()) (define quiet-until 0.0)
        (define (sample! x y z)
+         (set! samples (+ samples 1))
          (let ((t (now)) (a (list x y z)))
            (unless g (set! g a))
            (let* ((m (map - a g))
@@ -854,11 +863,12 @@ esac
                (loop #t))
          (let* ((port (open-pipe* OPEN_READ "/bin/sh" "-c"
                                   (string-append
-                                   "echo $$; exec "
-                                   #$(file-append libssc "/bin/ssccli")
+                                   "echo $$; LIBSSC_BATCH_PERIOD_US="
+                                   (number->string batch-us) " exec "
+                                   #$(file-append libssc/batching
+                                                  "/bin/ssccli")
                                    " --sensor accelerometer --timeout 864000")))
-                (pid (string->number (read-line port)))
-                (start (now)))
+                (pid (string->number (read-line port))))
            (let read-loop ((n 0))
              (let ((line (read-line port)))
                (cond
