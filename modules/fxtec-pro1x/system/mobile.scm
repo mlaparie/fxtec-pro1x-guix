@@ -755,6 +755,12 @@ the disk (services/fde.scm)."
      (simple-service 'pro1x-inputrc etc-service-type
        (list `("inputrc" ,(plain-file "inputrc" "set bell-style none\n"))))
 
+     ;; tmux: mouse mode, so that touches (foot passes them on as pointer
+     ;; events) pick panes and windows, drag borders and scroll.  Read
+     ;; before ~/.tmux.conf, which can turn it off.
+     (simple-service 'pro1x-tmux-conf etc-service-type
+       (list `("tmux.conf" ,(plain-file "tmux.conf" "set -g mouse on\n"))))
+
      ;; Device settings shared by the Sway and Sxmo sessions; the port's
      ;; Sway desktop (keys, menus, bar, rules) in its own directory, which
      ;; ~/.config/sway/config includes and Sxmo does not.  Both follow
