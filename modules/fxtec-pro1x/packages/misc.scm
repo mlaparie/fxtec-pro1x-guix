@@ -1878,6 +1878,8 @@ keyboard, sensors and cell broadcast alerts.")
 ;;; reach the terminal as one synchronized update, so no blank frame shows
 ;;; between a menu and its sub-menu.  Unset, it is Guix's fzf.  Quick actions,
 ;;; the tools in its window, the launcher and the window switcher set it.
+;;; A second patch stops the spinner's 100 ms ticker once input is read: a
+;;; resident menu hidden in the scratchpad woke about 54 times a second.
 ;;; Same name, so that the inputs below still find it as "fzf".
 (define-public fzf/sync-screens
   (package
@@ -1888,7 +1890,10 @@ keyboard, sensors and cell broadcast alerts.")
        (patches
         (list (local-file
                (repository-file "device/patches/fzf-sync-screens.patch")
-               "fzf-sync-screens.patch")))))))
+               "fzf-sync-screens.patch")
+              (local-file
+               (repository-file "device/patches/fzf-idle-spinner.patch")
+               "fzf-idle-spinner.patch")))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; sway-launcher-desktop — fzf launcher for .desktop entries and commands
