@@ -66,16 +66,19 @@ workspaces() {                  # number TAB label: current, the others, back
     printf 'back\t← back\n'
 }
 
+# Right opens the line and Left goes back (or hides the launcher from the
+# app list), as in quick actions; in the app list only while no query is
+# typed, else they move in it (author, 2026-12-05).
 while :; do
     if cmd=$(env PREVIEW_WINDOW=up:5:noborder \
-                 FZF_DEFAULT_OPTS="--with-shell='sh -c' --sync --layout=reverse-list --listen=$rt/pro1x-launcher.sock" \
+                 FZF_DEFAULT_OPTS="--with-shell='sh -c' --sync --layout=reverse-list --listen=$rt/pro1x-launcher.sock --bind='right:transform:[ -z \"\$FZF_QUERY\" ] && echo accept || echo forward-char' --bind='left:transform:[ -z \"\$FZF_QUERY\" ] && echo abort || echo backward-char'" \
                  GLYPH_PROMPT="apps > " sway-launcher-desktop) && [ -n "$cmd" ]; then
         pick=$(workspaces |
                    fzf --listen="$asksock" --delimiter='\t' --with-nth=2 \
                        --prompt="open on > " --layout=reverse-list --no-info \
                        --no-sort --cycle --margin=1,2 --color=16,gutter:-1 \
-                       --bind="enter:accept" \
-                       --bind="esc:abort" |
+                       --bind="enter,right:accept" \
+                       --bind="esc,left:abort" |
                    cut -f1)
         rm -f "$asksock"
         case "$pick" in ""|back) continue ;; esac   # back to the apps
