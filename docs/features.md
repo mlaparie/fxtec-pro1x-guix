@@ -63,6 +63,8 @@ suspend, deep sleep, charging (it goes above the charge limit).
   for the terminal bell (config.scm); breathing yellow
   while charging, green when full or held, red blip on low battery.
 - Keyboard backlight only while slid out, off after 60 s idle.
+- Keymap help (quick actions): the keyboard's layers, the Shift or Fn one
+  shown while that key is held; Sway's key bindings, filtered as you type.
 - Speaker pops at login removed.
 - Wi-Fi, mobile data and rotation settings kept across reboots;
   keep-screen-on (caffeine) is not.

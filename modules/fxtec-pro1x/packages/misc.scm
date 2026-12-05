@@ -19,6 +19,7 @@
 
 (define-module (fxtec-pro1x packages misc)
   #:use-module (fxtec-pro1x files)
+  #:use-module (ice-9 rdelim)
   #:use-module (gnu packages base)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages gawk)
@@ -1947,6 +1948,9 @@ window opened by a sway key binding.")
 ;;;   bin/sway-quick-actions            Phosh-like toggles in fzf (Super+q)
 ;;;   bin/sway-notifications             mako's notifications for its dock
 ;;;   bin/pro1x-hint                     the menus' hints, laid out alike
+;;;   bin/pro1x-keys                     keymap and Sway key bindings help
+;;;   bin/pro1x-keys-held                its Shift and Fn held state (EVIOCGKEY)
+;;;   share/pro1x-sway/keymap.txt        the keymap figure of docs/usage.md
 ;;;   bin/pro1x-osk-slider               no on-screen keyboard while slid out
 ;;;   bin/pro1x-sim-prompt               the SIM PIN prompt at login, if locked
 ;;;   bin/pro1x-agps                     A-GPS: XTRA orbits for the modem's GNSS
@@ -2007,6 +2011,25 @@ window opened by a sway key binding.")
 ;;;   bin/pro1x-sleep                    suspend (root, sudo)
 ;;;   bin/pro1x-power-button             power key: short off/on, held the menu
 ;;; ---------------------------------------------------------------------------
+(define %pro1x-keymap
+  ;; The keyboard figure of docs/usage.md, between its keymap markers, for
+  ;; pro1x-keys: the docs and the phone show the same layers.
+  (plain-file
+   "pro1x-keymap.txt"
+   (call-with-input-file (repository-file "docs/usage.md")
+     (lambda (port)
+       (set-port-encoding! port "UTF-8")
+       (let loop ((inside? #f) (lines '()))
+         (let ((line (read-line port)))
+           (cond ((or (eof-object? line)
+                      (string-prefix? "<!-- keymap end" line))
+                  (string-join (reverse lines) "\n" 'suffix))
+                 ((string-prefix? "<!-- keymap begin" line)
+                  (loop #t lines))
+                 ((and inside? (not (string-prefix? "```" line)))
+                  (loop #t (cons line lines)))
+                 (else (loop inside? lines)))))))))
+
 (define-public pro1x-sway-config
   (package
     (name "pro1x-sway-config")
@@ -2045,6 +2068,8 @@ window opened by a sway key binding.")
           ("sway-autorotate" "bin/")
           ("sway-quick-actions" "bin/")
           ("pro1x-hint" "bin/")
+          ("pro1x-keys" "bin/")
+          ("pro1x-keys-held" "bin/")
           ("sway-notifications" "bin/")
           ("pro1x-osk-slider" "bin/")
           ("pro1x-sim-prompt" "bin/")
@@ -2253,7 +2278,8 @@ window opened by a sway key binding.")
                        (("^#!/usr/bin/env python3")
                         (string-append
                          "#!" (search-input-file inputs "/bin/python3"))))))
-                 '("pro1x-nfc-target" "pro1x-nfc-listen" "pro1x-nfc-emulate"))
+                 '("pro1x-nfc-target" "pro1x-nfc-listen" "pro1x-nfc-emulate"
+                   "pro1x-keys-held"))
                 ;; fbcli comes from the system profile.
                 (let ((fb (string-append #$output "/bin/pro1x-nfc-feedback")))
                   (chmod fb #o755)
@@ -2271,6 +2297,18 @@ window opened by a sway key binding.")
                                 (string-append (assoc-ref inputs p) "/bin"))
                               '("coreutils" "curl" "evtest" "foot" "fzf"
                                 "gawk" "glib" "grep" "jq" "procps" "sed"))))))
+                ;; The keymap figure, from the docs (%pro1x-keymap).
+                (copy-file #$%pro1x-keymap
+                           (string-append #$output
+                                          "/share/pro1x-sway/keymap.txt"))
+                (let ((keys (string-append #$output "/bin/pro1x-keys")))
+                  (chmod keys #o755)
+                  (wrap-program keys
+                    `("PATH" ":" prefix
+                      (,(string-append #$output "/bin")
+                       ,@(map (lambda (p)
+                                (string-append (assoc-ref inputs p) "/bin"))
+                              '("coreutils" "fzf" "gawk" "grep" "sed"))))))
                 (let ((lock (string-append #$output "/bin/pro1x-lock")))
                   (chmod lock #o755)
                   (wrap-program lock

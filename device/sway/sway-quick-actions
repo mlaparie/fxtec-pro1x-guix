@@ -50,6 +50,9 @@
 # this package's PATH).  The user is in netdev (NetworkManager,
 # ModemManager, /dev/rfkill) and input (flash LEDs).
 #
+# Keymap and keybinds help opens pro1x-keys in this window: the keyboard's
+# layers (Shift and Fn held show theirs) and Sway's key bindings.
+#
 # The last line, "Edit this list", or Ctrl-E anywhere in the list, opens an
 # editor of the list itself (author, 2026-12-03): Enter, Tab or Right shows
 # or hides the highlighted line, Shift or Alt+Up/Down moves it, "Reset to
@@ -1681,6 +1684,7 @@ lines() {
         "timezone    Timezone                   $(timezone_now)" \
         "charge      Charge limit               $(charge_limit)" \
         "energy      Power use                  $(pro1x-power --status 2>/dev/null)" \
+        "keys        Keymap and keybinds help   keyboard layers, Sway keys" \
         "power       Power menu                 lock, suspend, reboot, auto-sleep" \
         "edit        Edit this list             show, hide, reorder"
     rm -rf "$d"
@@ -2258,7 +2262,7 @@ cached_lines |
         --bind="load:transform:$preview" \
         --bind="resize:transform:$preview" \
         --bind="enter:transform:case {1} in
-                  hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
+                  hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc|keys) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
                   wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"execute($self --choose {1})+reload-sync($self --refreshed {1})\" ;;
                   sim) echo \"execute($self --choose sim)+reload($self --lines)\" ;;
                   notif) echo \"execute($self --notif)+reload-sync($self --refreshed notif)\" ;;
@@ -2269,7 +2273,7 @@ cached_lines |
         --bind="right:transform:case {1} in
                   bright|volume) echo \"reload($self --step-cached {1} +)\" ;;
                   caffeine|torch|airplane|osk) echo \"execute-silent($self --act-to {1} on)+reload($self --cached)\" ;;
-                  hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
+                  hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc|keys) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
                   wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"execute($self --choose {1})+reload-sync($self --refreshed {1})\" ;;
                   sim) echo \"execute($self --choose sim)+reload($self --lines)\" ;;
                   notif) echo \"execute($self --notif)+reload-sync($self --refreshed notif)\" ;;

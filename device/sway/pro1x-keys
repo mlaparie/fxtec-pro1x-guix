@@ -1,0 +1,130 @@
+#!/bin/sh
+# pro1x-keys — keymap and key bindings help.  Opened by Enter or Right on
+# the "Keymap and keybinds help" line of sway-quick-actions, inside its
+# window; Enter or Right opens an entry, Left or Esc goes back.
+#
+#   pro1x-keys              the list: Keymap, Sway keys
+#   pro1x-keys keymap       the keyboard's layout, the base layer; holding
+#                           Shift shows layer 2, holding F(x) layer 3
+#   pro1x-keys sway         Sway's key bindings, filtered as you type
+#   pro1x-keys sway-text    the same text, as Super+Ctrl+h shows it in less
+#   pro1x-keys layer N      layer N of the figure, as wide as the pane
+#
+# The figure is the one in docs/usage.md (Keymap), copied at build time to
+# share/pro1x-sway/keymap.txt, so the two cannot differ.  The held layer
+# comes from pro1x-keys-held, which runs only while the keymap view is open
+# and reads the Shift and F(x) keys' held state, never key events.
+#
+# Test hooks: PRO1X_KEYMAP (the figure's file), PRO1X_SWAY_CONF (the Sway
+# config read for the bindings), PRO1X_KEYS_HELD_TEST (see pro1x-keys-held).
+#
+# State: tested in tmux at the window's sizes on the PC and on the phone.
+
+case "${FZF_DEFAULT_OPTS:-}" in
+    *--with-shell=*) ;;
+    *) export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:+$FZF_DEFAULT_OPTS }--with-shell='sh -c'" ;;
+esac
+# One list to the next without a blank frame between them (fzf/sync-screens,
+# see sway-quick-actions), each drawn once its lines are all read (--sync).
+export FZF_SYNC_SCREENS=1
+case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
+
+rt="${XDG_RUNTIME_DIR:-/tmp}"
+sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
+share="$(dirname "$(readlink -f "$0")")/../share/pro1x-sway"
+keymap="${PRO1X_KEYMAP:-$share/keymap.txt}"
+swayconf="${PRO1X_SWAY_CONF:-/etc/sway/pro1x.d/desktop.conf}"
+tab=$(printf '\t')
+
+# Layer N's block of the figure (its title, rule and rows), then the line
+# that says how to see the others.  A pane narrower than the figure gets
+# the keyboard's left half, then its right half, under each other, and the
+# title up to its colon.
+layer() {
+    LC_ALL=C.UTF-8 awk -v n="$1" -v w="${FZF_PREVIEW_COLUMNS:-80}" '
+        /^ Layer [0-9]/ { on = (substr($0, 8, 1) == n) }
+        on && /^$/ { on = 0 }
+        on { l[++k] = $0; if (length($0) > wide) wide = length($0) }
+        END {
+            if (wide <= w) for (i = 1; i <= k; i++) print l[i]
+            else {
+                # Keys start at column 38 on the rows offset by 2 (37 on
+                # the row offset by 4 is a space), so no key is cut.
+                t = l[1]; sub(/:.*/, "", t)
+                print t; print substr(l[2], 1, 38)
+                for (i = 3; i <= k; i++) print substr(l[i], 1, 37)
+                print ""
+                for (i = 3; i <= k; i++) print "  " substr(l[i], 38)
+            }
+            print ""
+            print " Press Shift for layer 2, Fn for layer 3"
+        }' "$keymap"
+}
+
+# What Super+Ctrl+h shows: the port's bindings section of desktop.conf,
+# then the user's own bindings.
+sway_text() {
+    sed -n '/^########## KEYBINDINGS/,/^########## BAR/p' "$swayconf"
+    printf '\n### Yours: ~/.config/sway/config\n'
+    grep -E '^[[:space:]]*bind' "${XDG_CONFIG_HOME:-$HOME/.config}/sway/config" 2>/dev/null
+}
+
+hint() {
+    case "$1" in
+        keymap) echo "What each key types, layer by layer.  Hold Shift or Fn to see their layers." ;;
+        sway) echo "Sway's key bindings, as Super+Ctrl+h shows them, then your own.  Type to filter." ;;
+    esac
+}
+
+# The figure's height, and a blank line under it: 10 lines, or 16 when it
+# is cut in halves.
+size='[ "$FZF_COLUMNS" -lt 76 ] && n=16 || n=10
+      echo "change-preview-window(up,$n,border-none,noinfo,nowrap)"'
+keymap_view() {
+    # The held layer, while this view is open; stopped when it closes.
+    pro1x-keys-held "$sock" $$ "change-preview($0 layer {})" &
+    held=$!
+    printf 'back\t← back\n' |
+        fzf --listen="$sock" --delimiter="$tab" --with-nth=2 --no-input \
+            --layout=reverse-list --no-info --margin=1,2 --color=16,gutter:-1 \
+            --preview="$0 layer 1" --preview-window='up,10,border-none,noinfo,nowrap' \
+            --bind="start,resize:transform:$size" \
+            --bind='enter,left,right,esc:abort' >/dev/null
+    kill "$held" 2>/dev/null
+    wait "$held" 2>/dev/null
+}
+
+sway_view() {
+    { printf 'back\t← back\n'
+      sway_text | sed "s/^/-$tab/"; } |
+        fzf --listen="$sock" --delimiter="$tab" --with-nth=2.. --no-sort --exact \
+            --prompt='sway keys > ' --layout=reverse-list --no-info --wrap \
+            --margin=1,2 --color=16,gutter:-1 \
+            --bind='enter:transform:[ {1} = back ] && echo abort' \
+            --bind='left,esc:abort' >/dev/null
+}
+
+case "${1:-}" in
+    layer) layer "$2"; exit ;;
+    sway-text) sway_text; exit ;;
+    keymap) keymap_view; exit ;;
+    sway) sway_view; exit ;;
+    --hint) hint "$2"; exit ;;
+esac
+
+at=2
+while :; do
+    pick=$(printf 'back\t← back\nkeymap\tKeymap\nsway\tSway keys\n' |
+        fzf --listen="$sock" --delimiter="$tab" --with-nth=2 --prompt='keys help > ' \
+            --layout=reverse-list --no-info --cycle --margin=1,2 \
+            --color=16,gutter:-1 --bind="load:pos($at)" \
+            --bind='enter,right:accept' --bind='left,esc:abort' \
+            --preview="$0 --hint {1} | pro1x-hint" --preview-window=hidden,right,48,wrap-word,border-left \
+            --bind="focus:bg-cancel+bg-transform:pro1x-hint pane \"\$($0 --hint {1})\"" |
+        cut -f1)
+    case "$pick" in
+        keymap) at=2; keymap_view ;;
+        sway) at=3; sway_view ;;
+        *) break ;;
+    esac
+done

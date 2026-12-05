@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+# pro1x-keys-held — which keyboard layer is held, Shift or Fn, for the keymap
+# view of pro1x-keys (quick actions, Keymap and keybinds help).
+#
+#   pro1x-keys-held SOCK PID ACTION
+#
+# While process PID runs, it checks 20 times a second whether a Shift key
+# or the F(x) key (keyd's Fn layer) is held, and when the layer changes it
+# sends ACTION, with {} replaced by 1, 2 (Shift) or 3 (Fn), to the fzf that
+# listens on SOCK.  It ends when PID ends.
+#
+# It cannot log keys.  It asks the kernel for the keyboard's held-key
+# bitmap (EVIOCGKEY) and reads only the three bits of Left Shift, Right
+# Shift and KEY_HOMEPAGE (the F(x) key); nothing else is kept, printed or
+# written.  It never reads key events: the event mask (EVIOCSMASK) is set so
+# that none even reach it.  The keyboard devices are group input, which the
+# user is in already (keyd's socket, which reports layers, is root's only).
+#
+# Test hook: with PRO1X_KEYS_HELD_TEST=FILE, the layer is read from FILE
+# (1, 2 or 3) instead of the keyboard.
+#
+# State: tested in tmux on the PC with the test hook, and on the phone.
+
+import ctypes
+import fcntl
+import glob
+import os
+import socket
+import struct
+import sys
+import time
+
+SHIFT = (42, 54)                # KEY_LEFTSHIFT, KEY_RIGHTSHIFT
+FN = 172                        # KEY_HOMEPAGE: the F(x) key
+KEY_BYTES = 96                  # (KEY_MAX + 1) / 8
+
+def ioc(direction, nr, size):
+    return (direction << 30) | (size << 16) | (ord('E') << 8) | nr
+
+EVIOCGKEY = ioc(2, 0x18, KEY_BYTES)
+EVIOCSMASK = ioc(1, 0x93, 16)   # struct input_mask: u32, u32, u64
+MASKS = ((0x00, 4),             # EV_SYN: (EV_CNT bits) / 8
+         (0x01, KEY_BYTES),     # EV_KEY
+         (0x04, 1))             # EV_MSC: scan codes
+
+def mute(fd):
+    """No events at all on this descriptor: the held-key bitmap only."""
+    for ev_type, size in MASKS:
+        zeros = ctypes.create_string_buffer(size)
+        mask = struct.pack('IIQ', ev_type, size, ctypes.addressof(zeros))
+        try:
+            fcntl.ioctl(fd, EVIOCSMASK, mask)
+        except OSError:
+            pass                # older kernel: events are still never read
+
+def keyboards():
+    """The physical keyboards with a Shift or the F(x) key, opened."""
+    fds = []
+    for ev in sorted(glob.glob('/sys/class/input/event*')):
+        # keyd's virtual keyboard has no Fn layer of its own.
+        if '/virtual/' in os.path.realpath(ev + '/device'):
+            continue
+        try:
+            with open(ev + '/device/capabilities/key') as f:
+                words = f.read().split()
+        except OSError:
+            continue
+        caps = 0
+        for w in words:
+            caps = (caps << 64) | int(w, 16)
+        if not any(caps >> c & 1 for c in SHIFT + (FN,)):
+            continue
+        try:
+            fd = os.open('/dev/input/' + os.path.basename(ev),
+                         os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        mute(fd)
+        fds.append(fd)
+    return fds
+
+def bit(buf, code):
+    return buf[code >> 3] >> (code & 7) & 1
+
+def layer(fds, buf):
+    shift = fn = 0
+    for fd in fds:
+        try:
+            fcntl.ioctl(fd, EVIOCGKEY, buf)
+        except OSError:
+            continue
+        fn |= bit(buf, FN)
+        shift |= bit(buf, SHIFT[0]) | bit(buf, SHIFT[1])
+        buf[:] = bytes(KEY_BYTES)
+    return 3 if fn else 2 if shift else 1
+
+def post(sock, action):
+    body = action.encode()
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(2)
+    try:
+        s.connect(sock)
+        s.sendall(b'POST / HTTP/1.1\r\nHost: localhost\r\n'
+                  b'Content-Length: %d\r\n\r\n' % len(body) + body)
+        s.recv(256)
+    finally:
+        s.close()
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+def main():
+    sock, pid, action = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+    test = os.environ.get('PRO1X_KEYS_HELD_TEST')
+    fds = [] if test else keyboards()
+    if not fds and not test:
+        return
+    buf = bytearray(KEY_BYTES)
+    shown = 1                   # the view opens on the base layer
+    while alive(pid):
+        if test:
+            try:
+                with open(test) as f:
+                    now = int(f.read().strip() or 1)
+            except (OSError, ValueError):
+                now = 1
+        else:
+            now = layer(fds, buf)
+        if now != shown:
+            try:
+                post(sock, action.replace('{}', str(now)))
+                shown = now
+            except OSError:
+                pass            # fzf not listening yet: again next time
+        time.sleep(0.05)
+
+if __name__ == '__main__':
+    main()

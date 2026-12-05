@@ -27,31 +27,44 @@ Layout: US international (`us` + `intl`).  The keys that differ from a PC
 keyboard are remapped by keyd (`device/input/keyd.conf`), after the Pro1
 keymap from droidian-devices/linux-android-fxtec-pro1 PR #2:
 
+<!-- keymap begin: quick actions show these layers (pro1x-keys); keep their titles and columns -->
 ```
- Base layer: what each key types (keyd, then us-intl)
+ Layer 1, base: what each key types (keyd, then us-intl)
  ─────────────────────────────────────────────────────────────────────
   esc  1    2    3    4    5    6    7    8    9    0    -    =    bspc
   tab  q    w    e    r    t    y    u    i    o    p    [    ]    del
-    caps a    s    d    f    g    h    j    k    l    ?:   '    ret
-  sft  `~   z    x    c    v    b    n    m    ,    .    /|   up   sft
-  ctl  sup  fx   alt  \|   spc ──────────────  ctl  sup  lft  down rght
+    caps a    s    d    f    g    h    j    k    l    ?    '    ret
+  sft  `    z    x    c    v    b    n    m    ,    .    /    up   sft
+  ctl  sup  fx   alt  \    spc ──────────────  ctl  sup  lft  down rght
 
- Fn layer: hold fx (· = as in the base layer)
+ Layer 2: hold Shift (· = as in the base layer)
+ ─────────────────────────────────────────────────────────────────────
+  ·    !    @    #    $    %    ^    &    *    (    )    _    +    ·
+  ·    Q    W    E    R    T    Y    U    I    O    P    {    }    ·
+    ·    A    S    D    F    G    H    J    K    L    :    "    ·
+  sft  ~    Z    X    C    V    B    N    M    <    >    |    ·    sft
+  ·    ·    ·    ·    |    ·   ──────────────  ·    ·    ·    ·    ·
+
+ Layer 3, Fn: hold fx (· = as in the base layer)
  ─────────────────────────────────────────────────────────────────────
   ·    f1   f2   f3   f4   f5   f6   f7   f8   f9   f10  f11  f12  sclk
   ·    ·    wlan ·    ·    ·    ·    ·    ·    ·    \    bri- bri+ ins
     ·    ·    ·    ·    ·    ·    ·    ·    ·    ;    play mute menu
   ·    ·    ·    ·    ·    ·    bt   ·    ·    vol- vol+ |    pgup ·
   ·    ·    fx   ·    agr  kbl ──────────────  ·    ·    home pgdn end
+```
+<!-- keymap end -->
 
+```
   sup   yellow slant arrows: Super, the sway modifier ($mod)
   fx    F(x) key: hold for the Fn layer
-  \|    key labelled Sym: \ (Shift: |); with fx it is AltGr (agr),
+  \     key labelled Sym: \ (Shift: |); with fx it is AltGr (agr),
         so fx+Sym+letter types é, ñ etc. on us-intl
-  ?:    the key right of l types ? (Shift: :)
-  /|    the key left of up types / (Shift: |)
+  ?     the key right of l types ? (Shift: :)
+  /     the key left of up types / (Shift: |)
   ; \ |  on fx+l, fx+p, fx+/ as on the yellow keycaps
-  `~    sends 102nd, remapped to ` (Shift: ~; dead keys on us-intl)
+  `     sends 102nd, remapped to ` (Shift: ~)
+  ` ' ~ ^ "   dead keys on us-intl: ' then e types é, ' then space '
   wlan, bt   rfkill keys for Wi-Fi and Bluetooth
   fx+alt+p   screenshot (with Ctrl: a region)
   bri-, bri+, vol-, vol+, play, mute   screen brightness, volume, media
@@ -132,6 +145,9 @@ of the power key is its Enter, a long one closes it.  In quick actions:
   or Plot (Space picks the curves; any key leaves the plot); Data › Live
   redraws the last hour as the log grows; Data › Measure now samples
   10 s to 2 min by process and part.  Unplug first: on USB the current is zero;
+- Keymap and keybinds help: Keymap shows the keyboard's base layer, and
+  the Shift or Fn layer while that key is held (the figure above); Sway
+  keys lists the bindings Super+Ctrl+h shows, filtered as you type;
 - Automations lists your own scripts in `~/.config/pro1x/automations`,
   which run in the background while they are on and start at login:
   Enter turns one on or off, C-e edits it with `$EDITOR`, "Add a new
