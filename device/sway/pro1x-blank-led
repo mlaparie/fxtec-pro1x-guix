@@ -22,7 +22,7 @@ rt="${XDG_RUNTIME_DIR:-/tmp}"
 events="$rt/pro1x-blank-led.events"
 mine=0
 
-ours() { [ "$(cat "$led/multi_intensity")" = "$white" ]; }
+ours() { local m=; { read -r m < "$led/multi_intensity"; } 2>/dev/null; [ "$m" = "$white" ]; }
 # Dark: an all-zero pattern (off, as feedbackd and pro1x-charge-led leave
 # it), not brightness 0, which a breathing pattern passes through.
 dark() {
@@ -33,8 +33,14 @@ dark() {
 # 2026-11-01): redrawn when the screen lights while locked, unless drawn
 # less than 30 s ago, and whenever the battery's percentage or charging
 # state changes.
-battery() { cat /sys/class/power_supply/battery/capacity \
-                /sys/class/power_supply/battery/status 2>/dev/null | tr '\n' ' '; }
+# check runs every 10 s for the whole session: values are read with the
+# shell's read, not a cat per value (1.7 % of a core before, 2026-12-05).
+battery() {
+    local c= s=
+    { read -r c < /sys/class/power_supply/battery/capacity
+      read -r s < /sys/class/power_supply/battery/status; } 2>/dev/null
+    echo "$c $s "
+}
 was_lit= charging=$(battery)
 redraw() {
     pro1x-lock --locked || return
