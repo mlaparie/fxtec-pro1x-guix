@@ -259,6 +259,14 @@
         "confidence": "confirmed (built, QEMU)",
         "date": "2026-12-04",
         "source": "modules/fxtec-pro1x/system/rescue.scm, cpio listing of the initramfs"
+      },
+      {
+        "title": "nonguix's FHS container runs AArch64 programs too: union64 and union32 both set to one AArch64 fhs-union, and a separate sandbox-home",
+        "general": "nonguix's multiarch-container.scm (nonguix-container, fhs-union, nonguix-container->package) is x86 only by its defaults: fhs-union builds for x86_64-linux unless #:system says otherwise, union32 is i686, and the container mounts union32/lib at /lib and union64/lib at /lib64. An AArch64 program wants its loader (ld-linux-aarch64.so.1) and libraries in /lib, so pass union64 and union32 the same (fhs-union LIBS #:system \"aarch64-linux\"). The wrapper is architecture-neutral. It keeps every STEAM_* variable and shares GUIX_SANDBOX_EXTRA_SHARES, so extras set up through profile.d for nonguix's x86 Steam (a compatibility tool, FEX's closure) reach an AArch64 container unchanged. The record's sandbox-home field gives the container a home of its own, so two Steam clients do not share ~/.steam and ~/.local/share/Steam. GUIX_SANDBOX_HOME, when set, still overrides it.",
+        "instance": "modules/fxtec-pro1x/packages/steam-arm64.scm: steam-arm64 = nonguix-container->package with wrap-package steam-arm64-client (Valve's ARM64 bootstrap zips), a union of nonguix's steam-client-libs plus the client's DT_NEEDED libraries, mesa-freedreno, lse-emu, sandbox-home .local/share/guix-sandbox-home-arm64. guix build --system=aarch64-linux --dry-run evaluates; lse-emu and steam-arm64-client built on the PC under QEMU. Only mesa-freedreno for AArch64 is left as a long build. Valve's zips contain entries named with backslashes ('steamrtarm64\\libs\\libcurl.so'), which unzip extracts as plain files. Not run on the phone.",
+        "confidence": "confirmed (read in nonguix's source; build-evaluated); not run",
+        "date": "2026-12-05",
+        "source": "nonguix multiarch-container.scm (make-container-wrapper, make-internal-script); modules/fxtec-pro1x/packages/steam-arm64.scm"
       }
     ],
     "ci": [

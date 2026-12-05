@@ -171,6 +171,14 @@
     "confidence": "confirmed",
     "date": "2026-12-04",
     "source": "phone sysctl, /proc/iomem, /sys/module/pstore/parameters/backend, /var/log/messages*; device/kernel/config.aarch64 lines 11884-11888; sailfish-rag Mainline hazards ('Give a mainline phone a ramoops region...', reported, moWerk 97868f4)"
+   },
+   {
+    "title": "Valve's native ARM64 Steam client needs Armv8.1 LSE atomics: on the SM6115 (Armv8.0) its binaries die with SIGILL",
+    "general": "Valve's AArch64 Steam client (manifest steam_client_linuxarm64 on client-update.steamstatic.com, built for the Steam Frame's Snapdragon 8 Gen 3) is compiled with LSE atomics inline (ldadd, swp, cas), with no outline-atomics helpers that pick at run time. Any Armv8.0 CPU (Cortex-A53/A57/A72/A73, Kryo 2xx) has no 'atomics' flag in /proc/cpuinfo Features and kills such binaries with SIGILL on the first atomic. Check the flag before planning on the native client. The known way round it is a preloaded SIGILL handler that emulates LSE and patches each site to an LL/SC stub (SildurFX/LSE-Emu, GPL-3.0; used by xXJSONDeruloXx/steam-rg40xx to reach the login screen on a Cortex-A53 handheld, slowly). It does not cover static binaries, JIT code or processes under seccomp, which stay on the slow trap path.",
+    "instance": "Pro¹x, Linux 7.3.0, CONFIG_ARM64_4K_PAGES=y (4K pages, as Valve's ARM64 files need). /proc/cpuinfo Features: fp asimd evtstrm aes pmull sha1 sha2 crc32 cpuid (no atomics). Client 1794536281 (build of 2026-11-13). A scan of .text for LSE encodings found steam 396, steamclient.so 5941, steamui.so 4533, steamwebhelper 1772, fossilize_replay 1764, and none of glibc's outline helpers. Guix-built AArch64 binaries on the phone came out near zero: bash 0, libvulkan_freedreno.so 4, FEX 8. Run on the phone with Guix's glibc 2.41 loader: reaper (no LSE) ran ('no sub-command!'); fossilize_replay --help and vulkandriverquery --help exited 132 (SIGILL). The binaries need GLIBC_2.29 at most. The run with LSE-Emu preloaded was not done.",
+    "confidence": "confirmed (on the device, and read in the binaries)",
+    "date": "2026-12-05",
+    "source": "https://client-update.steamstatic.com/steam_client_linuxarm64; bins_linuxarm64_linuxarm64.zip.5448e08e…; SIGILL test in ~/.local/share/steam-arm64-test on the phone; LSE requirement first reported by Scrumpper/Steam-ARM (TODO.org, 2026-12-02)"
    }
   ],
   "modem": [

@@ -800,7 +800,7 @@ mainline or ModemManager supports today (inferred, 2026-12-02).
 *** DONE [#C] Steam: compare with chadmed/steam-aarch64 and Scrumpper/Steam-ARM
 chadmed's is a thin FEX launcher (its two FEX settings taken).  Steam-ARM
 runs Valve's ARM64 client, which needs Armv8.1 atomics: the SM6115 has none
-(Armv8.0), so x86 Steam under FEX stays the route.  Its client-window and
+(Armv8.0), so x86 Steam under FEX stays the route (confirmed 2026-12-05: SIGILL, see below).  Its client-window and
 per-game FEX techniques went into pro1x-steam (steam-pro1x-launcher, cab651d).
 *** WAIT [#B] Steam: pro1x-steam on the phone
 check (review 2026-12-04): Steam never started on the phone (no Steam data); needs the author's sign-in.
@@ -810,6 +810,33 @@ start (Steam verifies its files and may put its launch wrapper back);
 first runs logged (pro1x-steam --report).
 *** WAIT [#B] Steam: test the Hangover compatibility tool with a Windows game
 steam-hangover is deployed (605a559); not yet run with a game.
+*** WAIT [#B] Steam: Valve's native ARM64 client in nonguix's container, with LSE emulated (2026-12-05)
+Valve ships an AArch64 client (manifest steam_client_linuxarm64, stable channel, for the Steam
+Frame; unsupported elsewhere per Valve, steam-for-linux #13745).  Its binaries use Armv8.1 LSE
+atomics inline: on the phone they exit with SIGILL (fossilize_replay, vulkandriverquery: 132),
+an LSE-free one (reaper) runs.  4K pages here, as Valve's files need.  rag-notes: hardware.json
+kernel, guix.json packaging.
+Draft: packages/steam-arm64.scm, nonguix's container machinery (nonguix-container->package,
+one AArch64 fhs-union as union64 and union32, own sandbox-home), wrapping Valve's bootstrap
+zips, lse-emu (SildurFX/LSE-Emu, GPL-3, preloaded when /proc/cpuinfo lacks atomics) and
+mesa-freedreno for AArch64.  Evaluates; lse-emu and the client package built (QEMU); not run.
+Not done: the LSE-Emu run (the agent's tooling refused the preload); the container (needs
+mesa-freedreno built for AArch64: CI or the phone).
+Plan:
+1. Author: allow or run on the phone, in ~/.local/share/steam-arm64-test/bin:
+   LSE_EMU=1 LSE_EMU_PATCH=1 LD_PRELOAD=../liblse_emu.so LD_LIBRARY_PATH=.:<glibc>/lib
+   <glibc>/lib/ld-linux-aarch64.so.1 ./fossilize_replay --help  (liblse_emu.so built there).
+2. If that runs: build steam-arm64 on the phone, start it to the login screen (author signs
+   in), compare CPU and RAM with steam-pro1x.  Expect a slow first start: CEF's sandboxed
+   processes run under seccomp, where LSE-Emu cannot patch and traps every atomic.
+3. If it stays: home.scm's Steam entry and alias point to steam-arm64; Hangover keeps working
+   (STEAM_* and GUIX_SANDBOX_EXTRA_SHARES pass through the wrapper); FEX stays for x86 Linux
+   games (binfmt inside the container) and pro1x-steam's per-game FEX tuning with it; Valve's
+   proton_11-arm64 (ARM64 Wine with FEX's ARM64EC) to try beside Hangover, LSE emulated too.
+   Then obsolete: x86 mesa-freedreno and steam-pro1x (the x86 client under FEX), the client
+   window settings of pro1x-steam.
+Risks: Valve rotates the zip URLs at each client update (hashes in the names); LSE-Emu is
+one month old, one author.
 ** Sway session
 *** NEXT [#B] Power use redesign: a menu tree, reports with top users, curves to pick, a coloured status line (2026-12-04)
 The author's requests of 2026-12-04.  Root: Logger (off, continuous, 10 min to 24 h, interval)
