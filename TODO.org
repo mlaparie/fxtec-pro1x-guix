@@ -868,6 +868,16 @@ the hotspot on (NetworkManager's dnsmasq PID file); the bar's loops after a
 rotation (each restart of i3status-rs leaves the mobile block's dbus-monitor
 until ModemManager's next signal).  Left: about 13 forks/s from other shell
 loops polling with sleep (rag-notes guix desktop).
+*** WAIT [#B] Quick actions: Keymap and keybinds help (2026-12-05)
+Author: a QA entry showing the docs' keymap, redrawn while Shift or Fn is held, and
+the Sway keys of Super+Ctrl+h.  047a8bd: pro1x-keys (Keymap, Sway keys); the figure
+comes from docs/usage.md at evaluation time (now with a Shift layer); Super+Ctrl+h
+and the QA share pro1x-keys sway-text.  Held layer: pro1x-keys-held, only while the
+view is open, EVIOCGKEY bits of Shift/F(x) on event0/event1, all events masked off
+(EVIOCSMASK); keyd's socket is root's.  Tested in tmux at 112x16 and 52x38 (test
+hook), and on the phone in a pty (layer 1 drawn, poller started and gone on Esc).
+Generation 369; resident QA restarted hidden.  Waits for the author: Shift and Fn
+held in the real window (not checked under keyd's grab).
 *** WAIT [#B] Quick actions: no blank frame between screens; short hints (2026-12-04)
 Author: "every time I change page or sublist level in the QA, the content is cleared
 briefly".  Cause: fzf ends its own synchronized update before leaving the screen for

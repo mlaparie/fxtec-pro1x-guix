@@ -521,6 +521,14 @@
     "confidence": "confirmed",
     "date": "2026-10-28",
     "source": "event logger on /dev/input/pro1x-slider with the author sliding; swaymsg -t get_outputs vs dpms; echo 1 > brightness lit the keys (author)"
+   },
+   {
+    "title": "Shift and the F(x) key are on separate input devices; their held state can be read without receiving key events",
+    "general": "To show which layer is held (Shift, Fn) without a key logger: open the physical keyboard's evdev nodes, set an all-zero event mask (EVIOCSMASK for EV_SYN, EV_KEY, EV_MSC) so no event reaches the descriptor, and poll EVIOCGKEY for the few bits needed. The held-key bitmap is the device's state, so it should also work while keyd has grabbed the device. keyd's layer reports (keyd listen) need its socket, which is root:root 0660.",
+    "instance": "Pro1x, 7.3 kernel: event0 'Pro1X keyboard' (aw9523 matrix) has the letters and also declares KEY_HOMEPAGE; event1 'Keyboard extra keys' (gpio-kb-extra-keys) has KEY_RIGHTSHIFT (54), KEY_LEFTCTRL, KEY_LEFTALT, KEY_HOMEPAGE (172, the F(x) key) and KEY_FN (464, the yellow arrows); no device declares KEY_LEFTSHIFT. Both nodes are root:input 0660 and the user is in input. pro1x-keys-held opened both, read layer 1 with no key held, and select() saw no readable event in 1 s. Shift and F(x) actually held under keyd's grab: not yet checked.",
+    "confidence": "confirmed",
+    "date": "2026-12-05",
+    "source": "047a8bd (device/sway/pro1x-keys-held); /sys/class/input/event{0,1}/device/capabilities/key on the phone, generation 369"
    }
   ],
   "audio": [
