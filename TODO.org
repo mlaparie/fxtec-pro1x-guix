@@ -342,6 +342,16 @@ not written yet.  Property restored to false; takes effect at Android's next res
 Runs with GAPPS and Google Play (2026-11-20, session and container running).
 *** WAIT [#A] Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)
 2026-12-04, author: important; the author wants Boursorama.
+2026-12-05 23:00, agent: a last attempt (fresh non-CANARY print, one settings variation,
+headless checker run) was NOT run: the phone answered Tailscale ping and sshd accepted the key,
+but no SSH session ever started (Tailscale and LAN address), so userspace is wedged; needs a
+hard reboot by the author.  Still open after the author's two GSF ID registrations: all
+UNEVALUATED.  Hazard (from the author's session, cause unknown): opening Android 11's full
+window (Show Android / waydroid show-full-ui) left the phone taking no keyboard input except
+Sway's bindings, hard reboot needed.  Drive Android 11 headless only (waydroid shell, am,
+input tap, uiautomator dump), =waydroid container unfreeze= before each step.  Profile state
+at the wedge unknown: after the reboot check which profile is active and switch back to
+android-13 with Android stopped.
 2026-12-05, agent, on the phone (android-11 profile, Magisk v31.1 + ReZygisk v1.0.0 + PIF v19):
 verdict now MEASURED and it is all three red, raw JSON UNEVALUATED in every field.  Before:
 not measurable.  The injection stack works: an init .rc baked into the Android overlay
