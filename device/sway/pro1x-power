@@ -1017,7 +1017,19 @@ hint() {
         R-read) echo "The draw, hours left and top users." ;;
         R-plot) echo "Now: $(curve_names)." ;;
         measure) echo "What draws now, by process and part."; echo "Unplug first." ;;
-        log) [ -s "$tsv" ] && printf '%s lines, %s.  Del clears it.\n' "$(( $(wc -l < "$tsv") - 1 ))" "$(du -h "$tsv" | cut -f1)" ;;
+        log) [ -s "$tsv" ] && printf '%s lines, %s.  Del clears it.\n' "$(( $(wc -l < "$tsv") - 1 ))" "$(du -h "$tsv" | cut -f1)"
+             printf '%s\n' "" "st     C charging, D discharging" \
+                 "mV     battery voltage" \
+                 "mA     current, negative on battery" \
+                 "pct    charge, %" \
+                 "ocv    voltage without load, mV" \
+                 "soc    CPU temperature, 0.1 °C" \
+                 "scr    panel on (1) or off (0)" \
+                 "bri    brightness level" \
+                 "busy   CPU busy since the last line, %" \
+                 "susp   suspends since boot" \
+                 "forks  processes started since boot" \
+                 "wlan   Wi-Fi bytes since boot" ;;
         M-*) echo "Unplug first: on USB it reads zero." ;;
         *) return ;;
     esac | fmt -s -w "$w"
