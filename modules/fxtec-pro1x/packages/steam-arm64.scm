@@ -224,3 +224,69 @@ a script that installs them in the user's Steam directory and starts it.")
 
 (define-public steam-arm64
   (nonguix-container->package steam-arm64-container))
+
+;;; steam-arm64-plain: the same client and container with nothing of this
+;;; port's: Guix's own Mesa, no lse-emu, no Hangover or FEX shares.  It
+;;; answers whether Valve's ARM64 client runs on an Armv8.0 CPU as is.  Its
+;;; command is steam-arm64-plain and its sandbox home is its own, so it
+;;; leaves the x86 Steam and steam-arm64 alone.
+;;;
+;;; State (2026-12-05): see TODO.org, "Valve's native ARM64 client".
+
+(define-public steam-arm64-plain-client
+  (package
+    (inherit steam-arm64-client)
+    (name "steam-arm64-plain-client")
+    (arguments
+     (list
+      #:modules '((guix build utils))
+      #:builder
+      #~(begin
+          (use-modules (guix build utils))
+          (let ((seed (string-append #$output "/share/steam-arm64/seed"))
+                (bin (string-append #$output "/bin")))
+            (mkdir-p seed)
+            (with-directory-excursion seed
+              (for-each (lambda (zip)
+                          (invoke #$(file-append unzip "/bin/unzip") "-qo" zip))
+                        (list #$steam-arm64-bootstrap #$steam-arm64-bins)))
+            (mkdir-p bin)
+            (call-with-output-file (string-append bin "/steam-arm64-plain")
+              (lambda (port)
+                (format port "#!/bin/sh
+root=\"${STEAM_ARM64_ROOT:-$HOME/.local/share/Steam}\"
+if [ ! -x \"$root/steamrtarm64/steam\" ]; then
+    mkdir -p \"$root\"
+    cp -r --no-preserve=mode ~a/. \"$root\"/
+    chmod +x \"$root\"/*.sh \"$root\"/steamrtarm64/*
+fi
+export LD_LIBRARY_PATH=\"$root/steamrtarm64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"
+cd \"$root\" && exec ./steamrtarm64/steam \"$@\"
+" seed)))
+            (chmod (string-append bin "/steam-arm64-plain") #o755)))))
+    (synopsis "Valve's ARM64 Steam client, bootstrap files, unmodified")))
+
+(define steam-arm64-plain-union
+  (fhs-union (append (@@ (nongnu packages game-client) steam-client-libs)
+                     (filter (lambda (input)
+                               (not (string=? (car input) "lse-emu")))
+                             steam-arm64-extra-libs)
+                     fhs-min-libs)
+             #:name "fhs-union-arm64-plain"
+             #:system "aarch64-linux"))
+
+(define-public steam-arm64-plain-container
+  (nonguix-container
+   (name "steam-arm64-plain")
+   (wrap-package steam-arm64-plain-client)
+   (run "/bin/steam-arm64-plain")
+   (union64 steam-arm64-plain-union)
+   (union32 steam-arm64-plain-union)
+   (sandbox-home ".local/share/guix-sandbox-home-arm64-plain")
+   (description
+    (make-ngc-description
+     "Valve's ARM64 Linux Steam client, unmodified, in an FHS container."
+     "Steam"))))
+
+(define-public steam-arm64-plain
+  (nonguix-container->package steam-arm64-plain-container))

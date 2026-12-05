@@ -837,6 +837,13 @@ Plan:
    window settings of pro1x-steam.
 Risks: Valve rotates the zip URLs at each client update (hashes in the names); LSE-Emu is
 one month old, one author.
+Plain test (2026-12-05): steam-arm64-plain (same container, Guix's mesa, no lse-emu, own
+sandbox home) built on the PC, run on the phone from a temporary profile (removed since): no
+window.  The main binary itself dies at start-up, even with -h: exit 132, ldaddal at
+steam+0xea900 (exception-trace, objdump).  No launch option can help.  Reported in
+steam-for-linux #13288: builds since 1776387948 (April 2026) need LSE; older ones ran on
+Cortex-A57/A72 (Switch, Jetson Nano, Pi 4).  So the Pro¹ (SD835) report likely runs an old build
+with updates inhibited, or LSE-Emu (not verified).  The only way left here is step 1 (LSE-Emu).
 ** Sway session
 *** NEXT [#B] Power use redesign: a menu tree, reports with top users, curves to pick, a coloured status line (2026-12-04)
 The author's requests of 2026-12-04.  Root: Logger (off, continuous, 10 min to 24 h, interval)

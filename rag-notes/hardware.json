@@ -179,6 +179,14 @@
     "confidence": "confirmed (on the device, and read in the binaries)",
     "date": "2026-12-05",
     "source": "https://client-update.steamstatic.com/steam_client_linuxarm64; bins_linuxarm64_linuxarm64.zip.5448e08e…; SIGILL test in ~/.local/share/steam-arm64-test on the phone; LSE requirement first reported by Scrumpper/Steam-ARM (TODO.org, 2026-12-02)"
+   },
+   {
+    "title": "Valve's ARM64 Steam client: the main steam binary itself dies with SIGILL on Armv8.0, before parsing its arguments; no launch option avoids it",
+    "general": "On an Armv8.0 CPU the official ARM64 client does not get as far as a window: steamrtarm64/steam executes an LSE atomic (ldaddal) during start-up, before it reads its command line, so even 'steam -h' exits 132. Helper switches (-nofossilize, shader pre-cache off, -cef-disable-gpu) cannot help. Reports put the change at client build 1776387948 (April 2026): older builds ran on Cortex-A57/A72 boards (Switch, Jetson Nano, Raspberry Pi 4), newer ones crash. So a working Armv8.0 setup today runs either a pre-April build with the self-updater inhibited, or an LSE emulator preloaded (SildurFX/LSE-Emu, written for the Switch's Tegra X1). arm64 kernels log the faulting PC when debug.exception-trace=1 ('unhandled exception: undefined instruction in steam[OFFSET,...]'); decode that offset with an aarch64 objdump.",
+    "instance": "Pro¹x, Linux 7.3.0, client 1794536281 (steamrtarm64/builddate.txt: 2026-11-13). steam-arm64-plain (nonguix container, Guix's mesa, no lse-emu) launched in the Sway session: the container started, the bootstrap was seeded, no window appeared, the wrapper returned 0 (it hides the client's status). The binary run directly with the container union's loader: 'steam -h' exit 132; dmesg with exception-trace=1: 'undefined instruction in steam[ea900,...]'; aarch64 objdump at 0xea900: f8e10000 ldaddal x1, x0, [x0]. Not tried: LSE-Emu preload, an old build. The author's report of the official client on a Pro¹ QX1000 (Snapdragon 835, also Armv8.0) under Arch: not verified; consistent with an old build or an emulator, not with build 1794536281 as is (inferred).",
+    "confidence": "confirmed (on the device); build history reported",
+    "date": "2026-12-05",
+    "source": "phone test 2026-12-05; https://github.com/ValveSoftware/steam-for-linux/issues/13288 (reported: SIGILL on ldaddal since 1776387948, Switch, Jetson Nano, Pi 0-4); https://github.com/Droid-Deck/DroidDeck/issues/380 (reported: steamrtarm64/steam exit 132 on Snapdragon 685); https://github.com/SildurFX/LSE-Emu"
    }
   ],
   "modem": [
