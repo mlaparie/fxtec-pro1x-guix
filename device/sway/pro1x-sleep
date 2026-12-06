@@ -119,7 +119,7 @@ counts() {
 woke_by() { diff "$1" "$2" | sed -n 's/^> \([^ ]*\) .*/\1/p'; }
 
 WAKE_ON='calls sms'
-SLEEP_LED='0 255 255' SLEEP_LEVEL=6
+SLEEP_LED='0 255 255' SLEEP_LEVEL=1
 [ -r /etc/pro1x/sleep.conf ] && . /etc/pro1x/sleep.conf
 allowed() { case " $WAKE_ON " in *" $1 "*) return 0 ;; esac; return 1; }
 

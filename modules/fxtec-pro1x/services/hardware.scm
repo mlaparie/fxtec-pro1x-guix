@@ -240,7 +240,8 @@
   ;; pattern brightness (0-255; 6 is barely visible), or #f for none.
   (unlocked-led       pro1x-hardware-unlocked-led       (default '("white" 6)))
   ;; The LED while suspended (pro1x-sleep): (COLOUR LEVEL), steady; or #f.
-  (sleep-led          pro1x-hardware-sleep-led          (default '("#00FFFF" 6))))
+  ;; Level 1, the lowest the LED shows; 6 was too bright at night.
+  (sleep-led          pro1x-hardware-sleep-led          (default '("#00FFFF" 1))))
 
 ;;; Colour names and "#RRGGBB" as "R G B" for multi_intensity, or #f.
 (define (led-intensity colour)
