@@ -24,8 +24,7 @@
 ;;; LineageOS 20 image it was made for).
 ;;;
 ;;; The kernel log stays the phone's: every profile gets ro.logd.kernel=false
-;;; (waydroid-props) and the container's /proc/kmsg is /dev/null (the
-;;; package's LXC config).  Android 11's logd read /proc/kmsg, took lines from
+;;; (waydroid-props).  Android 11's logd read /proc/kmsg, took lines from
 ;;; shepherd's system log, and the phone stopped answering (2026-12-06).
 ;;;
 ;;; Shared folders (pro1x-waydroid-share, at boot): Android's internal

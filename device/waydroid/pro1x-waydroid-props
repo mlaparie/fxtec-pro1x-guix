@@ -40,22 +40,20 @@
 # take each line away from its other reader, shepherd's system log; that
 # reader then stalled, /dev/log filled and every program logging to syslog
 # blocked, sshd and the network daemons first (2026-12-06).  Android 13's
-# logd has no kernel-log reader.  The Waydroid package also binds /dev/null
-# over the container's /proc/kmsg (lxc.mount.entry in its config_base); a
-# container config made before that line is made again here.
+# logd has no kernel-log reader.  No bind over the container's /proc/kmsg:
+# one of the host's /dev/null took kmsg's 0440 root:system from Android's
+# init, and every host program failed to open /dev/null (2026-12-06).
 #
 # The settings go into the [properties] of /var/lib/waydroid/waydroid.cfg,
 # which Waydroid copies into Android's properties when it rebuilds them
 # (waydroid upgrade --offline, run here only when the settings changed).
-# waydroid_base.prop and the LXC config are made again (same command) when
-# they lack ro.logd.kernel or the /proc/kmsg line.  Nothing happens before
+# waydroid_base.prop is made again (same command) when it lacks
+# ro.logd.kernel.  Nothing happens before
 # Waydroid is set up (sudo waydroid init).
 
 set -u
 cfg=/var/lib/waydroid/waydroid.cfg
 base=/var/lib/waydroid/waydroid_base.prop
-lxc=/var/lib/waydroid/lxc/waydroid/config
-kmsg="lxc.mount.entry = /dev/null proc/kmsg none bind,optional 0 0"
 [ -f "$cfg" ] || exit 0
 usage() { echo "usage: pro1x-waydroid-props tiled|untiled msaa|nomsaa [PACKAGE]..." >&2; exit 2; }
 case "${1:-}" in
@@ -96,12 +94,11 @@ have=$(awk -v owned="$owned" -v wrap="$wrap" '
        sed 's/ *= */ = /' | sort)
 # What waydroid upgrade makes from the cfg and the package, still old.
 stale() {
-    ! grep -qx 'ro.logd.kernel=false' "$base" 2>/dev/null ||
-        { [ -f "$lxc" ] && ! grep -qxF "$kmsg" "$lxc"; }
+    ! grep -qx 'ro.logd.kernel=false' "$base" 2>/dev/null
 }
 if [ "$have" = "$want" ]; then
     stale || exit 0
-    logger -t pro1x-waydroid-props "making waydroid_base.prop and the LXC config again"
+    logger -t pro1x-waydroid-props "making waydroid_base.prop again"
     waydroid upgrade --offline >/dev/null 2>&1 ||
         logger -t pro1x-waydroid-props "waydroid upgrade --offline failed"
     exit 0

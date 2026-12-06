@@ -187,18 +187,7 @@ binder library that Waydroid talks to Android with.")
                 (substitute* (find-files (string-append #$output "/share/applications")
                                          "\\.desktop$")
                   (("/usr/bin/waydroid") (string-append #$output "/bin/waydroid")))
-                ;; Android never reads the host's kernel log: /proc/kmsg
-                ;; is /dev/null in the container.  Its reads take lines
-                ;; away from the host's reader; Android 11's logd took them
-                ;; from shepherd's system log and every syslog writer then
-                ;; blocked (the phone unreachable).  waydroid init and
-                ;; upgrade copy this file into the container's config.
-                (let ((port (open-file (string-append lib "/data/configs/config_base")
-                                       "a")))
-                  (display "\nlxc.mount.entry = /dev/null proc/kmsg none bind,optional 0 0\n"
-                           port)
-                  (close-port port))
-                ;; The network script runs dnsmasq, ip and nft, awk and
+                                ;; The network script runs dnsmasq, ip and nft, awk and
                 ;; getent.
                 (wrap-program (string-append lib "/data/scripts/waydroid-net.sh")
                   `("PATH" ":" prefix
