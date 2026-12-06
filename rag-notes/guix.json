@@ -843,6 +843,14 @@
         "confidence": "confirmed (hidden cost, flags, code read in app.asar); shown cost not analysed",
         "date": "2026-12-05",
         "source": "phone /proc, strace of PID 6345; app.asar getPreset(), loadCustomFlags(), settings-sleepInBackground-desc"
+      },
+      {
+        "title": "Android 11 Waydroid: a global device identity is not needed for Play Integrity Fork, and headless uiautomator runs preceded two userspace wedges",
+        "general": "Play Integrity Fork spoofs a Pixel print inside GMS's DroidGuard process only, so the container can keep the image's own identity; a global identity in build.prop overlays changes what every app sees and did not help the verdict. When driving Android headless, uiautomator dump on Android 11 dies with an NPE (SIGKILL, rc 137) unless EXTERNAL_STORAGE is set in the shell; on this port two headless sessions with uiautomator use, followed by the port's idle freeze of the container, ended with a host whose running processes kept working but which started no new SSH session.",
+        "instance": "Pro1x 2026-12-06, Waydroid 1.6.3, android-11 profile (lineage-18.1 GAPPS 2025-06-28, MAINLINE vendor). Removed the redfin11 identity: overlay/system/build.prop and overlay/vendor/build.prop (they differed from the image only in identity lines), the ro.product.waydroid.* and ro.build.fingerprint lines of waydroid.cfg, FINGERPRINT= in profile.conf. `waydroid upgrade --offline` did not rewrite waydroid.prop; the next session start did (getprop: ro.build.fingerprint waydroid/lineage_waydroid_arm64/waydroid_arm64:11/RQ3A.211001.001/151:userdebug/test-keys, ro.product.model 'F(x)tec Pro1X (QX1050)', ro.build.type user, tags release-keys, ro.debuggable 0). magisk.rc and Magisk binaries in overlay/system/etc kept; magiskd and zygiskd64 ran. PIF v19 files matched the release zip (sha256 83b4d5f3...b58f as GitHub lists). New print: Android 18 Developer Preview husky_beta DP21.261120.006/17058340, RELEASE=DEV, patch 2026-11-05, from the OTA zip's metadata (developer.android.com/about/versions/18/download-ota, released 2026-12-03); no QPR beta was current (17 QPR1 beta of 2026-08-17 only); spoofBuild/Props/Provider=1, spoofSignature=0. DG cache cleared and gms.unstable killed; checker started with am start -n (monkey did not bring it to front). uiautomator dump: rc 137, logcat NPE in uiautomator Launcher. Container frozen by idle at 02:59:26; from about 03:01 SSH authenticated but no session started (Tailscale and LAN), while hangwatch's existing stream kept reporting load 0.4 and no stuck task except kworkers. Verdict not read.",
+        "confidence": "confirmed (identity removal, props, print source, checksums, uiautomator rc 137, wedge symptoms); inferred (that uiautomator plus the freeze causes the wedge)",
+        "date": "2026-12-06",
+        "source": "phone session 2026-12-06 02:50-03:10; hangwatch log; device/sway/pro1x-waydroid-admin"
       }
     ]
   }

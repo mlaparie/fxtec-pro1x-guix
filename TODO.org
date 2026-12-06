@@ -29,7 +29,7 @@ Important, larger:
    (the modem restart too); step 1 later, ask the author again.
 4. [#A] [[*Guix bump: merge =next= with the newest Guix pin, once tested][Guix bump]]: the author wants =next= merged with the newest
    pin, once tested; closes [[*Drop json-c/pro1x's leak patch once the pinned Guix has c4a2ab4]].
-5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)][Play Integrity]]: the Android 11 profile is on the phone with the Pixel 5 identity; the author signs in there, checks BASIC, then tries Boursorama.
+5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)][Play Integrity]]: the Android 11 profile keeps its own identity now, PIF spoofs an Android 18 DP print; verdict not read (phone wedged again 2026-12-06 03:00, needs a hard reboot).
 6. [#B] [[*A port branch on wl-cast instead of its own stream tools]]: the port still ships
    pro1x-stream-webrtc beside wl-cast.
 7. [#B] [[*Recovery boot entry: install and boot it once with the author (2026-12-04)][Recovery entry]]: built; deploy, pin and boot it once with the author.
@@ -342,6 +342,18 @@ not written yet.  Property restored to false; takes effect at Android's next res
 Runs with GAPPS and Google Play (2026-11-20, session and container running).
 *** WAIT [#A] Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)
 2026-12-04, author: important; the author wants Boursorama.
+2026-12-06 03:00, agent: the Pixel 5 identity removed from the android-11 profile (overlay
+build.props, waydroid.cfg [properties], FINGERPRINT= in profile.conf; backup in the
+profile's =identity-redfin11.bak/=); Android 11 boots with LineageOS's own fingerprint,
+Magisk v31.1, ReZygisk, PIF v19 loaded.  =pro1x-waydroid-admin profile add= no longer sets the
+identity (=redfin11= as an optional argument).  PIF print now Android 18 Developer Preview
+husky_beta DP21.261120.006 (RELEASE=DEV, 2026-12-03; no current QPR beta; the CANARY one kept
+as custom.pif.prop.canary-bak).  DG cache cleared, gms.unstable killed, checker launched
+headless, but uiautomator dump died (NPE, rc 137: EXTERNAL_STORAGE=/sdcard not set) and about a
+minute later the phone wedged again exactly as on 12-05 (key accepted, no session, Tailscale and
+LAN; hangwatch kept streaming, load 0.4, container frozen by idle at 02:59:26).  Verdict NOT
+read.  Second wedge in two Android 11 headless runs: both followed uiautomator use and an idle
+freeze; suspect the freeze of a dying app_process, not proven.
 2026-12-05 23:00, agent: a last attempt (fresh non-CANARY print, one settings variation,
 headless checker run) was NOT run: the phone answered Tailscale ping and sshd accepted the key,
 but no SSH session ever started (Tailscale and LAN address), so userspace is wedged; needs a
