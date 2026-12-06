@@ -29,7 +29,7 @@ Important, larger:
    (the modem restart too); step 1 later, ask the author again.
 4. [#A] [[*Guix bump: merge =next= with the newest Guix pin, once tested][Guix bump]]: the author wants =next= merged with the newest
    pin, once tested; closes [[*Drop json-c/pro1x's leak patch once the pinned Guix has c4a2ab4]].
-5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)][Play Integrity]]: the Android 11 profile keeps its own identity now, PIF spoofs an Android 18 DP print; verdict not read (phone wedged again 2026-12-06 03:00, needs a hard reboot).
+5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)][Play Integrity]]: the Android 11 profile keeps its own identity now, PIF spoofs an Android 18 DP print; verdict not read.  Wedge cause found (2026-12-06): Android 11's logd reads /proc/kmsg and stalls shepherd's system log; fix (ro.logd.kernel=false) to test with the author.
 6. [#B] [[*A port branch on wl-cast instead of its own stream tools]]: the port still ships
    pro1x-stream-webrtc beside wl-cast.
 7. [#B] [[*Recovery boot entry: install and boot it once with the author (2026-12-04)][Recovery entry]]: built; deploy, pin and boot it once with the author.
@@ -342,6 +342,37 @@ not written yet.  Property restored to false; takes effect at Android's next res
 Runs with GAPPS and Google Play (2026-11-20, session and container running).
 *** WAIT [#A] Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)
 2026-12-04, author: important; the author wants Boursorama.
+2026-12-06 13:00, agent (read-only on the phone; Android 11 not started): the wedges are not
+the idle freeze.  Android 11's logd runs klogd and reads /proc/kmsg, which shepherd's
+system-log (PID 1) also reads; when logd takes a line first, shepherd's reader waits on
+/proc/kmsg alone and stops reading /dev/log (or PID 1 sleeps in the kernel read), the
+10-slot /dev/log queue fills, and every syslog() caller sleeps in S state: sshd-session after
+"Accepted publickey" (no session), then wpa_supplicant/NetworkManager/tailscaled (network).
+Evidence: =logd.klogd:= in dmesg at every Android 11 start, never with Android 13 (no klogd
+thread in its logd); /var/log/messages and secure stop at 11:22:47, during Android 11's boot
+and before the 11:24:05 freeze, sessions at 11:23 never logged; the 03:00 wedge's log gap
+(02:59:02-03:29:54) ended with a kernel line (charger) followed by the queued lines.  LXC
+config, binder protocol, memfd and waydroid_base.prop are the same in both profiles
+(rag-notes guix desktop, shepherd_services; hardware kernel).
+Fix candidates, most likely first: (1) =ro.logd.kernel=false= in the android-11 profile's
+waydroid.cfg [properties] (or for every profile in pro1x-waydroid-admin); (2) host:
+=(kernel-log-file #f)= in system-log-configuration, which also protects against any other
+/proc/kmsg reader; (3) mask /proc/kmsg in the container (lxc bind of /dev/null); (4)
+mitigation: net.unix.max_dgram_qlen 512.  Upstream shepherd: read /dev/kmsg or do not let
+the kmsg read park the /dev/log loop (needs the author's review).
+Test plan, author present, one step each, watcher logging also /proc/1/wchan, logd threads,
+=tail /var/log/messages= and =logger -t probe= every 10 s:
+ a. no Android 11: on Android 13, a root =cat /proc/kmsg >/dev/null= for 2 min with
+    =echo probe >/dev/kmsg= every 5 s; expected: messages stop, =logger= blocks; kill the cat
+    by PID, one more =echo >/dev/kmsg= must flush the log (reproduces the mechanism alone).
+ b. Android 11 with ro.logd.kernel=false, idle freeze on, 30 min, a uiautomator dump: expect
+    no =logd.klogd:= in dmesg, no log gap, logins fine.
+ c. only if b fails: Android 11 with idle freeze off (persist.waydroid.suspend false), no
+    uiautomator, 30 min; then freeze on; then uiautomator alone.
+Diagnostic kernel prepared, not built: branch =diag-kernel= (softlockup, buddy hardlockup,
+hung task 120 s, all panicking; WQ watchdog).  It would not have caught these wedges (S-state
+sleepers), so it is low priority.  Seen meanwhile: duplicate bindfs share daemons (2x7) and
+Android 11 images still on /dev/loop0-1 while Android 13 runs.
 2026-12-06 11:30, agent: third Android 11 wedge, total this time (network, the author's own
 connection from the phone); the author hard-rebooted.  Timeline: boot 11:21:15-11:22:31, SSH
 fine at 11:22:43 and 11:23:43, a uiautomator dump about 11:23:10, the watcher's last frame

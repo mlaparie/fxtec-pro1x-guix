@@ -187,6 +187,14 @@
     "confidence": "confirmed (on the device); build history reported",
     "date": "2026-12-05",
     "source": "phone test 2026-12-05; https://github.com/ValveSoftware/steam-for-linux/issues/13288 (reported: SIGILL on ldaddal since 1776387948, Switch, Jetson Nano, Pi 0-4); https://github.com/Droid-Deck/DroidDeck/issues/380 (reported: steamrtarm64/steam exit 132 on Snapdragon 685); https://github.com/SildurFX/LSE-Emu"
+   },
+   {
+    "title": "/proc/kmsg has one destructive read position, and its O_NONBLOCK read can still block",
+    "general": "Reading /proc/kmsg (or syslog(2) READ) consumes lines for every reader: two readers (a host syslog daemon and a container's logd) each get part of the log, and a line announced by poll can be gone by the time the read runs. kmsg_read honours O_NONBLOCK only by first checking the unread size; if another reader drains the buffer between that check and the read, the read sleeps (interruptible, S state) until the next printk. An event loop that reads /proc/kmsg in its main thread can therefore stall on a quiet system. /dev/kmsg keeps a position per open file and is the safe interface for several readers. Containers that run Android see /proc/kmsg unless it is masked.",
+    "instance": "Pro¹x, linux 7.3: fs/proc/kmsg.c kmsg_read (SIZE_UNREAD check, then do_syslog READ), kernel/printk/printk.c syslog_print (wait_event_interruptible on log_wait, global syslog_seq); net.unix.max_dgram_qlen=10 (af_unix default). Readers on the phone: shepherd 1.0.9 (PID 1, O_NONBLOCK) and Waydroid Android 11's logd klogd.",
+    "confidence": "confirmed (source read; holders seen in /proc on the phone)",
+    "date": "2026-12-06",
+    "source": "linux 7.3 fs/proc/kmsg.c, kernel/printk/printk.c, net/unix/af_unix.c; phone /proc/*/fd"
    }
   ],
   "modem": [
