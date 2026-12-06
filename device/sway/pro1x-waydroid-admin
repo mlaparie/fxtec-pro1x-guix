@@ -52,9 +52,12 @@
 #   profile known            the image sets this script knows: SET, NAME,
 #                            ANDROID, TYPE, MB to download, how many profiles
 #                            have it, a NOTE
-#   profile add SET          download the set (or verify a download already
+#   profile add SET [redfin11]
+#                            download the set (or verify a download already
 #                            there), check its SHA-256 against the OTA
-#                            server's, extract, make the profile; progress
+#                            server's, extract, make the profile (redfin11:
+#                            with the Pixel 5 identity below, off by
+#                            default; Android 11 sets only); progress
 #                            in a state file; the menu runs it in the
 #                            background and reads `profile progress SET'
 #   profile progress SET     download system 43 | download vendor 12 |
@@ -62,22 +65,28 @@
 #   profile cancel SET       stop that download and remove it
 #   profile switch ID        make ID the active profile (Android stopped);
 #                            a new profile is initialised on its first
-#                            switch (waydroid init from its images; with the
-#                            set's FINGERPRINT, a certified device identity)
+#                            switch (waydroid init from its images; with
+#                            FINGERPRINT=redfin11 in its profile.conf, the
+#                            Pixel 5 identity)
 #   profile delete ID        remove ID's images, state and data (not the
 #                            active one)
 #   profile size ID          its images and data, in MB
 #
-# Certified identity (FINGERPRINT in a set, "redfin11"): Play Integrity's
-# BASIC verdict on Android 11 needs only a device identity Google certified,
-# while on Android 13 it needs hardware key attestation a container cannot
-# give.  The identity goes into the profile's overlay/system/build.prop and
+# Pixel 5 identity (`profile add lineage-18.1-gapps redfin11', off by
+# default): the whole Android presents a Pixel 5 of October 2021 instead of
+# LineageOS's own waydroid_arm64 identity.  It was made for Play Integrity's
+# BASIC verdict on Android 11 and did not get it (UNEVALUATED, 2026-12-05).
+# Play Integrity Fork (Magisk, set up by hand) spoofs a print inside GMS
+# only; that is the way tried now, so a new profile keeps the image's own
+# identity.  The identity goes into the profile's overlay/system/build.prop and
 # overlay/vendor/build.prop (Waydroid overlays whole files over the image,
 # so the image's ro.build.* and ro.*.build.fingerprint give way) and into
 # [properties] of its waydroid.cfg (ro.product.waydroid.* become Android's
 # ro.product.*).  Pixel 5, Android 11, October 2021 (RQ3A.211001.001).
-# Undo by hand: delete those two files, remove the lines from waydroid.cfg,
-# `waydroid upgrade --offline'.
+# Undo by hand (done on the phone's android-11 profile, 2026-12-06): delete
+# those two files, remove those lines from waydroid.cfg, set FINGERPRINT= in
+# profile.conf; waydroid.prop follows the cfg at the next session start
+# (`waydroid upgrade --offline' left it unchanged).
 #
 # State (phone, 2026-12-04): adopt made "Android 13" (data 5606 MB, the same
 # in the profile and in its reflink copy; its 191 packages, the Tesla app
@@ -88,8 +97,12 @@
 # ro.debuggable 0).  Fixed on the way and tested from a copy: the vendor
 # image's build.prop is at its root (an empty overlay file had hidden
 # ro.board.platform: the gatekeeper HAL crashed in a loop, no boot), and
-# log called itself.  Not yet measured: the Play Integrity verdict on
-# Android 11 (no account there yet).  Not run: delete, cancel mid-download.
+# log called itself.  Play Integrity with the Pixel 5 identity (2026-12-05):
+# all UNEVALUATED.  2026-12-06: the identity removed from that profile by
+# hand; Android 11 boots with LineageOS's fingerprint (waydroid_arm64,
+# userdebug/test-keys in ro.build.fingerprint), Magisk, ReZygisk and Play
+# Integrity Fork loaded.  Not run: delete, cancel mid-download, add with
+# or without redfin11 since this change.
 
 set -eu
 
@@ -123,7 +136,6 @@ set_info() {                    # set_info SET: KEY=VALUE lines, or exit 2
 NAME='Android 13'
 ANDROID=13
 TYPE=GAPPS
-FINGERPRINT=
 NOTE='LineageOS 20, Google Play.  The image quick actions downloads: Bluetooth and GPS for Android apps work with this one.'
 SYSTEM=lineage-20.0-20260927-GAPPS-waydroid_arm64-system.zip
 SYSTEM_URL=$sf/system/lineage/waydroid_arm64/lineage-20.0-20260927-GAPPS-waydroid_arm64-system.zip/download
@@ -139,8 +151,7 @@ EOF
 NAME='Android 11'
 ANDROID=11
 TYPE=GAPPS
-FINGERPRINT=redfin11
-NOTE='LineageOS 18.1 (2025-06-28), Google Play, with a certified Pixel 5 identity: Play Integrity BASIC is possible here, which banking apps like Boursorama accept.  No Bluetooth in Android with this image.'
+NOTE='LineageOS 18.1 (2025-06-28), Google Play, with its own identity.  Android 11 asks no hardware key attestation for Play Integrity BASIC, which banking apps like Boursorama accept (needs Magisk and Play Integrity Fork, set up by hand).  No Bluetooth in Android with this image.'
 SYSTEM=lineage-18.1-20250628-GAPPS-waydroid_arm64-system.zip
 SYSTEM_URL=$sf/system/lineage/waydroid_arm64/lineage-18.1-20250628-GAPPS-waydroid_arm64-system.zip/download
 SYSTEM_SHA=7bd5894ffe8a0c20fe6cfdf139d2b0da9ee462ece2b92ede58d67a31725bdc83
@@ -311,8 +322,13 @@ check_zip() {                   # check_zip FILE SHA SIZE
 }
 
 add() {
-    local set=$1 id
+    local set=$1 identity=${2:-} id
     eval "$(set_info "$set")"
+    case "$identity" in
+        '') ;;
+        redfin11) [ "$ANDROID" = 11 ] || die "redfin11 is an Android 11 identity" ;;
+        *) die "unknown identity: $identity" ;;
+    esac
     dl=$(dl_dir "$set")
     [ -f "$dl/pid" ] && kill -0 "$(cat "$dl/pid")" 2>/dev/null && die "already downloading $set"
     mkdir -p "$dl"; chmod 755 "$profiles" "$profiles/.downloads" "$dl"
@@ -348,7 +364,7 @@ add() {
     mkdir -p "$data_root/profiles/$id/data"
     chown "$uid:$gid" "$data_root/profiles" "$data_root/profiles/$id" "$data_root/profiles/$id/data"
     chmod 771 "$data_root/profiles/$id/data"
-    write_conf "$id" "$NAME" "$set" "$ANDROID" "$build" "$TYPE" "$FINGERPRINT"
+    write_conf "$id" "$NAME" "$set" "$ANDROID" "$build" "$TYPE" "$identity"
     rm -f "$dl/$SYSTEM" "$dl/$VENDOR"
     set_state "ready $id"
     log "profile $id made from $set"
@@ -546,13 +562,13 @@ case "${1:-}" in
             adopt) adopt ;;
             list) list ;;
             known) known ;;
-            add) [ -n "${3:-}" ] || exit 2; add "$3" ;;
+            add) [ -n "${3:-}" ] || exit 2; add "$3" "${4:-}" ;;
             progress) [ -n "${3:-}" ] || exit 2; progress "$3" ;;
             cancel) [ -n "${3:-}" ] || exit 2; set_info "$3" >/dev/null; cancel "$3" ;;
             switch) [ -n "${3:-}" ] || exit 2; switch "$3" ;;
             delete) [ -n "${3:-}" ] || exit 2; delete "$3" ;;
             size) [ -n "${3:-}" ] || exit 2; valid_id "$3" || exit 2; size "$3" ;;
-            *) echo "profile status|adopt|list|known|add SET|progress SET|cancel SET|switch ID|delete ID|size ID" >&2; exit 2 ;;
+            *) echo "profile status|adopt|list|known|add SET [redfin11]|progress SET|cancel SET|switch ID|delete ID|size ID" >&2; exit 2 ;;
         esac ;;
     *) echo "usage: pro1x-waydroid-admin init VANILLA|GAPPS, upgrade, android-id, reclaim, classic-scan, media-scan or profile …" >&2; exit 2 ;;
 esac

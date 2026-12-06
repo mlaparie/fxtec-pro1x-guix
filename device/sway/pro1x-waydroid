@@ -168,7 +168,7 @@ if [ "${1:-}" = info ]; then
                            ($5 == "GAPPS" ? "with Google Play" : "without Google"),
                            ($4 == "active" ? "; the Android in use" : "")
                     if ($6 == "legacy") print "The Android that was here before profiles; it keeps updating its image."
-                    else if ($6 ~ /18\.1/) print "LineageOS 18.1, pinned (no image updates).  A certified Pixel 5 identity is set (Play Integrity BASIC).  No Bluetooth in Android with this image."
+                    else if ($6 ~ /18\.1/) print "LineageOS 18.1, pinned (no image updates).  No Bluetooth in Android with this image."
                     else print "Pinned to its image set (no image updates)." }' ;;
     esac
     exit
