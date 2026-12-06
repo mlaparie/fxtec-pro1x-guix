@@ -851,6 +851,22 @@
         "confidence": "confirmed (identity removal, props, print source, checksums, uiautomator rc 137, wedge symptoms); inferred (that uiautomator plus the freeze causes the wedge)",
         "date": "2026-12-06",
         "source": "phone session 2026-12-06 02:50-03:10; hangwatch log; device/sway/pro1x-waydroid-admin"
+      },
+      {
+        "title": "Android 11's 'internal problem with your device' dialog in Waydroid is a failed VINTF check (Treble), not a fingerprint mismatch",
+        "general": "On a Treble build (ro.treble.enabled=true) Android 11's Build.isBuildConsistent() does not compare system and vendor fingerprints; it runs VintfObject.verifyWithoutAvb() and shows the SYSTEM_ERROR dialog when that fails, logging 'E Build: Vendor interface is incompatible, error=1'. That check includes the running kernel against the framework compatibility matrix's <kernel> entries, which a container on a recent host kernel cannot meet; Android 12+ checks at boot without the kernel part, which would explain why Android 13 shows no dialog. Aligning ro.vendor/odm/bootimage fingerprints does not remove it. Fixes to try: framework matrices overlaid without <kernel> entries, or accept the dialog (one OK tap).",
+        "instance": "android-11 profile (LineageOS 18.1 GAPPS, system 151, vendor 154), host kernel 7.x, 2026-12-06 11:21: overlay vendor/build.prop and vendor/odm/etc/build.prop rewritten so ro.vendor/odm/bootimage fingerprint, incremental and dates equal the system's (151); getprop confirmed every *.build.fingerprint ends in /151; the dialog ('There's an internal problem with your device. Contact your manufacturer for details.', window type SYSTEM_ERROR) still appeared, logcat 'Vendor interface is incompatible, error=1' at 11:21:44. No vintf/checkvintf binary in the image to print the exact failing clause. The kernel clause as the cause is inferred from AOSP's Build.java/libvintf, not measured.",
+        "confidence": "confirmed (dialog persists with consistent fingerprints, log line); inferred (kernel clause)",
+        "date": "2026-12-06",
+        "source": "waydroid shell getprop, dumpsys window, uiautomator dump, logcat -b all on the phone"
+      },
+      {
+        "title": "Third Android 11 Waydroid wedge: the phone stopped answering within seconds of the container's idle freeze, after a uiautomator dump",
+        "general": "Three headless Android 11 runs, three wedges; each followed a uiautomator dump and an idle freeze of the container (cgroup freezer, persist.waydroid.suspend). Freezing a container while one of its processes holds something the host also needs (suspects: a FUSE request, an mm lock read through /proc/PID/cmdline by ps/pgrep, binder) can block host processes; a /proc-only watcher streaming over TCP cannot tell a userspace stall from a network or kernel stall. Next test: Android 11 with the idle freeze off, no uiautomator, and a watcher that logs to a local file synced to disk as well as over the network, plus pstore/ramoops to catch a kernel lockup.",
+        "instance": "2026-12-06: Android 11 booted 11:21:15 to 11:22:31 (boot_completed); SSH logins OK at 11:22:43 and 11:23:43; uiautomator dump about 11:23:10; hangwatch2 frames every 5-6 s, load falling 11 to 3.3, io pressure ~0, no D-state user task (only four kworker/+events in D at 11:20-11:21, before Android started), sshd-session, dbus-daemon, shepherd and lxc-start in epoll/poll; last frame 11:24:05 shows 'waydroid populated=1 frozen=1' (frozen=0 at 11:23:59), then nothing. From 11:24:56 TCP connects time out, Tailscale shows the phone offline, the author's own connection from the phone hung too; the author hard-rebooted (phone up again 11:29). Unlike 2026-12-05/06 03:01, when only new SSH sessions hung and the watcher kept streaming, this time everything stopped. The dead-man (stop Android 11 after 4 min of silence) could not run: either userspace stalled or the author's reboot came first. Watcher log on the PC, not committed.",
+        "confidence": "confirmed (timeline, frozen=1 in the last frame); inferred (freeze as the trigger, 3 for 3 correlation only)",
+        "date": "2026-12-06",
+        "source": "hangwatch2 log (PC scratch), sshprobe log, coordinator's report of the author's reboot"
       }
     ]
   }

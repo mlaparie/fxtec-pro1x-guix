@@ -342,6 +342,19 @@ not written yet.  Property restored to false; takes effect at Android's next res
 Runs with GAPPS and Google Play (2026-11-20, session and container running).
 *** WAIT [#A] Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)
 2026-12-04, author: important; the author wants Boursorama.
+2026-12-06 11:30, agent: third Android 11 wedge, total this time (network, the author's own
+connection from the phone); the author hard-rebooted.  Timeline: boot 11:21:15-11:22:31, SSH
+fine at 11:22:43 and 11:23:43, a uiautomator dump about 11:23:10, the watcher's last frame
+11:24:05 shows the container just frozen by idle (=frozen=1=, 6 s earlier 0), nothing after;
+no D-state user task, load falling, sshd/dbus/shepherd/lxc idle in epoll.  3 of 3 wedges
+followed uiautomator plus an idle freeze (correlation, not proof).  Integrity JSON not read.
+The "internal problem" dialog is not the fingerprint: with vendor/odm/bootimage fingerprints
+set to the system's 151 (overlay =vendor/build.prop=, =vendor/odm/etc/build.prop=, left in
+place) it still shows; logcat =Vendor interface is incompatible, error=1= (Treble VINTF check,
+likely the host kernel against Android 11's matrices; inferred).  Next, only with the author:
+Android 11 with the idle freeze off (persist.waydroid.suspend false), no uiautomator, a
+watcher also writing a local synced file, pstore checked after any reboot.  Do not start
+Android 11 unattended.
 2026-12-06 03:00, agent: the Pixel 5 identity removed from the android-11 profile (overlay
 build.props, waydroid.cfg [properties], FINGERPRINT= in profile.conf; backup in the
 profile's =identity-redfin11.bak/=); Android 11 boots with LineageOS's own fingerprint,
