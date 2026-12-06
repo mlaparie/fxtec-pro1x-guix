@@ -29,7 +29,7 @@ Important, larger:
    (the modem restart too); step 1 later, ask the author again.
 4. [#A] [[*Guix bump: merge =next= with the newest Guix pin, once tested][Guix bump]]: the author wants =next= merged with the newest
    pin, once tested; closes [[*Drop json-c/pro1x's leak patch once the pinned Guix has c4a2ab4]].
-5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)][Play Integrity]]: the Android 11 profile keeps its own identity now, PIF spoofs an Android 18 DP print; verdict not read.  Wedge cause found (2026-12-06): Android 11's logd reads /proc/kmsg and stalls shepherd's system log; fix (ro.logd.kernel=false) to test with the author.
+5. [#A] (was B) [[*Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)][Play Integrity]]: the Android 11 profile keeps its own identity now, PIF spoofs an Android 18 DP print; verdict not read.  Wedge cause found (2026-12-06): Android 11's logd reads /proc/kmsg and stalls shepherd's system log; fix deployed (2318eea: ro.logd.kernel=false in every profile, /proc/kmsg masked in the container, /dev/log queue 512 after a reboot); test b with the author.
 6. [#B] [[*A port branch on wl-cast instead of its own stream tools]]: the port still ships
    pro1x-stream-webrtc beside wl-cast.
 7. [#B] [[*Recovery boot entry: install and boot it once with the author (2026-12-04)][Recovery entry]]: built; deploy, pin and boot it once with the author.
@@ -342,6 +342,14 @@ not written yet.  Property restored to false; takes effect at Android's next res
 Runs with GAPPS and Google Play (2026-11-20, session and container running).
 *** WAIT [#A] Play Integrity for banking apps in Waydroid (Boursorama needs BASIC, not DEVICE)
 2026-12-04, author: important; the author wants Boursorama.
+2026-12-06, agent (Android 11 not started): fix 2318eea, candidates 1, 3 and 4 below.
+pro1x-waydroid-props keeps =ro.logd.kernel = false= in the active profile's waydroid.cfg (boot,
+profile switch) and remakes waydroid_base.prop and the LXC config when they lack it or the
+/proc/kmsg line; the waydroid package's config_base binds /dev/null over the container's
+/proc/kmsg; kernel argument =sysctl.net.unix.max_dgram_qlen=512= (needs a reboot: a socket
+keeps the length it had when made, and the sysctl service is not ordered before /dev/log).
+Generation 374 (deployed from 2318eea, same kernel).  Both profiles edited by hand to the same (=*.pre-logd= copies kept); the new waydroid-props ran as a no-op.  Host kernel logging
+unchanged (candidate 2 not taken).  Next: test b with the author, after a reboot.
 2026-12-06 13:00, agent (read-only on the phone; Android 11 not started): the wedges are not
 the idle freeze.  Android 11's logd runs klogd and reads /proc/kmsg, which shepherd's
 system-log (PID 1) also reads; when logd takes a line first, shepherd's reader waits on

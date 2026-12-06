@@ -195,6 +195,14 @@
     "confidence": "confirmed (source read; holders seen in /proc on the phone)",
     "date": "2026-12-06",
     "source": "linux 7.3 fs/proc/kmsg.c, kernel/printk/printk.c, net/unix/af_unix.c; phone /proc/*/fd"
+   },
+   {
+    "title": "net.unix.max_dgram_qlen is read when a socket is created",
+    "general": "An AF_UNIX socket copies net.unix.max_dgram_qlen into sk_max_ack_backlog at creation; a datagram sender blocks (or gets EAGAIN) when the receiver's queue is longer than that. Raising the sysctl later does not change an existing socket such as /dev/log; set it before the logger starts (kernel command line sysctl.net.unix.max_dgram_qlen=N) or restart the logger.",
+    "instance": "linux 7.3 net/unix/af_unix.c unix_create1 and unix_recvq_full_lockless; default 10. Pro¹x: kernel argument added in 2318eea.",
+    "confidence": "confirmed (source read)",
+    "date": "2026-12-06",
+    "source": "linux 7.3 net/unix/af_unix.c"
    }
   ],
   "modem": [
