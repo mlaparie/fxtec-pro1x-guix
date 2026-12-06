@@ -52,6 +52,12 @@
    ;; before, early boot used 8x16 until setfont ran.
    "fbcon=font:TER16x32"
    "loglevel=4"
+   ;; Room for 512 messages in /dev/log instead of 10, so that a system log
+   ;; that stops reading for a while does not block every program logging to
+   ;; it at once.  A socket takes the length when it is made, so it is set
+   ;; here, before shepherd makes /dev/log; the queue costs memory only
+   ;; while it holds messages.
+   "sysctl.net.unix.max_dgram_qlen=512"
    "g_cdc.host_addr=02:50:31:e8:00:01"
    "g_cdc.dev_addr=02:50:31:e8:00:02"))
 

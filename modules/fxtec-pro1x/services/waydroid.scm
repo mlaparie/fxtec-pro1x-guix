@@ -23,6 +23,11 @@
 ;;; again for the new profile (waydroid-bt sets itself up only on the
 ;;; LineageOS 20 image it was made for).
 ;;;
+;;; The kernel log stays the phone's: every profile gets ro.logd.kernel=false
+;;; (waydroid-props) and the container's /proc/kmsg is /dev/null (the
+;;; package's LXC config).  Android 11's logd read /proc/kmsg, took lines from
+;;; shepherd's system log, and the phone stopped answering (2026-12-06).
+;;;
 ;;; Shared folders (pro1x-waydroid-share, at boot): Android's internal
 ;;; storage at storage-view (/mnt/waydroid), owned there by the user; and
 ;;; shared-folders, the phone's folders shown in Android's storage, both
@@ -147,7 +152,7 @@
    (requirement '(file-systems))
    (one-shot? #t)
    (documentation "Mesa's rendering options in Waydroid's Android (gpu-tiling?,
-gpu-multisample?, untiled-apps).")
+gpu-multisample?, untiled-apps), and its logd kept off the kernel log.")
    (start #~(lambda _
               (zero? (apply system* #$pro1x-waydroid-props-script
                             #$(if (waydroid-gpu-tiling? config)

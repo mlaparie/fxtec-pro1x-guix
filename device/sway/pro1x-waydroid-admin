@@ -488,6 +488,9 @@ switch() {
         rm -rf /etc/waydroid-extra
         sed -i "s|^images_path = .*|images_path = $work/images|" "$work/waydroid.cfg"
         case "$FINGERPRINT" in redfin11) certify_redfin11 "$work" ;; esac
+        # Android's logd keeps off the kernel log (pro1x-waydroid-props,
+        # which runs below, keeps it so).
+        set_cfg_prop ro.logd.kernel false
         "$waydroid" upgrade --offline >/dev/null 2>&1 || true
     fi
     herd start waydroid-props >/dev/null 2>&1 || true
@@ -515,7 +518,10 @@ pinned() {                      # the active profile keeps its image set
 case "${1:-}" in
     init)
         case "${2:-}" in
-            VANILLA|GAPPS) exec "$waydroid" init -s "$2" ;;
+            VANILLA|GAPPS)
+                "$waydroid" init -s "$2"
+                # Its properties (ro.logd.kernel) before Android's first start.
+                herd start waydroid-props >/dev/null 2>&1 || true ;;
             *) echo "init VANILLA or GAPPS" >&2; exit 2 ;;
         esac ;;
     upgrade)
