@@ -13,7 +13,8 @@
 # app's are invisible, so none flashes before pro1x-notify dismisses it;
 # --reload writes the config again and has mako read it.
 #
-# State: written 2026-10-30, not yet run on the phone.
+# State: in use since 2026-10-30; D-Bus activation of it tested on the
+# phone 2026-12-06.
 
 conf="${XDG_RUNTIME_DIR:-/tmp}/pro1x-mako.config"
 muted="${XDG_STATE_HOME:-$HOME/.local/state}/pro1x/waydroid-muted"
@@ -48,6 +49,24 @@ apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
         done
     fi
 } > "$conf"
+# D-Bus activation starts this script rather than a bare mako.  Without
+# this, a notification sent while ours was not running (before Sway ran it,
+# or while --reload replaced it) activated mako's own service file, a mako
+# without this config (seen after reboots, 2026-12-06).  dbus-daemon keeps
+# the first file it finds for a name, and reads XDG_DATA_HOME before
+# XDG_DATA_DIRS (dbus 1.16 source, checked on the phone).  The bus is told
+# to read it again when it changes.  The system profile's path, not this
+# generation's store path, so the file stays valid after a deploy.
+exe=/run/current-system/profile/bin/pro1x-mako
+[ -x "$exe" ] || exe=$(command -v pro1x-mako)
+svc="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services/org.freedesktop.Notifications.service"
+want=$(printf '[D-BUS Service]\nName=org.freedesktop.Notifications\nExec=%s\n' "$exe")
+if [ "$(cat "$svc" 2>/dev/null)" != "$want" ]; then
+    mkdir -p "${svc%/*}" && printf '%s\n' "$want" > "$svc"
+    gdbus call --session --dest org.freedesktop.DBus \
+        --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1
+fi
 # A mako that is not ours (started by D-Bus activation, without this
 # config, when something notified before Sway ran this): it kept mako's
 # defaults, 5 in history and no on-notify, so older notifications fell out of
@@ -69,5 +88,8 @@ if [ "${1:-}" = --reload ]; then
     setsid mako -c "$conf" </dev/null >/dev/null 2>&1 &
     exit 0
 fi
-ours || replace
+# Already running (D-Bus activated it first): a second one would only fail
+# to own the name.
+ours && exit 0
+replace
 exec mako -c "$conf" "$@"
