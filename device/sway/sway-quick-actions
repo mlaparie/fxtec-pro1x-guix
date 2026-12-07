@@ -751,7 +751,8 @@ choose_opts() {
             else title=Bluetooth tool=devices; fi
             # From the main list's cache: nmcli took 170 ms (2026-11-19).
             cur=$(cached_state "$1"); [ -n "$cur" ] || cur=$(state_of "$1")
-            opts=$(printf 'on\ton\noff\toff\ntool\t%s…\n' "$tool"
+            # The list of networks or devices first (author, 2026-12-08).
+            opts=$(printf 'tool\t%s…\non\ton\noff\toff\n' "$tool"
                    # Power saving: less battery, but delays and loses what
                    # the phone sends (streams hold it off while they run).
                    if [ "$1" = wifi ]; then
