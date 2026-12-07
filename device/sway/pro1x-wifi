@@ -6,6 +6,99 @@
 # (author, 2026-11-02): the SSID right after the in-use mark, the IN-USE
 # header and its padding gone (the * alone marks the active network),
 # Mbit/s shortened to Mb/s (padded, columns stay aligned).
+#
+# The AUTO column shows whether the saved profile of each network connects
+# by itself: "auto", "manual", or blank without a saved profile; a "+" means
+# that SSID has more than one profile.  The profile shown and toggled is the
+# one for wlan0: bound to wlan0 or to no interface, the active one first.
+# Ctrl+A flips its autoconnect and redraws the list from the scan already made.
+# Picking a network activates that profile; only a network without one gets
+# a new profile (nmcli device wifi connect SSID).
+
+rt="${XDG_RUNTIME_DIR:-/tmp}"
+list="$rt/pro1x-wifi.list"      # the scan, as nmcli shows it
+ssids="$rt/pro1x-wifi.ssids"    # BSSID <tab> SSID, from the same scan
+
+# Saved Wi-Fi profiles: UUID, autoconnect, interface, SSID, active (1 or 0),
+# tab-separated.  nmcli -t escapes ':' and '\' in values.
+profiles() {
+    local uuids
+    uuids=$(nmcli -t -f uuid,type connection show |
+                awk -F: '$2 == "802-11-wireless" { print $1 }')
+    [ -n "$uuids" ] || return 0
+    # shellcheck disable=SC2086
+    { nmcli -t -f uuid connection show --active | sed 's/^/active:/'
+      nmcli -t -f connection.uuid,connection.autoconnect,connection.interface-name,802-11-wireless.ssid \
+          connection show $uuids
+      echo; } |
+        awk '
+        function unesc(s,   o, c) {
+            o = ""
+            while ((c = index(s, "\\")) > 0) {
+                o = o substr(s, 1, c - 1) substr(s, c + 1, 1); s = substr(s, c + 2) }
+            return o s }
+        /^active:/ { act[substr($0, 8)] = 1; next }
+        /^$/ { if (u != "") print u "\t" a "\t" i "\t" s "\t" (u in act ? 1 : 0)
+               u = a = i = s = ""; next }
+        { c = index($0, ":"); k = substr($0, 1, c - 1); v = unesc(substr($0, c + 1))
+          if (k == "connection.uuid") u = v
+          else if (k == "connection.autoconnect") a = v
+          else if (k == "connection.interface-name") i = v
+          else if (k == "802-11-wireless.ssid") s = v }'
+}
+
+# The wlan0 profile of SSID: "UUID <tab> autoconnect", or nothing.
+profile_of() {
+    profiles | awk -F'\t' -v s="$1" '
+        $4 == s && ($3 == "" || $3 == "wlan0") {
+            p = $5 * 4 + ($3 == "wlan0") * 2
+            if (!n++ || p > best) { best = p; r = $1 "\t" $2 } }
+        END { if (r != "") print r }'
+}
+
+ssid_of() {                     # ssid_of BSSID: from the cached scan
+    awk -F'\t' -v b="$1" '$1 == b { print $2; exit }' "$ssids"
+}
+
+# The cached scan with the AUTO column inserted before SIGNAL, in each
+# line's colour.  Fields are colour spans: the fourth one is SIGNAL.
+lines() {
+    awk -F'\t' '
+        FILENAME == ARGV[1] {
+            if ($3 == "" || $3 == "wlan0") {
+                p = $5 * 4 + ($3 == "wlan0") * 2
+                if (!($4 in st) || p > pr[$4]) { pr[$4] = p; st[$4] = $2 } }
+            cnt[$4]++; next }
+        FILENAME == ARGV[2] { ssid[$1] = $2; next }
+        FNR == 1 { sub(/SIGNAL/, "AUTO     SIGNAL"); print; next }
+        {
+            plain = $0; gsub(/\033\[[0-9;]*m/, "", plain)
+            split(plain, f, " ")
+            if (!(f[1] in ssid)) { print; next }
+            s = ssid[f[1]]
+            v = (s in st) ? (st[s] == "yes" ? "auto" : "manual") : ""
+            if (cnt[s] > 1) v = v "+"
+            col = ""; if (match($0, /\033\[[0-9;]*m/)) col = substr($0, RSTART, RLENGTH)
+            txt = col sprintf("%-7s", v) "\033[0m  "
+            out = ""; rest = $0; n = 0
+            while ((c = index(rest, "\033[")) > 0) {
+                if (substr(rest, c + 2, 2) != "0m" && ++n == 4) {
+                    out = out substr(rest, 1, c - 1) txt; break }
+                out = out substr(rest, 1, c + 1); rest = substr(rest, c + 2)
+            }
+            print (n == 4 ? out substr(rest, c) : $0)
+        }' <(profiles) "$ssids" "$list"
+}
+
+case "$1" in
+    --lines) lines; exit ;;
+    --toggle)                   # --toggle BSSID: flip its profile's autoconnect
+        p=$(profile_of "$(ssid_of "$2")")
+        [ -n "$p" ] || exit 0
+        nmcli connection modify "${p%%$'\t'*}" connection.autoconnect \
+            "$([ "${p#*$'\t'}" = yes ] && echo no || echo yes)" >/dev/null 2>&1
+        exit ;;
+esac
 
 # fzf runs its binds and previews with $SHELL -c: with fish as the login
 # shell each took 1.6 s to start, and fish cannot parse the sh in them
@@ -23,37 +116,61 @@ case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT
 # The volume and power keys drive the list through fzf's socket, as in
 # the menus (pro1x-menu key, window qs-tool; author, 2026-11-06); once it
 # is done, $rt/pro1x-tool.done lets a short power press close the window.
-rt="${XDG_RUNTIME_DIR:-/tmp}"
 sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
-trap 'rm -f "$rt/pro1x-tool.done"' EXIT
+trap 'rm -f "$rt/pro1x-tool.done" "$list" "$ssids"' EXIT
 
-err=0
-picked=$(nmcli -f 'bssid,in-use,ssid,signal,bars,freq,rate,security' \
+self=$0
+nmcli -f 'bssid,in-use,ssid,signal,bars,freq,rate,security' \
     --color yes device wifi list ifname wlan0 --rescan yes \
     | sed -E 's/^(BSSID +)IN-USE  /\1  /;
               s/^(\x1b\[[0-9;]*m[^\x1b]*\x1b\[0m  \x1b\[[0-9;]*m.\x1b\[0m) {6}/\1/;
               s/ Mbit\/s/ Mb\/s  /
-              1a back  ← back' \
+              1a back  ← back' > "$list"
+# The SSIDs, which the list above cannot give back when they hold spaces.
+nmcli -t -f bssid,ssid device wifi list ifname wlan0 --rescan no |
+    awk '{ gsub(/\\\\/, "\001"); gsub(/\\:/, "\002")
+           c = index($0, ":"); b = substr($0, 1, c - 1); s = substr($0, c + 1)
+           gsub(/\002/, ":", b); gsub(/\002/, ":", s); gsub(/\001/, "\\", s)
+           print b "\t" s }' > "$ssids"
+
+err=0
+out=$(lines \
     | fzf --ansi --listen="$sock" --bind='left:abort' --bind='right:accept' \
           --with-nth=2.. \
           --reverse \
           --cycle \
 	  --print-query \
           --header-lines=1 \
+          --header='C-a: autoconnect' \
 	  --margin='1,2,1,2' \
           --color='16,gutter:-1' \
-          --bind='load:pos(2)' \
-    | sed 's/^ *\*//' \
-    | awk '{print $1}')
-# After --print-query's line: the line picked, or what was typed if none.
-ssid=${picked##*$'\n'}
-case "$ssid" in ""|back) exit ;; esac
-echo "Please wait while connecting to network $ssid…"
+          --track --id-nth=1 \
+          --bind='load:pos(2)+unbind(load)' \
+          --bind="ctrl-a:execute-silent($self --toggle {1})+reload-sync($self --lines)")
+[ $? -le 1 ] || exit            # Left, Esc
+# After --print-query's line: the line picked, if any, else what was typed.
+query=${out%%$'\n'*}
+bssid=
+if [ "$out" != "$query" ]; then
+    bssid=$(printf '%s\n' "${out#*$'\n'}" | sed 's/\x1b\[[0-9;]*m//g' | awk '{ print $1 }')
+    [ "$bssid" = back ] && exit
+    ssid=$(ssid_of "$bssid")
+else
+    ssid=$query
+fi
+[ -n "$ssid$bssid" ] || exit
+echo "Please wait while connecting to network ${ssid:-$bssid}…"
 printf '\033[?2026l'                # shown now, not when fzf would draw
-nmcli device wifi connect ${ssid} ifname wlan0 2> /dev/null || err=1
-if [[ "$err" = 1 ]]; then
-  printf "SSID "
-  nmcli -a device wifi connect ${ssid} ifname wlan0
+p=$(profile_of "$ssid")
+if [ -n "$ssid" ] && [ -n "$p" ]; then
+    # The saved profile, not a new "SSID 1" next to it.
+    nmcli -a connection up "${p%%$'\t'*}" ifname wlan0
+else
+    nmcli device wifi connect "${ssid:-$bssid}" ifname wlan0 2> /dev/null || err=1
+    if [[ "$err" = 1 ]]; then
+      printf "SSID "
+      nmcli -a device wifi connect "${ssid:-$bssid}" ifname wlan0
+    fi
 fi
 : > "$rt/pro1x-tool.done"
 printf "Press any key to go back.\n"
@@ -62,4 +179,3 @@ printf "Press any key to go back.\n"
 # back, author 2026-12-04).
 IFS= read -rsn1 _
 IFS= read -rsn8 -t 0.05 _ || true
-
