@@ -32,7 +32,9 @@
 ;;;
 ;;; State: slide in/out and the power key follow the LED (2026-10-28,
 ;;; generation 4); panel wake on slide-out not tested yet; the timeout is
-;;; build-tested only (2026-10-30).
+;;; build-tested only (2026-10-30).  Layout options and cedilla?:
+;;; generation 376 (2026-12-07) has the generated Sway file, the dconf
+;;; defaults and /etc/pro1x/XCompose; typing after a new login not tested.
 
 (define-module (fxtec-pro1x services keyboard)
   #:use-module (fxtec-pro1x files)

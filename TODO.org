@@ -39,6 +39,11 @@ Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, se
 [[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user; cancelled 2026-12-04, encryption mandatory).
 
 * State on the phone
+- 2026-12-07: generation 376 (=main= 1a0f555, over Tailscale), userspace only: hardware
+  keyboard layout from config.scm (Sway file, Phosh dconf default), =cedilla?= on in the
+  author's config.scm (backup =config.scm.bak-20261207-cedilla=), keymap view names the
+  layout and has the AltGr layer.  Needs a new login for =~/.XCompose= and the Sway input
+  file; typing ' c not tested yet.
 - 2026-12-04 evening: generation 355 (=main= dbcbddd plus other sessions' work, deployed over
   Tailscale), same kernel; userspace only (Power use: the quick actions entry, the logger, the
   plot).  The Power use logger runs at 30 s since 17:11; the Android cost phases run overnight.

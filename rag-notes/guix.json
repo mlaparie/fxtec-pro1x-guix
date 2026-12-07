@@ -899,6 +899,14 @@
         "confidence": "confirmed (files compared, images mounted read-only, dmesg, logd threads)",
         "date": "2026-12-06",
         "source": "/var/lib/waydroid-profiles/*/work on the phone; waydroid 1.6.3 tools/helpers/protocol.py, lxc.py, services/hardware_manager.py"
+      },
+      {
+        "title": "Compose overrides for every Wayland toolkit: ~/.XCompose, not XCOMPOSEFILE (GTK 3 and 4 ignore it)",
+        "general": "libxkbcommon (foot, Qt 6, most Wayland clients) reads $XCOMPOSEFILE, then $XDG_CONFIG_HOME/XCompose, then ~/.XCompose; GTK 3 and 4 compose in their own simple input method, which reads ~/.XCompose (and gtk-N.0/Compose) but not XCOMPOSEFILE. Compositors (Sway, phoc) do not compose; the clients do. So a distribution-wide override has to land in ~/.XCompose (here a link made at session start) with include \"%L\" for the locale table. On us intl, dead_acute c is ć in the X11 en_US.UTF-8 table; the cedilla override is <dead_acute> <c> plus the Multi_key apostrophe forms.",
+        "instance": "2026-12-07, generation 376 (main 1a0f555). grep -a in libgtk-4.so.1 (4.22.1) and libgtk-3.so.0 (3.24.52) on the phone: .XCompose present, XCOMPOSEFILE absent. xkbcli compile-compose (libxkbcommon 1.13.1, en_US.UTF-8) on /etc/pro1x/XCompose: 5145 sequences, dead_acute c -> ç, Multi_key acute c -> ć kept. Typing in GTK apps not tested yet.",
+        "confidence": "confirmed (library strings, compile-compose output); GTK behaviour with include %L inferred",
+        "date": "2026-12-07",
+        "source": "device/input/XCompose-cedilla, modules/fxtec-pro1x/services/keyboard.scm (%pro1x-xcompose-link)"
       }
     ]
   }
