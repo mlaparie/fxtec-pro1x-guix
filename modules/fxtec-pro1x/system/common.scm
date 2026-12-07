@@ -52,6 +52,17 @@
    ;; before, early boot used 8x16 until setfont ran.
    "fbcon=font:TER16x32"
    "loglevel=4"
+   ;; Crash logs (pstore, below).  After a panic, reboot after 10 s rather
+   ;; than hang until a long press: the long press leaves the RAM unrefreshed
+   ;; long enough that most of the saved log decays (2026-12-07).
+   "panic=10"
+   ;; Store the panic log uncompressed: a few flipped bits then spoil a few
+   ;; characters, where they made the whole compressed record unreadable.
+   "pstore.compress=none"
+   ;; Keep writing kernel messages to the pstore console during suspend and
+   ;; resume, where the UFS failures happen.  The text console is not drawn
+   ;; then (Sway owns the screen).
+   "no_console_suspend"
    ;; Room for 512 messages in /dev/log instead of 10, so that a system log
    ;; that stops reading for a while does not block every program logging to
    ;; it at once.  A socket takes the length when it is made, so it is set
@@ -433,7 +444,18 @@ file in place at activation."
 ;;; battery-backed clock).  The ten newest copies are kept, about
 ;;; 100-200 KiB each.  A power cut or a long power press loses the RAM,
 ;;; and with it the records ("ramoops: error in header" at boot).
-;;; State: build-tested only; not yet deployed (2026-12-04).
+;;;
+;;; The kernel drops a crash record whose first line ("====<time>-C") has a
+;;; flipped bit, without a word, when the records are read: on 2026-12-07
+;;; the panic's record was in RAM, its "====" read "===\xbd", and pstore
+;;; showed only the console.  So before mounting, the dump zones that hold
+;;; a record (size in their header above 0) are copied raw from /dev/mem to
+;;; <copy>/raw-dmesg-zone-<i>.gz: no ECC correction, but readable with
+;;; `zcat ... | tr -c '[:print:]\n' .` since panic records are not
+;;; compressed (pstore.compress=none).  Copies holding a crash record or a
+;;; raw zone are never rotated out.
+;;; State: deployed since generation 3xx; raw copy tested by hand on the
+;;; phone (2026-12-07), not yet after a crash.
 
 (define pro1x-pstore-copy
   (program-file
@@ -441,10 +463,62 @@ file in place at activation."
    (with-imported-modules '((guix build utils))
      #~(begin
          (use-modules (guix build utils) (ice-9 ftw) (ice-9 rdelim)
-                      (srfi srfi-1))
+                      (ice-9 binary-ports) (rnrs bytevectors)
+                      (system foreign) (srfi srfi-1))
          (define pstore "/sys/fs/pstore")
          (define logs "/var/log/pstore")
          (define keep 10)
+
+         (define (ramoops-parameter name)
+           (let ((file (string-append "/sys/module/ramoops/parameters/"
+                                      name)))
+             (and (file-exists? file)
+                  (string->number
+                   (call-with-input-file file read-line)))))
+
+         ;; The dump zones, which come first in the ramoops area, read
+         ;; through /dev/mem (mmap; read() refuses memory outside the
+         ;; kernel's map).  Aligned 8-byte reads: the mapping is uncached.
+         ;; Returns a list of (zone-number . bytevector) for the zones whose
+         ;; header (signature, start, size) says they hold a record.
+         (define (pending-dump-zones)
+           (let* ((base (ramoops-parameter "mem_address"))
+                  (total (ramoops-parameter "mem_size"))
+                  (record (ramoops-parameter "record_size"))
+                  (others (apply + (filter-map ramoops-parameter
+                                               '("console_size"
+                                                 "ftrace_size"
+                                                 "pmsg_size")))))
+             (if (not (and base total record (> record 0)))
+                 '()
+                 (let* ((count (quotient (- total others) record))
+                        (size (* count record))
+                        (mmap (pointer->procedure
+                               '* (dynamic-func "mmap" (dynamic-link))
+                               (list '* size_t int int int long)))
+                        (fd (open-fdes "/dev/mem"
+                                       (logior O_RDONLY O_SYNC)))
+                        ;; PROT_READ, MAP_SHARED.
+                        (area (mmap %null-pointer size 1 1 fd base)))
+                   (close-fdes fd)
+                   (if (= (pointer-address area) (- (expt 2 64) 1))
+                       '()
+                       (let ((src (pointer->bytevector area size)))
+                         (filter-map
+                          (lambda (i)
+                            (let ((offset (* i record)))
+                              (and (> (bytevector-u32-ref
+                                       src (+ offset 8) (endianness little))
+                                      0)
+                                   (let ((zone (make-bytevector record)))
+                                     (do ((j 0 (+ j 8)))
+                                         ((= j record))
+                                       (bytevector-u64-native-set!
+                                        zone j
+                                        (bytevector-u64-native-ref
+                                         src (+ offset j))))
+                                     (cons i zone)))))
+                          (iota count))))))))
 
          (define (mounted?)
            (call-with-input-file "/proc/mounts"
@@ -462,13 +536,24 @@ file in place at activation."
          (define (number-of name)
            (or (string->number (car (string-split name #\-))) 0))
 
+         ;; Read before the mount: the mount is what drops a record with a
+         ;; damaged first line.
+         (define raw-zones
+           (if (mounted?)
+               '()
+               (catch #t
+                 pending-dump-zones
+                 (lambda args
+                   (format #t "pro1x-pstore: raw copy failed: ~s~%" args)
+                   '()))))
+
          (unless (mounted?)
            (system* #$(file-append util-linux "/bin/mount") "-t" "pstore"
                     "-o" "nosuid,nodev,noexec" "pstore" pstore))
 
          (let ((records (entries pstore)))
-           (unless (null? records)
-             (let* ((newest (apply max
+           (unless (and (null? records) (null? raw-zones))
+             (let* ((newest (apply max 0
                                    (map (lambda (name)
                                           (stat:mtime
                                            (stat (string-append pstore "/"
@@ -498,11 +583,28 @@ file in place at activation."
                                           "-9" to))
                       (delete-file from))))
                 records)
-               (format #t "pro1x-pstore: ~a record(s) copied to ~a~%"
-                       (length records) target))))
+               (for-each
+                (lambda (zone)
+                  (let ((to (format #f "~a/raw-dmesg-zone-~a" target
+                                    (car zone))))
+                    (call-with-output-file to
+                      (lambda (port) (put-bytevector port (cdr zone)))
+                      #:binary #t)
+                    (chmod to #o400)
+                    (system* #$(file-append gzip "/bin/gzip") "-9" to)))
+                raw-zones)
+               (format #t "pro1x-pstore: ~a record(s), ~a raw zone(s) \
+copied to ~a~%"
+                       (length records) (length raw-zones) target))))
 
-         ;; Copies from ten boots with records; the oldest go.
-         (let ((copies (sort (entries logs)
+         ;; Copies from ten boots with only console records; the oldest go.
+         ;; Copies with a crash record or a raw zone stay.
+         (define (crash-copy? name)
+           (any (lambda (file)
+                  (or (string-prefix? "dmesg-" file)
+                      (string-prefix? "raw-" file)))
+                (entries (string-append logs "/" name))))
+         (let ((copies (sort (remove crash-copy? (entries logs))
                              (lambda (a b) (< (number-of a) (number-of b))))))
            (when (> (length copies) keep)
              (for-each (lambda (name)

@@ -848,8 +848,8 @@ force_mod_linear=1\n"))))
               (provision '(pro1x-console-font))
               (requirement '(virtual-terminal))
               (one-shot? #t)
-              (documentation "Console for tuigreet: 28x56 font on tty1,
-Dracula palette, no kernel messages over the greeter.")
+              (documentation "Console on tty1: 28x56 font, Dracula palette,
+kernel messages up to info (kept by pstore).")
               (start #~(lambda _
                          (system* #$(file-append kbd "/bin/setfont")
                                   "-C" "/dev/tty1" "-d"
@@ -867,10 +867,13 @@ Dracula palette, no kernel messages over the greeter.")
 42,85,250,250,147,121,233,248,114,110,255,255,172,146,255,255
 54,85,123,140,249,198,253,242,164,110,148,165,255,223,255,255
 "))
-                         ;; Late driver errors and warnings went over
-                         ;; tuigreet; they stay in dmesg.
+                         ;; Kernel messages up to info go to the consoles,
+                         ;; so the pstore console keeps them for a crash.
+                         ;; They do not show over the Sway greeter or a
+                         ;; session: the kernel skips a console in graphics
+                         ;; mode.
                          (system* #$(file-append util-linux "/bin/dmesg")
-                                  "-n" "1")
+                                  "-n" "7")
                          #t)))))
 
      ;; ── greetd + tuigreet session picker ─────────────────────────────────
