@@ -13,10 +13,17 @@
 # The figure is the one in docs/usage.md (Keymap), copied at build time to
 # share/pro1x-sway/keymap.txt, so the two cannot differ.  The held layer
 # comes from pro1x-keys-held, which runs only while the keymap view is open
-# and reads the Shift and F(x) keys' held state, never key events.
+# and reads the Shift, F(x) and Sym keys' held state, never key events.
+#
+# The hardware keyboard's layout comes from config.scm, through
+# /etc/pro1x/hardware-keyboard.conf: the view names it, its dead keys and
+# what ' then c types.  The figure is drawn for us and us intl; layer 4
+# (AltGr) is shown on us intl only, and other layouts get a note that the
+# figure does not match them.
 #
 # Test hooks: PRO1X_KEYMAP (the figure's file), PRO1X_SWAY_CONF (the Sway
-# config read for the bindings), PRO1X_KEYS_HELD_TEST (see pro1x-keys-held).
+# config read for the bindings), PRO1X_KEYS_HELD_TEST (see pro1x-keys-held),
+# PRO1X_HW_KEYBOARD (the layout file).
 #
 # State: tested in tmux at the window's sizes on the PC and on the phone.
 
@@ -35,16 +42,38 @@ share="$(dirname "$(readlink -f "$0")")/../share/pro1x-sway"
 keymap="${PRO1X_KEYMAP:-$share/keymap.txt}"
 swayconf="${PRO1X_SWAY_CONF:-/etc/sway/pro1x.d/desktop.conf}"
 tab=$(printf '\t')
+XKB_LAYOUT=us XKB_VARIANT=intl CEDILLA=no
+hw="${PRO1X_HW_KEYBOARD:-/etc/pro1x/hardware-keyboard.conf}"
+case "$hw" in /*) ;; *) hw="./$hw" ;; esac
+[ -r "$hw" ] && . "$hw"
+[ "$XKB_LAYOUT $XKB_VARIANT" = "us intl" ] && altgr=1 || altgr=
+
+# The layout's name and its dead keys, under the figure.
+layout_note() {
+    name="$XKB_LAYOUT${XKB_VARIANT:+ $XKB_VARIANT}"
+    case "$XKB_LAYOUT $XKB_VARIANT" in
+        "us intl")
+            [ "$CEDILLA" = yes ] && c="ç" || c="ć"
+            echo " Layout $name: dead \` ' ~ ^ \", ' then c: $c" ;;
+        "us ") echo " Layout $name: no dead keys" ;;
+        *) echo " Layout $name: drawn here as us intl" ;;
+    esac
+}
 
 # Layer N's block of the figure (its title, rule and rows), then the line
 # that says how to see the others.  A pane narrower than the figure gets
 # the keyboard's left half, then its right half, under each other, and the
 # title up to its colon.
 layer() {
-    LC_ALL=C.UTF-8 awk -v n="$1" -v w="${FZF_PREVIEW_COLUMNS:-80}" '
+    n=$1
+    [ "$n" = 4 ] && [ -z "$altgr" ] && n=3
+    LC_ALL=C.UTF-8 awk -v n="$n" -v w="${FZF_PREVIEW_COLUMNS:-80}" \
+        -v name="$XKB_LAYOUT${XKB_VARIANT:+-$XKB_VARIANT}" -v altgr="$altgr" \
+        -v note="$(layout_note)" '
         /^ Layer [0-9]/ { on = (substr($0, 8, 1) == n) }
         on && /^$/ { on = 0 }
-        on { l[++k] = $0; if (length($0) > wide) wide = length($0) }
+        on { if (k == 0) sub(/us-intl\)/, name ")")
+             l[++k] = $0; if (length($0) > wide) wide = length($0) }
         END {
             if (wide <= w) for (i = 1; i <= k; i++) print l[i]
             else {
@@ -57,7 +86,8 @@ layer() {
                 for (i = 3; i <= k; i++) print "  " substr(l[i], 38)
             }
             print ""
-            print " Press Shift for layer 2, Fn for layer 3"
+            print note
+            print " Hold Shift: layer 2, Fn: 3" (altgr ? ", Fn and Sym: 4" : "")
         }' "$keymap"
 }
 
@@ -71,23 +101,23 @@ sway_text() {
 
 hint() {
     case "$1" in
-        keymap) echo "What each key types, layer by layer.  Hold Shift or Fn to see their layers." ;;
+        keymap) echo "What each key types on $XKB_LAYOUT${XKB_VARIANT:+ $XKB_VARIANT}, layer by layer.  Hold Shift or Fn${altgr:+, or Fn and Sym,} to see their layers." ;;
         sway) echo "Sway's key bindings, as Super+Ctrl+h shows them, then your own.  Type to filter." ;;
     esac
 }
 
-# The figure's height, and a blank line under it: 10 lines, or 16 when it
+# The figure's height, and a blank line under it: 11 lines, or 17 when it
 # is cut in halves.
-size='[ "$FZF_COLUMNS" -lt 76 ] && n=16 || n=10
+size='[ "$FZF_COLUMNS" -lt 76 ] && n=17 || n=11
       echo "change-preview-window(up,$n,border-none,noinfo,nowrap)"'
 keymap_view() {
     # The held layer, while this view is open; stopped when it closes.
-    pro1x-keys-held "$sock" $$ "change-preview($0 layer {})" &
+    pro1x-keys-held "$sock" $$ "change-preview($0 layer {})" ${altgr:+altgr} &
     held=$!
     printf 'back\t← back\n' |
         fzf --listen="$sock" --delimiter="$tab" --with-nth=2 --no-input \
             --layout=reverse-list --no-info --margin=1,2 --color=16,gutter:-1 \
-            --preview="$0 layer 1" --preview-window='up,10,border-none,noinfo,nowrap' \
+            --preview="$0 layer 1" --preview-window='up,11,border-none,noinfo,nowrap' \
             --bind="start,resize:transform:$size" \
             --bind='enter,left,right,esc:abort' >/dev/null
     kill "$held" 2>/dev/null

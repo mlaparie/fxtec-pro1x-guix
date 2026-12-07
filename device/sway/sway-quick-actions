@@ -1119,6 +1119,12 @@ audio_choose() {
     cache_put audio "$(audio_now)"
 }
 
+hw_layout() {                   # the hardware keyboard's, from config.scm
+    XKB_LAYOUT=us XKB_VARIANT=intl
+    [ -r /etc/pro1x/hardware-keyboard.conf ] && . /etc/pro1x/hardware-keyboard.conf
+    echo "$XKB_LAYOUT${XKB_VARIANT:+ $XKB_VARIANT}"
+}
+
 layout_now() {                  # stevia's first layout
     gsettings get org.gnome.desktop.input-sources sources 2>/dev/null |
         sed -n "s/^[^']*'xkb', '\\([^']*\\)'.*/\\1/p"
@@ -1684,7 +1690,7 @@ lines() {
         "timezone    Timezone                   $(timezone_now)" \
         "charge      Charge limit               $(charge_limit)" \
         "energy      Power use                  $(pro1x-power --status 2>/dev/null)" \
-        "keys        Keymap and keybinds help   keyboard layers, Sway keys" \
+        "keys        Keymap and keybinds help   $(hw_layout) layers, Sway keys" \
         "power       Power menu                 lock, suspend, reboot, auto-sleep" \
         "edit        Edit this list             show, hide, reorder"
     rm -rf "$d"

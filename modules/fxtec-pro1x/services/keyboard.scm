@@ -21,6 +21,15 @@
 ;;;      config => (pro1x-keyboard-configuration
 ;;;                 (inherit config) (backlight-timeout 120))))
 ;;;
+;;; The hardware keyboard's layout (xkb-layout, xkb-variant, xkb-options)
+;;; goes to Sway (/etc/sway/config.d/pro1x-keyboard.conf), to Phosh (the
+;;; dconf default of org.gnome.desktop.input-sources, which phoc reads; a
+;;; user's own value, as quick actions' layout line writes, wins) and to
+;;; /etc/pro1x/hardware-keyboard.conf for quick actions' keymap help.  Not
+;;; to the text console: tuigreet's password would get dead keys.
+;;; cedilla? installs /etc/pro1x/XCompose (' then c types ç), which the
+;;; session start links as ~/.XCompose (%pro1x-xcompose-link).
+;;;
 ;;; State: slide in/out and the power key follow the LED (2026-10-28,
 ;;; generation 4); panel wake on slide-out not tested yet; the timeout is
 ;;; build-tested only (2026-10-30).
@@ -39,13 +48,20 @@
   #:export (pro1x-keyboard-configuration
             pro1x-keyboard-configuration?
             make-pro1x-keyboard-configuration
-            pro1x-keyboard-service-type))
+            pro1x-keyboard-service-type
+            %pro1x-xcompose-link))
 
 (define-record-type* <pro1x-keyboard-configuration>
   pro1x-keyboard-configuration make-pro1x-keyboard-configuration
   pro1x-keyboard-configuration?
+  ;; The hardware keyboard's XKB layout, variant and options, for Sway,
+  ;; Phosh and the keymap help in quick actions.
   (xkb-layout  pro1x-keyboard-xkb-layout  (default "us"))
   (xkb-variant pro1x-keyboard-xkb-variant (default "intl"))
+  (xkb-options pro1x-keyboard-xkb-options (default "compose:caps"))
+  ;; ' then c types ç instead of ć (dead keys of us intl and the like,
+  ;; and Compose ' c), through the compose file /etc/pro1x/XCompose.
+  (cedilla?    pro1x-keyboard-cedilla?    (default #f))
   ;; Seconds without a key press before the keyboard light goes off; #f:
   ;; never (the light then follows only the slider and the panel).
   (backlight-timeout pro1x-keyboard-backlight-timeout (default 60)))
@@ -54,13 +70,35 @@
 (define (pro1x-keyboard-etc config)
   (let* ((layout  (pro1x-keyboard-xkb-layout  config))
          (variant (pro1x-keyboard-xkb-variant config))
+         (options (pro1x-keyboard-xkb-options config))
+         (cedilla? (pro1x-keyboard-cedilla? config))
          ;; dconf xkb source: "us+intl" when variant present, else just "us"
          (xkb-source (if (string-null? variant)
                          layout
                          (string-append layout "+" variant))))
-    (list
+    (cons*
      `("keyd/default.conf"
        ,(local-file (repository-file "device/input/keyd.conf") "keyd.conf"))
+     ;; The hardware keyboard's layout in Sway (Sxmo too), the same for
+     ;; every keyboard but the stream's (pro1x.conf).
+     `("sway/config.d/pro1x-keyboard.conf"
+       ,(plain-file "pro1x-keyboard.conf"
+                    (string-append
+                     "# From config.scm (pro1x-keyboard-configuration).\n"
+                     "input type:keyboard {\n"
+                     "    xkb_layout " layout "\n"
+                     "    xkb_variant \"" variant "\"\n"
+                     "    xkb_options \"" options "\"\n"
+                     "}\n")))
+     ;; The same for scripts: quick actions' keymap help reads it.
+     `("pro1x/hardware-keyboard.conf"
+       ,(plain-file "hardware-keyboard.conf"
+                    (string-append
+                     "# From config.scm (pro1x-keyboard-configuration).\n"
+                     "XKB_LAYOUT='" layout "'\n"
+                     "XKB_VARIANT='" variant "'\n"
+                     "XKB_OPTIONS='" options "'\n"
+                     "CEDILLA=" (if cedilla? "yes" "no") "\n")))
      ;; dconf system-db that persists the XKB layout across reboots.
      `("dconf/profile/user"
        ,(plain-file "dconf-profile-user"
@@ -73,7 +111,41 @@
          (plain-file "00-keyboard"
                      (string-append
                       "[org/gnome/desktop/input-sources]\n"
-                      "sources=[('xkb', '" xkb-source "')]\n")))))))
+                      "sources=[('xkb', '" xkb-source "')]\n"
+                      "xkb-options=@as ["
+                      (string-join (map (lambda (o) (string-append "'" o "'"))
+                                        (string-tokenize
+                                         options (char-set-complement
+                                                  (char-set #\,))))
+                                   ", ")
+                      "]\n"))))
+     ;; Only with cedilla?: the session links ~/.XCompose to it
+     ;; (%pro1x-xcompose-link).
+     (if cedilla?
+         `(("pro1x/XCompose"
+            ,(local-file (repository-file "device/input/XCompose-cedilla")
+                         "XCompose")))
+         '()))))
+
+;;; For the session start programs: link ~/.XCompose to the port's compose
+;;; file while cedilla? is on, and remove that link once it is off.  GTK 3
+;;; and 4 read only ~/.XCompose, not XCOMPOSEFILE; libxkbcommon (foot, Qt)
+;;; reads both.  A ~/.XCompose or ~/.config/XCompose of the user's own is
+;;; left alone (it can include /etc/pro1x/XCompose).
+(define %pro1x-xcompose-link
+  #~(let* ((target "/etc/pro1x/XCompose")
+           (home (or (getenv "HOME") ""))
+           (link (string-append home "/.XCompose"))
+           (ours? (equal? (false-if-exception (readlink link)) target)))
+      (cond ((and (file-exists? target)
+                  (not (false-if-exception (lstat link)))
+                  (not (file-exists?
+                        (string-append (or (getenv "XDG_CONFIG_HOME")
+                                           (string-append home "/.config"))
+                                       "/XCompose"))))
+             (false-if-exception (symlink target link)))
+            ((and ours? (not (file-exists? target)))
+             (false-if-exception (delete-file link))))))
 
 ;;; Compile the dconf keyfile KEYFILE into a GVariant database, like
 ;;; dconf-profile->db in (gnu services xorg).

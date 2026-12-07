@@ -49,7 +49,8 @@ The starting `config.scm` lists these, commented with their defaults.
 | field | default | |
 |---|---|---|
 | keyboard `backlight-timeout` | `60` | seconds without a key before the keyboard light goes off; `#f` never |
-| keyboard `xkb-layout`, `xkb-variant` | `"us"`, `"intl"` | session keyboard layout |
+| keyboard `xkb-layout`, `xkb-variant`, `xkb-options` | `"us"`, `"intl"`, `"compose:caps"` | the hardware keyboard's XKB layout, in Sway (`/etc/sway/config.d/pro1x-keyboard.conf`) and Phosh (the default of `org.gnome.desktop.input-sources`); quick actions' Keymap names it, and its figure is drawn for `us` and `us intl`.  Takes effect at the next login.  Quick actions' "On-screen keyboard layout" changes only the on-screen keyboard in Sway; in Phosh, phoc reads the same setting, so it changes the hardware keyboard too, until changed back |
+| keyboard `cedilla?` | `#f` | `'` then `c` types `ç` instead of `ć` (the dead `'` of `us intl` and similar layouts, and Compose `'` `c`); Compose `´` `c` still gives `ć`.  The session links `~/.XCompose` to `/etc/pro1x/XCompose` at login, unless you have your own `~/.XCompose` or `~/.config/XCompose` (it can `include "/etc/pro1x/XCompose"`); GTK, Qt, foot and other apps follow at the next login |
 | hardware `dim-after` | `150` | idle seconds before the panel dims; `#f` never |
 | hardware `dim-level` | `20` | dim level, % of maximum |
 | hardware `blank-after` | `180` | idle seconds before the panel turns off |

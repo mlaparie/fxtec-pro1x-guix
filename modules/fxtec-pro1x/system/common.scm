@@ -261,8 +261,14 @@ symbol exported by MODULE, a list of symbols, returns."
   ;;    (pro1x-keyboard-service-type
   ;;     config => (pro1x-keyboard-configuration
   ;;                (inherit config)
-  ;;                (xkb-layout \"us\")            ; session keyboard layout
+  ;;                The hardware keyboard's layout in Sway and Phosh; quick actions'
+  ;;                Keymap shows it.  The figure there is drawn for us and us intl.
+  ;;                (xkb-layout \"us\")
   ;;                (xkb-variant \"intl\")
+  ;;                (xkb-options \"compose:caps\")
+  ;;                ' then c types ç instead of ć (the dead ' of us intl, and Compose ' c).
+  ;;                Takes effect at the next login.
+  ;;                (cedilla? #f)
   ;;                (backlight-timeout 60)))     ; seconds, #f: never
   ;;    (pro1x-usb-network-service-type
   ;;     config => (pro1x-usb-network-configuration

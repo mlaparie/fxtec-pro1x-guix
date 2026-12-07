@@ -23,8 +23,11 @@ session; F12 for shutdown and reboot):
 
 ### Keymap
 
-Layout: US international (`us` + `intl`).  The keys that differ from a PC
-keyboard are remapped by keyd (`device/input/keyd.conf`), after the Pro1
+Layout: US international (`us` + `intl`) by default; `xkb-layout` and
+`xkb-variant` in config.scm change it (see configure.md), and quick
+actions' Keymap view names the one in use.  The figure is drawn for `us`
+and `us intl` (layer 4 exists on `us intl` only).  The keys that differ
+from a PC keyboard are remapped by keyd (`device/input/keyd.conf`), after the Pro1
 keymap from droidian-devices/linux-android-fxtec-pro1 PR #2:
 
 <!-- keymap begin: quick actions show these layers (pro1x-keys); keep their titles and columns -->
@@ -52,6 +55,14 @@ keymap from droidian-devices/linux-android-fxtec-pro1 PR #2:
     ·    ·    ·    ·    ·    ·    ·    ·    ·    ;    play mute menu
   ·    ·    ·    ·    ·    ·    bt   ·    ·    vol- vol+ |    pgup ·
   ·    ·    fx   ·    agr  kbl ──────────────  ·    ·    home pgdn end
+
+ Layer 4, AltGr: hold fx and Sym, us intl (– = as in the Fn layer)
+ ─────────────────────────────────────────────────────────────────────
+       –    –    –    –    –    –    –    –    –    –    –    –    –
+       ä    –    é    ®    þ    ü    ú    í    ó    ¬    –    –    –
+         á    ß    ð    ë              ï    œ    ¶    –    –    –
+       `    æ    ·    ©         –    ñ    µ    –    –    ¦    –
+            fx        agr  –   ──────────────            –    –    –
 ```
 <!-- keymap end -->
 
@@ -65,6 +76,10 @@ keymap from droidian-devices/linux-android-fxtec-pro1 PR #2:
   ; \ |  on fx+l, fx+p, fx+/ as on the yellow keycaps
   `     sends 102nd, remapped to ` (Shift: ~)
   ` ' ~ ^ "   dead keys on us-intl: ' then e types é, ' then space '
+        (' then c types ć, or ç with cedilla? #t in config.scm)
+  agr   layer 4: keys the Fn layer takes keep their Fn action there,
+        so ç is ' then c (cedilla?) or Compose , c; with Shift too:
+        capitals (Ä É Ñ …), ™ § ° ¢ ±; blank: as in the base layer
   wlan, bt   rfkill keys for Wi-Fi and Bluetooth
   fx+alt+p   screenshot (with Ctrl: a region)
   bri-, bri+, vol-, vol+, play, mute   screen brightness, volume, media

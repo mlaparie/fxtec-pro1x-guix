@@ -244,6 +244,8 @@
   (program-file "start-phosh-pro1x"
     #~(begin
         (setenv "WLR_BACKENDS" "drm,libinput")
+        ;; ~/.XCompose for cedilla? (pro1x-keyboard-configuration).
+        #$%pro1x-xcompose-link
         (setenv "MOZ_ENABLE_WAYLAND" "1")
         ;; Upstream's session file has DesktopNames=Phosh;GNOME; which
         ;; greetd does not turn into XDG_CURRENT_DESKTOP.  Without it GNOME
@@ -302,6 +304,8 @@
   (program-file "start-sxmo"
     #~(begin
         (setenv "WLR_BACKENDS" "drm,libinput")
+        ;; ~/.XCompose for cedilla? (pro1x-keyboard-configuration).
+        #$%pro1x-xcompose-link
         (let ((d (getenv "XDG_DATA_DIRS")))
           (setenv "XDG_DATA_DIRS"
                   (string-append "/run/current-system/profile/share"
@@ -492,6 +496,8 @@ screen-keyboard-enabled=true
     #~(begin
         (setenv "PRO1X_SWAY" #$flavour)
         (setenv "WLR_BACKENDS" "drm,libinput")
+        ;; ~/.XCompose for cedilla? (pro1x-keyboard-configuration).
+        #$%pro1x-xcompose-link
         (setenv "MOZ_ENABLE_WAYLAND" "1")
         ;; XWayland sets DISPLAY.  These toolkits could then pick X11, so
         ;; they try Wayland first and keep X11 for apps without it.
