@@ -148,14 +148,17 @@ if [ ! -x \"$root/steamrtarm64/steam\" ]; then
     cp -r --no-preserve=mode ~a/. \"$root\"/
     chmod +x \"$root\"/*.sh \"$root\"/steamrtarm64/*
 fi
-# Valve's ARM64 binaries use Armv8.1 atomics inline.
+# Valve's ARM64 binaries use Armv8.1 atomics inline.  The library is
+# preloaded by its store path, which pressure-vessel's containers (Steam
+# Linux Runtime, Proton) get at the same path.
 if ! grep -qw atomics /proc/cpuinfo; then
     export LSE_EMU=1 LSE_EMU_PATCH=1
-    export LD_PRELOAD=\"/lib64/liblse_emu.so${LD_PRELOAD:+:$LD_PRELOAD}\"
+    export LD_PRELOAD=\"~a/lib/liblse_emu.so${LD_PRELOAD:+:$LD_PRELOAD}\"
+    export PRESSURE_VESSEL_FILESYSTEMS_RO=\"~a${PRESSURE_VESSEL_FILESYSTEMS_RO:+:$PRESSURE_VESSEL_FILESYSTEMS_RO}\"
 fi
 export LD_LIBRARY_PATH=\"$root/steamrtarm64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"
 cd \"$root\" && exec ./steamrtarm64/steam \"$@\"
-" seed)))
+" seed #$lse-emu #$lse-emu)))
             (chmod (string-append bin "/steam-arm64") #o755)))))
     (supported-systems '("aarch64-linux"))
     (home-page "https://store.steampowered.com")
@@ -184,7 +187,6 @@ a script that installs them in the user's Steam directory and starts it.")
     ("libxrandr" ,libxrandr)
     ("libxrender" ,libxrender)
     ("libxtst" ,libxtst)
-    ("lse-emu" ,lse-emu)
     ("nss" ,nss)
     ("openal" ,openal)
     ("pipewire" ,pipewire)
@@ -268,9 +270,7 @@ cd \"$root\" && exec ./steamrtarm64/steam \"$@\"
 
 (define steam-arm64-plain-union
   (fhs-union (append (@@ (nongnu packages game-client) steam-client-libs)
-                     (filter (lambda (input)
-                               (not (string=? (car input) "lse-emu")))
-                             steam-arm64-extra-libs)
+                     steam-arm64-extra-libs
                      fhs-min-libs)
              #:name "fhs-union-arm64-plain"
              #:system "aarch64-linux"))
