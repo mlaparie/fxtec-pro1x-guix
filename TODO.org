@@ -39,6 +39,10 @@ Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, se
 [[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user; cancelled 2026-12-04, encryption mandatory).
 
 * State on the phone
+- 2026-12-08 00:00: generation 378 (=main= 52bc25a, over Tailscale), userspace only: Wi-Fi
+  picker makes new profiles without autoconnect, C-a reloads from the cache only, returns to
+  the list after connecting ("Connected to …" 1.5 s, cursor on the network in use).  Tested
+  headless with PRO1X_WIFI_DRYRUN; the autoconnect-off step on a real new profile is untested.
 - 2026-12-07 17:46: generation 377 (=main= bae1ba6, over Tailscale), same kernel: crash logs
   (panic=10, pstore.compress=none, no_console_suspend, console level 7, raw copy of pending
   dump zones, crash copies never rotated).  Console level, kernel.panic and console_suspend
