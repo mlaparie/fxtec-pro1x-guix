@@ -115,6 +115,28 @@ does nothing on CPUs that have LSE and unless @env{LSE_EMU} is set.")
     (file-name "bins_linuxarm64_linuxarm64.zip")
     (sha256 (base32 "045f7ymvgs887r31win4xlx26mik3w9cdh9dja8wypknqiyk81w4"))))
 
+;; Valve's zips store the symbolic links under steamrtarm64/libs (libcurl.so
+;; and friends) and two directories as entries named with backslashes, which
+;; unzip creates as "steamrtarm64\libs\libcurl.so" beside the real tree.
+;; Put the links where they belong; the client's crash reporter loads
+;; libcurl.so from there.  Used in the seed directory by the builders below.
+(define fix-backslash-entries
+  #~(for-each (lambda (name)
+                (let ((proper (string-map (lambda (c) (if (char=? c #\\) #\/ c))
+                                          name)))
+                  (if (eq? 'symlink (stat:type (lstat name)))
+                      (let ((target (readlink name)))
+                        (mkdir-p (dirname proper))
+                        (when (file-exists? proper) (delete-file proper))
+                        (symlink target proper)
+                        (delete-file name))
+                      (begin
+                        (mkdir-p proper)
+                        (delete-file-recursively name)))))
+              (filter (lambda (name) (string-index name #\\))
+                      (scandir "." (lambda (name)
+                                     (not (member name '("." ".."))))))))
+
 (define-public steam-arm64-client
   (package
     (name "steam-arm64-client")
@@ -127,14 +149,15 @@ does nothing on CPUs that have LSE and unless @env{LSE_EMU} is set.")
       #:modules '((guix build utils))
       #:builder
       #~(begin
-          (use-modules (guix build utils))
+          (use-modules (guix build utils) (ice-9 ftw))
           (let ((seed (string-append #$output "/share/steam-arm64/seed"))
                 (bin (string-append #$output "/bin")))
             (mkdir-p seed)
             (with-directory-excursion seed
               (for-each (lambda (zip)
                           (invoke #$(file-append unzip "/bin/unzip") "-qo" zip))
-                        (list #$steam-arm64-bootstrap #$steam-arm64-bins)))
+                        (list #$steam-arm64-bootstrap #$steam-arm64-bins))
+              #$fix-backslash-entries)
             (mkdir-p bin)
             ;; Runs inside the container: /bin/sh and /lib64 are the
             ;; container's.  The Steam directory is copied from the seed on
@@ -148,15 +171,20 @@ if [ ! -x \"$root/steamrtarm64/steam\" ]; then
     cp -r --no-preserve=mode ~a/. \"$root\"/
     chmod +x \"$root\"/*.sh \"$root\"/steamrtarm64/*
 fi
+# steam.sh makes these links; the client refuses to start without
+# ~/.steam/steam (\"Steam data link does not exist\").
+mkdir -p \"$HOME/.steam\"
+ln -sfn \"$root\" \"$HOME/.steam/steam\"
+ln -sfn \"$root\" \"$HOME/.steam/root\"
 # Valve's ARM64 binaries use Armv8.1 atomics inline.  The library is
 # preloaded by its store path, which pressure-vessel's containers (Steam
 # Linux Runtime, Proton) get at the same path.
 if ! grep -qw atomics /proc/cpuinfo; then
-    export LSE_EMU=1 LSE_EMU_PATCH=1
+    export LSE_EMU=1 LSE_EMU_PATCH=\"${LSE_EMU_PATCH:-1}\"
     export LD_PRELOAD=\"~a/lib/liblse_emu.so${LD_PRELOAD:+:$LD_PRELOAD}\"
     export PRESSURE_VESSEL_FILESYSTEMS_RO=\"~a${PRESSURE_VESSEL_FILESYSTEMS_RO:+:$PRESSURE_VESSEL_FILESYSTEMS_RO}\"
 fi
-export LD_LIBRARY_PATH=\"$root/steamrtarm64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"
+export LD_LIBRARY_PATH=\"$root/steamrtarm64:$root/steamrtarm64/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"
 cd \"$root\" && exec ./steamrtarm64/steam \"$@\"
 " seed #$lse-emu #$lse-emu)))
             (chmod (string-append bin "/steam-arm64") #o755)))))
@@ -217,6 +245,9 @@ a script that installs them in the user's Steam directory and starts it.")
    ;; the same AArch64 union.
    (union64 steam-arm64-union)
    (union32 steam-arm64-union)
+   ;; LSE_EMU_STATS, LSE_EMU_LOG, LSE_EMU_SKIP and LSE_EMU_PATCH=0 reach
+   ;; lse-emu from the caller's environment.
+   (preserved-env '("^LSE_EMU"))
    ;; Its own home: ~/.steam and ~/.local/share/Steam of the x86 Steam
    ;; stay untouched.
    (sandbox-home ".local/share/guix-sandbox-home-arm64")
@@ -244,14 +275,15 @@ a script that installs them in the user's Steam directory and starts it.")
       #:modules '((guix build utils))
       #:builder
       #~(begin
-          (use-modules (guix build utils))
+          (use-modules (guix build utils) (ice-9 ftw))
           (let ((seed (string-append #$output "/share/steam-arm64/seed"))
                 (bin (string-append #$output "/bin")))
             (mkdir-p seed)
             (with-directory-excursion seed
               (for-each (lambda (zip)
                           (invoke #$(file-append unzip "/bin/unzip") "-qo" zip))
-                        (list #$steam-arm64-bootstrap #$steam-arm64-bins)))
+                        (list #$steam-arm64-bootstrap #$steam-arm64-bins))
+              #$fix-backslash-entries)
             (mkdir-p bin)
             (call-with-output-file (string-append bin "/steam-arm64-plain")
               (lambda (port)
@@ -262,7 +294,12 @@ if [ ! -x \"$root/steamrtarm64/steam\" ]; then
     cp -r --no-preserve=mode ~a/. \"$root\"/
     chmod +x \"$root\"/*.sh \"$root\"/steamrtarm64/*
 fi
-export LD_LIBRARY_PATH=\"$root/steamrtarm64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"
+# steam.sh makes these links; the client refuses to start without
+# ~/.steam/steam (\"Steam data link does not exist\").
+mkdir -p \"$HOME/.steam\"
+ln -sfn \"$root\" \"$HOME/.steam/steam\"
+ln -sfn \"$root\" \"$HOME/.steam/root\"
+export LD_LIBRARY_PATH=\"$root/steamrtarm64:$root/steamrtarm64/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"
 cd \"$root\" && exec ./steamrtarm64/steam \"$@\"
 " seed)))
             (chmod (string-append bin "/steam-arm64-plain") #o755)))))
