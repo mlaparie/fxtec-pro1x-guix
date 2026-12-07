@@ -950,6 +950,22 @@ steam+0xea900 (exception-trace, objdump).  No launch option can help.  Reported 
 steam-for-linux #13288: builds since 1776387948 (April 2026) need LSE; older ones ran on
 Cortex-A57/A72 (Switch, Jetson Nano, Pi 4).  So the Pro¹ (SD835) report likely runs an old build
 with updates inhibited, or LSE-Emu (not verified).  The only way left here is step 1 (LSE-Emu).
+LSE-Emu test (2026-12-07): fossilize_replay --help exits 132 plain, 0 with liblse_emu.so
+preloaded (2 traps, both patched).  steam-arm64-client (99c435e, 9ac7a2e: store-path preload,
+PRESSURE_VESSEL_FILESYSTEMS_RO, ~/.steam links, libs links) in the plain union (Guix's Mesa),
+built on the phone, temp profile ~/.cache/steam-arm64-profile: steamrtarm64/steam gets past
+start-up (26-32 traps, all patched) and runs its updater (xwin window); the train's network
+broke the download ("Steam needs to be online to update").  Login window not reached.
+INCIDENT: two of the three runs (11:46 and 11:51) ended with the Sway session gone at the
+client's fatal-error exit (11:50:44/45 and 11:52:10/11: client log "X connection to :0
+broken", foot "Broken pipe", seatd client disconnected).  The 11:36 run (no window, early
+assertion) did not.  The client ran in nonguix's container with its own session (setsid, env
+copied from swaybar, no LD_PRELOAD outside the container).  Sway's log of those sessions was
+overwritten by the next login; cause unknown.  No more GUI runs until understood.
+Left: cause of the Sway exits (keep sway's log of the next try, or run in a nested sway);
+the client's download on a stable network; mesa-freedreno for AArch64 (not started);
+liblse_emu needs dlsym@GLIBC_2.34 (everything else GLIBC_2.17), so it will not load in
+sniper's glibc 2.31 inside pressure-vessel.
 ** Sway session
 *** NEXT [#A] Awake draw with the panel off (240 mA, 2026-12-05): what holds the SoC up
 Author: "I would love to decrease our draw when not suspended too."  Baseline from the
