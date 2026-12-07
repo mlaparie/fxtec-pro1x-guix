@@ -129,6 +129,14 @@
         "confidence": "confirmed (Waydroid 1.6.3 source: upgrader.py, lxc.py set_lxc_config/make_base_props, images.py make_prop; af_unix unix_create1; boot order in /var/log/messages; bind test); inferred (that it prevents the wedge, until the author's test)",
         "date": "2026-12-06",
         "source": "2318eea; waydroid 1.6.3 tools/; phone /var/log/messages, /var/lib/waydroid-profiles"
+      },
+      {
+        "title": "pro1x-pstore: two ways the port itself lost crash logs (console level 1, rotation by count)",
+        "general": "A pstore console record holds only what passes the console log level; a service that runs 'dmesg -n 1' to keep a text greeter clean leaves it with nothing but a panic's own lines. And rotating copies by count throws away the one copy that matters, because every boot with a console record makes a copy.",
+        "instance": "pro1x-console-font (mobile.scm) ran 'dmesg -n 1' since the tuigreet days; /proc/sys/kernel/printk read '1 4 1 7'. The greeter is Sway now, and vt_console_print skips a VT not in KD_TEXT, so level 7 shows nothing over it. pro1x-pstore kept the ten newest copies: by 2026-12-07 copy 0012 had pushed out 0002, the 2026-12-05 dmesg record of the first UFS resume failure. Fixed in bae1ba6: level 7, and copies with a dmesg- or raw- file are never rotated.",
+        "confidence": "confirmed",
+        "date": "2026-12-07",
+        "source": "phone /proc/sys/kernel/printk, /var/log/pstore listing; modules/fxtec-pro1x/system/mobile.scm, common.scm; drivers/tty/vt/vt.c vt_console_print (v7.3)"
       }
     ],
     "packaging": [

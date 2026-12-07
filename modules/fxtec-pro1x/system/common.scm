@@ -454,7 +454,7 @@ file in place at activation."
 ;;; `zcat ... | tr -c '[:print:]\n' .` since panic records are not
 ;;; compressed (pstore.compress=none).  Copies holding a crash record or a
 ;;; raw zone are never rotated out.
-;;; State: deployed since generation 3xx; raw copy tested by hand on the
+;;; State: deployed in generation 377; raw copy tested by hand on the
 ;;; phone (2026-12-07), not yet after a crash.
 
 (define pro1x-pstore-copy

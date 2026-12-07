@@ -39,6 +39,10 @@ Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, se
 [[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user; cancelled 2026-12-04, encryption mandatory).
 
 * State on the phone
+- 2026-12-07 17:46: generation 377 (=main= bae1ba6, over Tailscale), same kernel: crash logs
+  (panic=10, pstore.compress=none, no_console_suspend, console level 7, raw copy of pending
+  dump zones, crash copies never rotated).  Console level, kernel.panic and console_suspend
+  also set live; the cmdline (and compress=none) only after the next reboot.
 - 2026-12-07: generation 376 (=main= 1a0f555, over Tailscale), userspace only: hardware
   keyboard layout from config.scm (Sway file, Phosh dconf default), =cedilla?= on in the
   author's config.scm (backup =config.scm.bak-20261207-cedilla=), keymap view names the
@@ -1088,6 +1092,24 @@ in a frame) and never checked that a tap was short, so a grip while the phone mo
 Fixed in the commit after this note: decided at the release, one finger, at most 250 ms and
 60 units.  Built on the PC; waits for a deploy and the author's handling.
 *** WAIT [#A] Lock and suspend: once frozen on wake (author, 2026-11-20)
+2026-12-07 ~16:37 (15:37 UTC, uptime 5 h): the same panic ("Attempted to kill init" after
+resume), with gen 376's kernel (qmp-ufs-pcs-wait).  Copy 0012 had only the panic on the
+console: the dmesg record was in RAM (read raw from /dev/mem), but the long press had flipped
+about one byte in sixteen, its first line read "===\xbd" and ramoops dropped it unread; the
+compressed rest did not inflate.  The console had nothing else because pro1x-console-font set
+the console level to 1.  And the rotation (ten copies) had deleted 0002, the 2026-12-05 dump.
+So whether the 1 s PCS wait ran, and what it logged, is unknown.  Fixed in bae1ba6, gen 377
+(rag-notes kernel 'ramoops in DDR loses...', shepherd_services 'pro1x-pstore: two ways...').
+Test for the author (after one reboot, so the cmdline applies; the agent checks it):
+1. Suspend as usual, about 20 times each at >80 %, ~50 % and <25 % battery; some short (1 min),
+   some long (30 min and more), a few aborted (a key during entry).
+2. If the phone hangs on wake: *wait 30 s before a long press*.  A panic now reboots by itself
+   after 10 s, and the RAM keeps the log much better than across a long press.  Only if it is
+   still frozen after 30 s (a hang without panic), long press.
+3. After it is back: unlock, note the time, battery level, how long it slept, and whether it
+   rebooted by itself; then tell the agent.  The logs are in =sudo ls /var/log/pstore/=, newest
+   copy: =dmesg-ramoops-*.gz= (zcat), =console-ramoops-0.gz= (whole kernel log up to info),
+   =raw-dmesg-zone-*.gz= when the kernel dropped a record (=zcat F | tr -c '[:print:]\n' .=).
 2026-12-05, caught by pstore (=/var/log/pstore/0002-20261205-091234/=, 08:28, battery 20 %,
 uptime 38 h): UFS failed to come back on resume.  UFS is powered down in suspend (moWerk's
 0056, spm_lvl 5, needed for RPM vmin), so each resume starts its PHY again; this time the

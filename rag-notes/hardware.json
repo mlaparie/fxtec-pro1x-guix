@@ -211,6 +211,14 @@
     "confidence": "confirmed (source read)",
     "date": "2026-12-06",
     "source": "linux 7.3 net/unix/af_unix.c"
+   },
+   {
+    "title": "ramoops in DDR loses about one byte in sixteen across a hang and long press: a crash record survives only uncompressed, and its first line decides whether it is read at all",
+    "general": "A ramoops area keeps its content across a reset only as well as the DRAM stays refreshed. After a panic that hangs until a long power press, ECC (RS, 16 parity bytes per 128) could no longer correct most blocks. Two kernel behaviours then lose the whole record: a compressed (deflate) dump no longer inflates, and ramoops_pstore_read drops and zaps any dmesg record whose first line does not parse as '====<sec>.<usec>-<C|D>', with no message, when pstore is mounted. Remedies without a kernel rebuild: panic=N so the phone resets itself quickly, pstore.compress=none so bit flips spoil characters only, and a raw copy of the dump zones (mmap of /dev/mem; read() fails with EFAULT on no-map memory) before mounting pstore. ramoops module parameters do not override a device-tree ramoops node: sizes and ECC change only with the DTB.",
+    "instance": "Pro¹x, linux 7.3, generation 376, panic 2026-12-07 15:37 UTC ('Attempted to kill init', uptime 17834 s), kernel.panic=0, reset by the author's long press. Dump zone 0 at 0x88000000 began '===\\xbd1796657822.377142-C' (0x3d -> 0xbd), so the next boot's pstore showed only console-ramoops; my RS decode (reedsolo, fcr 0, generator 2, poly 0x11d, matching the header parity) fixed 36 of 910 blocks, and inflate failed at once. Console records of ordinary reboots had 0-38 corrected bytes and 0-4 unrecoverable blocks; the panic's console record 13 and 7 (of ~18). DT: 2 MiB, console 1 MiB, record 128 KiB (8 zones), pmsg 0, ftrace 0, ecc 16; /sys/module/ramoops/parameters mirror the DT. pstore kmsg_bytes 10240, compress deflate, max_reason 2.",
+    "confidence": "confirmed (the damaged header and the decode, from a raw read of the area on the phone; the drop path, read in fs/pstore/ram.c v7.3); inferred (that an automatic panic reboot decays less: ordinary reboots suggest so)",
+    "date": "2026-12-07",
+    "source": "phone /dev/mem 0x88000000-0x881fffff read by Guile mmap, 2026-12-07 17:38; /var/log/pstore/0003-0012; fs/pstore/ram.c ramoops_pstore_read, ram_core.c persistent_ram_post_init, platform.c pstore_dump (v7.3); commit bae1ba6"
    }
   ],
   "modem": [
