@@ -206,13 +206,10 @@ env_tmp="$dir/.menu.env.tmp"
     first=$(entry "$src" 1 | head -n 1 | sed 's/^[[:space:]]*LABEL[[:space:]]*//')
     title=$(current_label "$first" | tr -d =)
     if [ -n "$first" ]; then
-        if [ -n "$root" ] && [ -n "$resume" ]; then
-            how=", resume from hibernation"
-        else
-            how=
-        fi
-        echo "bootmenu_0=$title$how=sysboot scsi 0#userdata any \${scriptaddr} /boot/extlinux/extlinux.conf; pause"
-        echo "bootmenu_1=$title, no resume=sysboot scsi 0#userdata any \${scriptaddr} /boot/extlinux/noresume.conf; pause"
+        # The normal boot first: it resumes a hibernation image only if
+        # there is one.  The second skips such an image.
+        echo "bootmenu_0=$title=sysboot scsi 0#userdata any \${scriptaddr} /boot/extlinux/extlinux.conf; pause"
+        echo "bootmenu_1=$title, ignore hibernation=sysboot scsi 0#userdata any \${scriptaddr} /boot/extlinux/noresume.conf; pause"
     fi
 } > "$env_tmp"
 
