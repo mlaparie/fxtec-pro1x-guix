@@ -11,13 +11,24 @@
 # by itself: "+" when it does; empty otherwise or without a saved profile.
 # The profile shown and toggled is the one for wlan0: bound to wlan0 or to
 # no interface, the active one first.
-# Ctrl+A flips its autoconnect and redraws the list from the scan already made.
+# Ctrl+A flips its autoconnect and swaps in the list from the scan and the
+# profiles already read, cursor kept: no rescan.
 # Picking a network activates that profile; only a network without one gets
-# a new profile (nmcli device wifi connect SSID).
+# a new profile (nmcli device wifi connect SSID), and the picker turns its
+# autoconnect off, which NetworkManager would set on: only the networks
+# marked with Ctrl+A connect by themselves (author, 2026-12-07).  Profiles
+# made before keep their setting.
+# After a connection the list comes back, "Connected to …" shown while it is
+# read again, the cursor on the network in use; after a failure too, once
+# the error was shown.  Left or Esc leaves.
+#
+# PRO1X_WIFI_DRYRUN=ok or fail replaces the connection by a fake success
+# or failure, to test the screens without touching the network.
 
 rt="${XDG_RUNTIME_DIR:-/tmp}"
 list="$rt/pro1x-wifi.list"      # the scan, as nmcli shows it
 ssids="$rt/pro1x-wifi.ssids"    # BSSID <tab> SSID, from the same scan
+pcache="$rt/pro1x-wifi.profiles" # profiles(), read with the scan
 
 # Saved Wi-Fi profiles: UUID, autoconnect, interface, SSID, active (1 or 0),
 # tab-separated.  nmcli -t escapes ':' and '\' in values.
@@ -49,11 +60,11 @@ profiles() {
 
 # The wlan0 profile of SSID: "UUID <tab> autoconnect", or nothing.
 profile_of() {
-    profiles | awk -F'\t' -v s="$1" '
+    awk -F'\t' -v s="$1" '
         $4 == s && ($3 == "" || $3 == "wlan0") {
             p = $5 * 4 + ($3 == "wlan0") * 2
             if (!n++ || p > best) { best = p; r = $1 "\t" $2 } }
-        END { if (r != "") print r }'
+        END { if (r != "") print r }' "$pcache"
 }
 
 ssid_of() {                     # ssid_of BSSID: from the cached scan
@@ -86,16 +97,23 @@ lines() {
                 out = out substr(rest, 1, c + 1); rest = substr(rest, c + 2)
             }
             print (n == 4 ? out substr(rest, c) : $0)
-        }' <(profiles) "$ssids" "$list"
+        }' "$pcache" "$ssids" "$list"
 }
 
+# --toggle BSSID: flip its profile's autoconnect, then print the list for
+# fzf's reload-sync.  The cached profiles get the new value: no nmcli call
+# but the change itself, and the same scan.
 case "$1" in
-    --lines) lines; exit ;;
-    --toggle)                   # --toggle BSSID: flip its profile's autoconnect
+    --toggle)
         p=$(profile_of "$(ssid_of "$2")")
-        [ -n "$p" ] || exit 0
-        nmcli connection modify "${p%%$'\t'*}" connection.autoconnect \
-            "$([ "${p#*$'\t'}" = yes ] && echo no || echo yes)" >/dev/null 2>&1
+        if [ -n "$p" ]; then
+            u=${p%%$'\t'*}
+            v=$([ "${p#*$'\t'}" = yes ] && echo no || echo yes)
+            nmcli connection modify "$u" connection.autoconnect "$v" >/dev/null 2>&1 &&
+                awk -F'\t' -v OFS='\t' -v u="$u" -v v="$v" '$1 == u { $2 = v } 1' \
+                    "$pcache" > "$pcache.new" && mv "$pcache.new" "$pcache"
+        fi
+        lines
         exit ;;
 esac
 
@@ -113,68 +131,108 @@ export FZF_SYNC_SCREENS=1
 case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
 
 # The volume and power keys drive the list through fzf's socket, as in
-# the menus (pro1x-menu key, window qs-tool; author, 2026-11-06); once it
-# is done, $rt/pro1x-tool.done lets a short power press close the window.
+# the menus (pro1x-menu key, window qs-tool; author, 2026-11-06).
 sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
-trap 'rm -f "$rt/pro1x-tool.done" "$list" "$ssids"' EXIT
+trap 'rm -f "$list" "$ssids" "$pcache" "$pcache.new"' EXIT
+
+# scan yes|no: the networks (a new scan, or NetworkManager's last one) and
+# the profiles.
+scan() {
+    nmcli -f 'bssid,in-use,ssid,signal,bars,freq,rate,security' \
+        --color yes device wifi list ifname wlan0 --rescan "$1" \
+        | sed -E 's/^(BSSID +)IN-USE  /\1  /;
+                  s/^(\x1b\[[0-9;]*m[^\x1b]*\x1b\[0m  \x1b\[[0-9;]*m.\x1b\[0m) {6}/\1/;
+                  s/ Mbit\/s/ Mb\/s  /
+                  1a back  ← back' > "$list"
+    # The SSIDs, which the list above cannot give back when they hold spaces.
+    nmcli -t -f bssid,ssid device wifi list ifname wlan0 --rescan no |
+        awk '{ gsub(/\\\\/, "\001"); gsub(/\\:/, "\002")
+               c = index($0, ":"); b = substr($0, 1, c - 1); s = substr($0, c + 1)
+               gsub(/\002/, ":", b); gsub(/\002/, ":", s); gsub(/\001/, "\\", s)
+               print b "\t" s }' > "$ssids"
+    profiles > "$pcache"
+}
+
+wifi_uuids() {
+    nmcli -t -f uuid,type connection show | awk -F: '$2 == "802-11-wireless" { print $1 }'
+}
+
+# connect SSID BSSID: 0 once connected.  nmcli prints its errors.
+connect() {
+    case "${PRO1X_WIFI_DRYRUN:-}" in
+        ok) sleep 1; return 0 ;;
+        fail) sleep 1; echo "Error: dry run, no connection made." >&2; return 1 ;;
+    esac
+    local p before r=0
+    p=$(profile_of "$1")
+    if [ -n "$1" ] && [ -n "$p" ]; then
+        # The saved profile, not a new "SSID 1" next to it.
+        nmcli -a connection up "${p%%$'\t'*}" ifname wlan0
+        return
+    fi
+    before=$(wifi_uuids)
+    if ! nmcli device wifi connect "${1:-$2}" ifname wlan0 2> /dev/null; then
+        printf "SSID "
+        nmcli -a device wifi connect "${1:-$2}" ifname wlan0 || r=1
+    fi
+    # The new profile connects only when asked (Ctrl+A).
+    for u in $(wifi_uuids); do
+        case "$before" in *"$u"*) continue ;; esac
+        nmcli connection modify "$u" connection.autoconnect no >/dev/null 2>&1
+    done
+    return $r
+}
+
+msg() {                         # the screen cleared, then the text, shown now
+    printf '\033[H\033[2J%s\n' "$*"
+    printf '\033[?2026l'        # not when fzf would draw
+}
 
 self=$0
-nmcli -f 'bssid,in-use,ssid,signal,bars,freq,rate,security' \
-    --color yes device wifi list ifname wlan0 --rescan yes \
-    | sed -E 's/^(BSSID +)IN-USE  /\1  /;
-              s/^(\x1b\[[0-9;]*m[^\x1b]*\x1b\[0m  \x1b\[[0-9;]*m.\x1b\[0m) {6}/\1/;
-              s/ Mbit\/s/ Mb\/s  /
-              1a back  ← back' > "$list"
-# The SSIDs, which the list above cannot give back when they hold spaces.
-nmcli -t -f bssid,ssid device wifi list ifname wlan0 --rescan no |
-    awk '{ gsub(/\\\\/, "\001"); gsub(/\\:/, "\002")
-           c = index($0, ":"); b = substr($0, 1, c - 1); s = substr($0, c + 1)
-           gsub(/\002/, ":", b); gsub(/\002/, ":", s); gsub(/\001/, "\\", s)
-           print b "\t" s }' > "$ssids"
-
-err=0
-out=$(lines \
-    | fzf --ansi --listen="$sock" --bind='left:abort' --bind='right:accept' \
-          --with-nth=2.. \
-          --reverse \
-          --cycle \
-	  --print-query \
-          --header-lines=1 \
-          --header='C-a: autoconnect' \
-	  --margin='1,2,1,2' \
-          --color='16,gutter:-1' \
-          --track --id-nth=1 \
-          --bind='load:pos(2)+unbind(load)' \
-          --bind="ctrl-a:execute-silent($self --toggle {1})+reload-sync($self --lines)")
-[ $? -le 1 ] || exit            # Left, Esc
-# After --print-query's line: the line picked, if any, else what was typed.
-query=${out%%$'\n'*}
-bssid=
-if [ "$out" != "$query" ]; then
-    bssid=$(printf '%s\n' "${out#*$'\n'}" | sed 's/\x1b\[[0-9;]*m//g' | awk '{ print $1 }')
-    [ "$bssid" = back ] && exit
-    ssid=$(ssid_of "$bssid")
-else
-    ssid=$query
-fi
-[ -n "$ssid$bssid" ] || exit
-echo "Please wait while connecting to network ${ssid:-$bssid}…"
-printf '\033[?2026l'                # shown now, not when fzf would draw
-p=$(profile_of "$ssid")
-if [ -n "$ssid" ] && [ -n "$p" ]; then
-    # The saved profile, not a new "SSID 1" next to it.
-    nmcli -a connection up "${p%%$'\t'*}" ifname wlan0
-else
-    nmcli device wifi connect "${ssid:-$bssid}" ifname wlan0 2> /dev/null || err=1
-    if [[ "$err" = 1 ]]; then
-      printf "SSID "
-      nmcli -a device wifi connect "${ssid:-$bssid}" ifname wlan0
+scan yes
+while :; do
+    # The cursor on the network in use, else on the first one (after
+    # "back"); lines in $list as in the list, header first.
+    pos=$(sed 's/\x1b\[[0-9;]*m//g' "$list" |
+              awk 'NR > 2 && $2 == "*" { print NR - 1; exit }')
+    out=$(lines \
+        | fzf --ansi --listen="$sock" --bind='left:abort' --bind='right:accept' \
+              --with-nth=2.. \
+              --reverse \
+              --cycle \
+              --print-query \
+              --header-lines=1 \
+              --header='C-a: autoconnect (new networks: off)' \
+              --margin='1,2,1,2' \
+              --color='16,gutter:-1' \
+              --track --id-nth=1 \
+              --bind="load:pos(${pos:-2})+unbind(load)" \
+              --bind="ctrl-a:reload-sync($self --toggle {1})")
+    [ $? -le 1 ] || exit        # Left, Esc
+    # After --print-query's line: the line picked, if any, else what was typed.
+    query=${out%%$'\n'*}
+    bssid=
+    if [ "$out" != "$query" ]; then
+        bssid=$(printf '%s\n' "${out#*$'\n'}" | sed 's/\x1b\[[0-9;]*m//g' | awk '{ print $1 }')
+        [ "$bssid" = back ] && exit
+        ssid=$(ssid_of "$bssid")
+    else
+        ssid=$query
     fi
-fi
-: > "$rt/pro1x-tool.done"
-printf "Press any key to go back.\n"
-# Any key, arrows too: an arrow is an escape sequence (ESC [ D), whose rest
-# is read away here rather than left for the next screen (Left did not go
-# back, author 2026-12-04).
-IFS= read -rsn1 _
-IFS= read -rsn8 -t 0.05 _ || true
+    [ -n "$ssid$bssid" ] || exit
+    msg "Please wait while connecting to network ${ssid:-$bssid}…"
+    if connect "$ssid" "$bssid"; then
+        # NetworkManager scans in the background meanwhile; the list is
+        # its results so far, with the network now in use.
+        msg "Connected to ${ssid:-$bssid}."
+        nmcli device wifi rescan ifname wlan0 >/dev/null 2>&1
+        scan no & sleep 1.5; wait $!
+    else
+        echo "Connection failed."
+        # Time to read the error; any key goes on.  An arrow is an escape
+        # sequence (ESC [ D): its rest is read away here, not left for the
+        # list (author, 2026-12-04).
+        IFS= read -rsn1 -t 5 _ && { IFS= read -rsn8 -t 0.05 _ || true; }
+        scan no
+    fi
+done
