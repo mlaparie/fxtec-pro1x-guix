@@ -8,9 +8,9 @@
 # Mbit/s shortened to Mb/s (padded, columns stay aligned).
 #
 # The AUTO column shows whether the saved profile of each network connects
-# by itself: "auto", "manual", or blank without a saved profile; a "+" means
-# that SSID has more than one profile.  The profile shown and toggled is the
-# one for wlan0: bound to wlan0 or to no interface, the active one first.
+# by itself: "+" when it does; empty otherwise or without a saved profile.
+# The profile shown and toggled is the one for wlan0: bound to wlan0 or to
+# no interface, the active one first.
 # Ctrl+A flips its autoconnect and redraws the list from the scan already made.
 # Picking a network activates that profile; only a network without one gets
 # a new profile (nmcli device wifi connect SSID).
@@ -68,18 +68,17 @@ lines() {
             if ($3 == "" || $3 == "wlan0") {
                 p = $5 * 4 + ($3 == "wlan0") * 2
                 if (!($4 in st) || p > pr[$4]) { pr[$4] = p; st[$4] = $2 } }
-            cnt[$4]++; next }
+            next }
         FILENAME == ARGV[2] { ssid[$1] = $2; next }
-        FNR == 1 { sub(/SIGNAL/, "AUTO     SIGNAL"); print; next }
+        FNR == 1 { sub(/SIGNAL/, "AUTO  SIGNAL"); print; next }
         {
             plain = $0; gsub(/\033\[[0-9;]*m/, "", plain)
             split(plain, f, " ")
             if (!(f[1] in ssid)) { print; next }
             s = ssid[f[1]]
-            v = (s in st) ? (st[s] == "yes" ? "auto" : "manual") : ""
-            if (cnt[s] > 1) v = v "+"
+            v = (st[s] == "yes") ? "+" : ""
             col = ""; if (match($0, /\033\[[0-9;]*m/)) col = substr($0, RSTART, RLENGTH)
-            txt = col sprintf("%-7s", v) "\033[0m  "
+            txt = col sprintf("%-4s", v) "\033[0m  "
             out = ""; rest = $0; n = 0
             while ((c = index(rest, "\033[")) > 0) {
                 if (substr(rest, c + 2, 2) != "0m" && ++n == 4) {
