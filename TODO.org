@@ -970,8 +970,24 @@ broken", foot "Broken pipe", seatd client disconnected).  The 11:36 run (no wind
 assertion) did not.  The client ran in nonguix's container with its own session (setsid, env
 copied from swaybar, no LD_PRELOAD outside the container).  Sway's log of those sessions was
 overwritten by the next login; cause unknown.  No more GUI runs until understood.
-Left: cause of the Sway exits (keep sway's log of the next try, or run in a nested sway);
-the client's download on a stable network; mesa-freedreno for AArch64 (not started);
+Nested Sway (2026-12-08, rag-notes guix desktop): the client in a second Sway running as a
+Wayland client of the session (WLR_BACKENDS=wayland, own wayland-2 and Xwayland :1) reaches
+"Sign in to Steam" (about 40-50 s from start, not logged in).  Seven client exits (two
+"needs to be online", the post-update exit, two library failures, two SIGTERMs at the login
+window): neither Sway died.  So the 2026-12-07 session deaths did not reproduce; cause still
+unknown, the nested Sway avoids the risk.  On the way: the updater discarded partial
+downloads on the flaky Wi-Fi, so /root/steam-prefetch.sh fetched its 15 packages (383 MB,
+Wi-Fi only); the client's exit 42 after its update ended the run (the launcher did not loop
+like steam.sh); client 1794536281 also needs libSM, libICE (vgui2_s), libcups (webhelper),
+SDL2 (gldriverquery): copied by hand into the test profile's steamrtarm64/libs.  Idle at the
+login window: 9 % of one core, PSS 901 MB (plus Xwayland 55 MB).
+Package (build-tested only: steam-arm64-client built under QEMU, steam-arm64 evaluates): the
+four libraries in the union, the launcher restarts the client on exit 42.
+Author, to log in: from a foot terminal in the session, ~/.cache/steam-nested-start.sh (a
+nested Sway window opens, Steam starts in it; close with Super+Shift+E inside it).
+Left: login and the client's own use (CPU while browsing, the webhelper's 6 unpatchable LSE
+sites); rebuild the test profile from the updated package; cause of the session deaths
+(the direct start in the session stays untested); mesa-freedreno for AArch64 (not started);
 liblse_emu needs dlsym@GLIBC_2.34 (everything else GLIBC_2.17), so it will not load in
 sniper's glibc 2.31 inside pressure-vessel.
 ** Sway session
