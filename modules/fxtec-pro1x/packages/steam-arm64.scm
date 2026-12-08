@@ -26,11 +26,12 @@
 ;;; inside the container).  mesa-freedreno (Vulkan 1.3 on turnip) is the
 ;;; container's Mesa, built for AArch64 this time.
 ;;;
-;;; State (2026-12-05): build-evaluated only.  On the Pro¹x, Valve's ARM64
-;;; binaries end with SIGILL (exit 132) at once; a binary without LSE
-;;; instructions (reaper) runs.  The run with lse-emu preloaded was not
-;;; done (see TODO.org), so whether the client reaches its login screen is
-;;; unknown.  Valve's files are pinned by the hash in their names; Valve
+;;; State (2026-12-08): without lse-emu, Valve's ARM64 binaries end with
+;;; SIGILL (exit 132) at once on the Pro¹x.  With it, a test build of
+;;; steam-arm64-client (plain union, Guix's Mesa) updates itself and reaches
+;;; the login window inside a nested Sway; the libraries it lacked then and
+;;; the restart on exit 42 are in this file but not run yet.  Login not
+;;; tried (see TODO.org).  Valve's files are pinned by the hash in their names; Valve
 ;;; replaces them on each client update, so the URLs below go stale.  Their
 ;;; symbolic links are entries named with backslashes, which unzip extracts
 ;;; as plain files; the client may fix them when it verifies its files.
@@ -39,6 +40,7 @@
   #:use-module (gnu packages base)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages compression)
+  #:use-module (gnu packages cups)
   #:use-module (gnu packages freedesktop)
   #:use-module (gnu packages gl)
   #:use-module (gnu packages glib)
@@ -185,7 +187,14 @@ if ! grep -qw atomics /proc/cpuinfo; then
     export PRESSURE_VESSEL_FILESYSTEMS_RO=\"~a${PRESSURE_VESSEL_FILESYSTEMS_RO:+:$PRESSURE_VESSEL_FILESYSTEMS_RO}\"
 fi
 export LD_LIBRARY_PATH=\"$root/steamrtarm64:$root/steamrtarm64/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"
-cd \"$root\" && exec ./steamrtarm64/steam \"$@\"
+cd \"$root\" || exit 1
+# After installing an update the client exits with 42 and expects to be
+# started again (MAGIC_RESTART_EXITCODE in Valve's steam.sh).
+while :; do
+    ./steamrtarm64/steam \"$@\"
+    rc=$?
+    [ $rc -eq 42 ] || exit $rc
+done
 " seed #$lse-emu #$lse-emu)))
             (chmod (string-append bin "/steam-arm64") #o755)))))
     (supported-systems '("aarch64-linux"))
@@ -204,6 +213,12 @@ a script that installs them in the user's Steam directory and starts it.")
     ("ibus" ,ibus)
     ("gtk+-2" ,gtk+-2)
     ("libappindicator" ,libappindicator)
+    ;; libcups for libcef (steamwebhelper), libSM and libICE for vgui2_s,
+    ;; SDL2 for gldriverquery: needed by client 1794536281 (2026-12-08).
+    ("cups-minimal" ,cups-minimal)
+    ("libice" ,libice)
+    ("libsm" ,libsm)
+    ("sdl2" ,sdl2)
     ("libdrm" ,libdrm)
     ("libnm" ,network-manager)
     ("libx11" ,libx11)
@@ -300,7 +315,14 @@ mkdir -p \"$HOME/.steam\"
 ln -sfn \"$root\" \"$HOME/.steam/steam\"
 ln -sfn \"$root\" \"$HOME/.steam/root\"
 export LD_LIBRARY_PATH=\"$root/steamrtarm64:$root/steamrtarm64/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"
-cd \"$root\" && exec ./steamrtarm64/steam \"$@\"
+cd \"$root\" || exit 1
+# After installing an update the client exits with 42 and expects to be
+# started again (MAGIC_RESTART_EXITCODE in Valve's steam.sh).
+while :; do
+    ./steamrtarm64/steam \"$@\"
+    rc=$?
+    [ $rc -eq 42 ] || exit $rc
+done
 " seed)))
             (chmod (string-append bin "/steam-arm64-plain") #o755)))))
     (synopsis "Valve's ARM64 Steam client, bootstrap files, unmodified")))
