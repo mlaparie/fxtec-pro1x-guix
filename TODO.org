@@ -985,6 +985,25 @@ Package (build-tested only: steam-arm64-client built under QEMU, steam-arm64 eva
 four libraries in the union, the launcher restarts the client on exit 42.
 Author, to log in: from a foot terminal in the session, ~/.cache/steam-nested-start.sh (a
 nested Sway window opens, Steam starts in it; close with Super+Shift+E inside it).
+steam-arm (3b8551d, 2026-12-09; build-tested, not yet run as installed): packages/steam-arm.scm
+(renamed from steam-arm64.scm): command steam-arm, desktop entry "Steam (ARM)", same sandbox
+home (guix-sandbox-home-arm64), installable beside steam-pro1x.  Starts in the session
+directly (author, 2026-12-08); steam-arm --nested or STEAM_ARM_NESTED=1 for a nested Sway.
+CEF sandbox off by default (STEAM_ARM_CEF_SANDBOX=1 keeps it): in the sandboxed web helpers
+LSE-Emu logged "no-arena" (no /proc/self/maps there) for 7 sites, and one helper counted
+32768 traps by 23:33.  Guix's Mesa with TU_DEBUG=noconform instead of an AArch64
+mesa-freedreno.  Added to the author's home.scm (backup home.scm.bak-20261208-steam-arm):
+desktop entry, fish alias steam-arm, options commented.  The phone's own guix home
+reconfigure needs the channel pushed first (the module is new).
+What the ARM client offers (appinfo, app 3043620 "Steam Frame ARM64 Compat List"): tools
+proton_11-arm64 (Proton 11.0-3 ARM64, needs steamlinuxruntime_steamrt4-arm64, app 4185400),
+proton-experimental-arm64, and "fex" (app 3127680, installdir FEX-Emu, unlisted: the client
+adds it itself to x86 Linux games, "adding FEX dependency", STEAM_COMPAT_FEX_CONFIG).  Valve's
+FEX is preferred (author, 2026-12-08); the port's FEX binfmt stays as the fallback.
+Not verified: Valve's FEX and Proton ARM64 under LSE-Emu (their binaries may use LSE; FEX's
+own SIGILL handling may clash with LSE-Emu's), Hangover listed by the ARM client.
+**** TODO [#B] steam-arm: run as installed (start time, CPU, RAM, LSE traps with the CEF sandbox off)
+**** TODO [#B] steam-arm: author logs in; tests an x86 Linux game (Valve's FEX), a Windows game (Proton ARM64, Hangover)
 Left: login and the client's own use (CPU while browsing, the webhelper's 6 unpatchable LSE
 sites); rebuild the test profile from the updated package; cause of the session deaths
 (the direct start in the session stays untested); mesa-freedreno for AArch64 (not started);

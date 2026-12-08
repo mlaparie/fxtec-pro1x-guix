@@ -219,6 +219,14 @@
     "confidence": "confirmed (the damaged header and the decode, from a raw read of the area on the phone; the drop path, read in fs/pstore/ram.c v7.3); inferred (that an automatic panic reboot decays less: ordinary reboots suggest so)",
     "date": "2026-12-07",
     "source": "phone /dev/mem 0x88000000-0x881fffff read by Guile mmap, 2026-12-07 17:38; /var/log/pstore/0003-0012; fs/pstore/ram.c ramoops_pstore_read, ram_core.c persistent_ram_post_init, platform.c pstore_dump (v7.3); commit bae1ba6"
+   },
+   {
+    "title": "LSE-Emu cannot patch inside Chromium/CEF's sandboxed processes: their LSE sites trap on every use; Valve's ARM client then runs its web helpers with -cef-disable-sandbox",
+    "general": "An LSE emulator that rewrites each trapping atomic into a branch to a nearby stub needs /proc/self/maps (to find a free hole within the 128 MiB branch range) and an RWX mmap. Chromium's sandboxed processes (namespace sandbox, seccomp-bpf) have no /proc and filtered syscalls, so the rewrite fails and the instruction is emulated through SIGILL on every execution: thousands of signals per second in a busy renderer. Steam's client accepts -cef-disable-sandbox (also -cef-disable-seccomp-sandbox, -cef-disable-gpu-sandbox, -no-cef-sandbox); disabling only seccomp leaves the namespace sandbox's missing /proc, so the whole sandbox has to go.",
+    "instance": "Pro¹x (Cortex-A73/A53, no LSE), Valve's ARM64 client 1794536281 with LSE-Emu 8bc9548, 2026-12-08: sandboxed steamwebhelper processes logged 'no-arena' for the same 7 sites (casal/ldaddal/swpal forms) each; one helper reached traps=32768 (patched=131, failed=7) by 23:33 at the logged-in client. steam-arm (3b8551d) passes -cef-disable-sandbox when /proc/cpuinfo lacks 'atomics'. Effect on CPU not yet measured.",
+    "confidence": "confirmed (LSE-Emu log, LSE-Emu source find_gap/alloc_slot); the effect of the option inferred, not measured",
+    "date": "2026-12-09",
+    "source": "~/.local/share/guix-sandbox-home-arm64/lse_emu.log on the phone; LSE-Emu lse_emu.c; strings of steamrtarm64/steam and steamclient.so"
    }
   ],
   "modem": [
