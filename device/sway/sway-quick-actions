@@ -827,8 +827,11 @@ choose_opts() {
 choose_input() {
     choose_opts "$1" || return 1
     printf '%s\n' "$title"
+    # The cursor starts on the current choice; on the list of networks or
+    # devices for Wi-Fi and Bluetooth, which is what they are opened for.
+    case "$1" in wifi|bluetooth) start=tool ;; *) start=$cur ;; esac
     printf '%s\n' "$opts" |
-        awk -F'\t' -v cur="$cur" '$1 == cur { at = NR + 1; exit } END { print at ? at : 1 }'
+        awk -F'\t' -v cur="$start" '$1 == cur { at = NR + 1; exit } END { print at ? at : 1 }'
     printf 'back\t← back\n'
     printf '%s\n' "$opts" |
         awk -F'\t' -v cur="$cur" '{ print $1 "\t" ($1 == cur ? "● " : "  ") $2 }'
