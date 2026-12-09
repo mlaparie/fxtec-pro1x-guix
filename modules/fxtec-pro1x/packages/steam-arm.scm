@@ -330,6 +330,13 @@ a script that installs them in the user's Steam directory and starts it.")
 # $XDG_RUNTIME_DIR/steam-arm-nested/.
 PATH=~a/bin:~a/bin${PATH:+:$PATH}
 container=~a/bin/steam-arm-container
+# The x86 Steam's library, shared at its own path so that its games can be
+# added in Settings > Storage instead of downloaded again; not while the
+# x86 Steam runs (both would write its manifests).
+x86=$HOME/.local/share/guix-sandbox-home/.local/share/Steam
+if [ -d \"$x86/steamapps\" ]; then
+    export GUIX_SANDBOX_EXTRA_SHARES=\"${GUIX_SANDBOX_EXTRA_SHARES:+$GUIX_SANDBOX_EXTRA_SHARES:}$x86\"
+fi
 case $1 in --nested) STEAM_ARM_NESTED=1; shift ;; esac
 [ \"$STEAM_ARM_NESTED\" = 1 ] || exec \"$container\" \"$@\"
 
