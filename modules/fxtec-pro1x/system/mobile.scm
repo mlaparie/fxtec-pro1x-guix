@@ -867,13 +867,13 @@ kernel messages up to info (kept by pstore).")
 42,85,250,250,147,121,233,248,114,110,255,255,172,146,255,255
 54,85,123,140,249,198,253,242,164,110,148,165,255,223,255,255
 "))
-                         ;; Kernel messages up to info go to the consoles,
-                         ;; so the pstore console keeps them for a crash.
-                         ;; They do not show over the Sway greeter or a
-                         ;; session: the kernel skips a console in graphics
-                         ;; mode.
+                         ;; No kernel messages on the consoles: tuigreet is a
+                         ;; text console, and late driver messages drew over
+                         ;; it.  pro1x-sleep raises the level around each
+                         ;; suspend, so that the pstore console keeps a
+                         ;; resume crash; they stay in dmesg otherwise.
                          (system* #$(file-append util-linux "/bin/dmesg")
-                                  "-n" "7")
+                                  "-n" "1")
                          #t)))))
 
      ;; ── greetd + tuigreet session picker ─────────────────────────────────
