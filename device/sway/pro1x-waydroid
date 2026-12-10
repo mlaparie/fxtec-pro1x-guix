@@ -149,7 +149,13 @@ if [ "${1:-}" = info ]; then
                 "" \
                 "E.g. the usual Android 13, and an Android 11." \
                 "" \
-                "Android 11 for banking apps: its BASIC level needs no hardware key check, unlike 13, so it may be easier. Not solved yet: its verdict stayed UNEVALUATED, and it may be unstable on this kernel." \
+                "Banking apps ask Google whether the phone can be trusted (Play Integrity). Its lowest level, BASIC, is enough for them." \
+                "" \
+                "On Android 13 and later, BASIC needs a key stored in the phone's secure hardware, which Waydroid cannot provide." \
+                "" \
+                "Android 11 does not need that key, so banking apps may work there. Not achieved yet: Google still refused to rate it." \
+                "" \
+                "Android 11 may also be unstable on this phone." \
                 "" \
                 "Switching stops Android and starts the other; nothing is lost either side." ;;
         add)
