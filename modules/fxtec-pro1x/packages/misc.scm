@@ -2345,7 +2345,7 @@ window opened by a sway key binding.")
                           ,@(map (lambda (p)
                                    (string-append (assoc-ref inputs p) "/bin"))
                                  '("coreutils" "curl" "evtest" "fzf" "jq"
-                                   "procps" "glib")))))))
+                                   "libnotify" "procps" "glib")))))))
                  '("pro1x-menu" "pro1x-switcher" "pro1x-wifi" "pro1x-blank-led"
                    "pro1x-camera" "pro1x-bar" "pro1x-volume-lock"
                    "pro1x-power-key" "pro1x-osd" "pro1x-power-menu"

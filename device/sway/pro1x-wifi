@@ -22,8 +22,20 @@
 # read again, the cursor on the network in use; after a failure too, once
 # the error was shown.  Left or Esc leaves.
 #
+# The connection runs in the background (author, 2026-12-10): while it
+# runs, a "Connecting to …" screen whose Left or Esc goes back to the list,
+# and on to quick actions, without stopping it; hiding quick actions does
+# not stop it either: it runs in its own session (setsid), apart from the
+# window.  Left that way, its result comes as a notification.
+# A new protected network's password is asked first, in this window, and
+# given to nmcli on its standard input (never on a command line).  The
+# password step through stdin is untested with a real new network; an
+# enterprise (802.1X) network still runs nmcli's own questions in the
+# foreground, as before.
+#
 # PRO1X_WIFI_DRYRUN=ok or fail replaces the connection by a fake success
-# or failure, to test the screens without touching the network.
+# or failure after PRO1X_WIFI_DRYRUN_S seconds (6), to test the screens
+# without touching the network.
 
 rt="${XDG_RUNTIME_DIR:-/tmp}"
 list="$rt/pro1x-wifi.list"      # the scan, as nmcli shows it
@@ -69,6 +81,9 @@ profile_of() {
 
 ssid_of() {                     # ssid_of BSSID: from the cached scan
     awk -F'\t' -v b="$1" '$1 == b { print $2; exit }' "$ssids"
+}
+security_of() {                 # security_of BSSID|SSID: WPA2, "" when open
+    awk -F'\t' -v b="$1" '$1 == b || $2 == b { print ($3 == "--" ? "" : $3); exit }' "$ssids"
 }
 
 # The cached scan with the AUTO column inserted before SIGNAL, in each
@@ -133,7 +148,7 @@ case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT
 # The volume and power keys drive the list through fzf's socket, as in
 # the menus (pro1x-menu key, window qs-tool; author, 2026-11-06).
 sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
-trap 'rm -f "$list" "$ssids" "$pcache" "$pcache.new"' EXIT
+trap 'rm -f "$list" "$ssids" "$pcache" "$pcache.new" "$waiting"' EXIT
 
 # scan yes|no: the networks (a new scan, or NetworkManager's last one) and
 # the profiles.
@@ -145,11 +160,13 @@ scan() {
                   s/ Mbit\/s/ Mb\/s  /
                   1a back  ← back' > "$list"
     # The SSIDs, which the list above cannot give back when they hold spaces.
-    nmcli -t -f bssid,ssid device wifi list ifname wlan0 --rescan no |
+    # Security last: it holds no ':', so the SSID is what stands between.
+    nmcli -t -f bssid,ssid,security device wifi list ifname wlan0 --rescan no |
         awk '{ gsub(/\\\\/, "\001"); gsub(/\\:/, "\002")
                c = index($0, ":"); b = substr($0, 1, c - 1); s = substr($0, c + 1)
+               k = s; sub(/.*:/, "", k); sub(/:[^:]*$/, "", s)
                gsub(/\002/, ":", b); gsub(/\002/, ":", s); gsub(/\001/, "\\", s)
-               print b "\t" s }' > "$ssids"
+               print b "\t" s "\t" k }' > "$ssids"
     profiles > "$pcache"
 }
 
@@ -157,24 +174,22 @@ wifi_uuids() {
     nmcli -t -f uuid,type connection show | awk -F: '$2 == "802-11-wireless" { print $1 }'
 }
 
-# connect SSID BSSID: 0 once connected.  nmcli prints its errors.
+# connect UUID SSID BSSID: 0 once connected; nmcli prints its errors.
+# Without a terminal: a saved profile (UUID) is brought up as it is; a new
+# network gets $pw (asked before) on nmcli's standard input if it asks.
 connect() {
     case "${PRO1X_WIFI_DRYRUN:-}" in
-        ok) sleep 1; return 0 ;;
-        fail) sleep 1; echo "Error: dry run, no connection made." >&2; return 1 ;;
+        ok) sleep "${PRO1X_WIFI_DRYRUN_S:-6}"; return 0 ;;
+        fail) sleep "${PRO1X_WIFI_DRYRUN_S:-6}"; echo "Error: dry run, no connection made." >&2; return 1 ;;
     esac
-    local p before r=0
-    p=$(profile_of "$1")
-    if [ -n "$1" ] && [ -n "$p" ]; then
+    local before r=0
+    if [ -n "$1" ]; then
         # The saved profile, not a new "SSID 1" next to it.
-        nmcli -a connection up "${p%%$'\t'*}" ifname wlan0
+        nmcli connection up "$1" ifname wlan0 </dev/null
         return
     fi
     before=$(wifi_uuids)
-    if ! nmcli device wifi connect "${1:-$2}" ifname wlan0 2> /dev/null; then
-        printf "SSID "
-        nmcli -a device wifi connect "${1:-$2}" ifname wlan0 || r=1
-    fi
+    printf '%s\n' "$pw" | nmcli -a device wifi connect "${2:-$3}" ifname wlan0 || r=1
     # The new profile connects only when asked (Ctrl+A).
     for u in $(wifi_uuids); do
         case "$before" in *"$u"*) continue ;; esac
@@ -182,6 +197,40 @@ connect() {
     done
     return $r
 }
+
+# The connection, detached (setsid, its own session, no terminal): hiding
+# or closing quick actions, or leaving the picker, does not stop it.  Its
+# result goes to $res ("ok" or "fail", then nmcli's messages).  If the
+# "Connecting" screen is still shown, it is woken to show the result; else
+# a notification tells it, never both.
+res="$rt/pro1x-wifi.result"
+waiting="$rt/pro1x-wifi.waiting"
+if [ "${1:-}" = --connect-job ]; then  # --connect-job UUID SSID BSSID NAME, password on stdin
+    trap - EXIT                 # the picker's files are the picker's
+    IFS= read -r pw || pw=
+    exec </dev/null
+    out=$(connect "$2" "$3" "$4" 2>&1); r=$?
+    pw=
+    { [ "$r" = 0 ] && echo ok || echo fail; printf '%s\n' "$out"; } > "$res.new" &&
+        mv -f "$res.new" "$res"
+    sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
+    if [ -e "$waiting" ]; then
+        # The screen may not listen yet: a few tries.
+        for _ in $(seq 15); do
+            curl -sf -m 1 --unix-socket "$sock" -X POST http://localhost \
+                 -d 'print(done)+accept' >/dev/null 2>&1 && exit 0
+            [ -e "$waiting" ] || break
+            sleep 0.2
+        done
+    fi
+    if [ "$r" = 0 ]; then
+        notify-send -a Wi-Fi "Wi-Fi: connected to $5"
+    else
+        why=$(printf '%s\n' "$out" | grep -i -m1 'error' || printf '%s\n' "$out" | tail -n 1)
+        notify-send -a Wi-Fi -u critical "Wi-Fi: connection to $5 failed" "$why"
+    fi
+    exit 0
+fi
 
 msg() {                         # the screen cleared, then the text, shown now
     printf '\033[H\033[2J%s\n' "$*"
@@ -220,14 +269,52 @@ while :; do
         ssid=$query
     fi
     [ -n "$ssid$bssid" ] || exit
-    msg "Please wait while connecting to network ${ssid:-$bssid}…"
-    if connect "$ssid" "$bssid"; then
+    name=${ssid:-$bssid}
+    pw=
+    sec=$(security_of "${bssid:-$ssid}")
+    if [ -z "$(profile_of "$ssid")" ] && [ -n "$sec" ] && [ -z "${PRO1X_WIFI_DRYRUN:-}" ]; then
+        case "$sec" in
+            *802.1X*)
+                # Enterprise: nmcli's own questions, in the foreground.
+                msg "Connecting to $name…"
+                if nmcli -a device wifi connect "${ssid:-$bssid}" ifname wlan0; then
+                    msg "Connected to $name."; sleep 1
+                else
+                    echo "Connection failed."; IFS= read -rsn1 -t 5 _ && { IFS= read -rsn8 -t 0.05 _ || true; }
+                fi
+                scan no; continue ;;
+        esac
+        msg "Password for $name (Enter alone to go back):"
+        IFS= read -rs pw; echo
+        [ -n "$pw" ] || continue
+    fi
+    p=$(profile_of "$ssid")
+    rm -f "$res"
+    : > "$waiting"
+    printf '%s\n' "$pw" |
+        setsid -f "$self" --connect-job "${p%%$'\t'*}" "$ssid" "$bssid" "$name" >/dev/null 2>&1
+    pw=
+    # Left, Esc or the back line go back to the list; the connection goes on.
+    w=$(printf 'back\t← back (the connection goes on)\n' |
+            fzf --listen="$sock" --delimiter='\t' --with-nth=2 \
+                --header="Connecting to $name…
+Left, a notification tells the result." --layout=reverse-list --no-info \
+                --margin='1,2,1,2' --color='16,gutter:-1' \
+                --bind='left:abort' --bind='right:accept')
+    rm -f "$waiting"
+    if [ "$w" != done ] && [ ! -s "$res" ]; then
+        scan no; continue           # left while it runs: a notification follows
+    fi
+    # Its result, waited for if it came just as the screen closed.
+    for _ in $(seq 50); do [ -s "$res" ] && break; sleep 0.1; done
+    if [ "$(head -n 1 "$res" 2>/dev/null)" = ok ]; then
         # NetworkManager scans in the background meanwhile; the list is
         # its results so far, with the network now in use.
-        msg "Connected to ${ssid:-$bssid}."
+        msg "Connected to $name."
         nmcli device wifi rescan ifname wlan0 >/dev/null 2>&1
         scan no & sleep 1.5; wait $!
     else
+        msg "$(tail -n +2 "$res" 2>/dev/null)"
         echo "Connection failed."
         # Time to read the error; any key goes on.  An arrow is an escape
         # sequence (ESC [ D): its rest is read away here, not left for the
@@ -235,4 +322,5 @@ while :; do
         IFS= read -rsn1 -t 5 _ && { IFS= read -rsn8 -t 0.05 _ || true; }
         scan no
     fi
+    rm -f "$res"
 done
