@@ -31,7 +31,8 @@
 # given to nmcli on its standard input (never on a command line).  The
 # password step through stdin is untested with a real new network; an
 # enterprise (802.1X) network still runs nmcli's own questions in the
-# foreground, as before.
+# foreground, as before.  Connecting again while an attempt runs cancels
+# it (killed, silent, its new profile removed).
 #
 # PRO1X_WIFI_DRYRUN=ok or fail replaces the connection by a fake success
 # or failure after PRO1X_WIFI_DRYRUN_S seconds (6), to test the screens
@@ -189,12 +190,16 @@ connect() {
         return
     fi
     before=$(wifi_uuids)
+    # Kept for a later attempt that cancels this one: it removes the
+    # profile this one made (the profiles not in this list).
+    printf '%s\n' "$before" > "$job.before"
     printf '%s\n' "$pw" | nmcli -a device wifi connect "${2:-$3}" ifname wlan0 || r=1
     # The new profile connects only when asked (Ctrl+A).
     for u in $(wifi_uuids); do
         case "$before" in *"$u"*) continue ;; esac
         nmcli connection modify "$u" connection.autoconnect no >/dev/null 2>&1
     done
+    rm -f "$job.before"
     return $r
 }
 
@@ -205,12 +210,36 @@ connect() {
 # a notification tells it, never both.
 res="$rt/pro1x-wifi.result"
 waiting="$rt/pro1x-wifi.waiting"
+job="$rt/pro1x-wifi.job"        # the running attempt's PID (its process group)
+
+# A new attempt replaces one still running (author, 2026-12-10): that one
+# is killed with its nmcli, says nothing, and the profile it was making, if
+# any, is removed.
+cancel_job() {
+    local pid
+    pid=$(cat "$job" 2>/dev/null) || return 0
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill -TERM -- "-$pid" 2>/dev/null
+        for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+        if [ -s "$job.before" ]; then
+            for u in $(wifi_uuids); do
+                grep -qxF "$u" "$job.before" ||
+                    nmcli connection delete "$u" >/dev/null 2>&1
+            done
+        fi
+    fi
+    rm -f "$job" "$job.before"
+}
 if [ "${1:-}" = --connect-job ]; then  # --connect-job UUID SSID BSSID NAME, password on stdin
     trap - EXIT                 # the picker's files are the picker's
+    echo $$ > "$job"
     IFS= read -r pw || pw=
     exec </dev/null
     out=$(connect "$2" "$3" "$4" 2>&1); r=$?
     pw=
+    # Done: no longer cancellable (a cancel that came first killed it before
+    # this line, so it notifies nothing).
+    [ "$(cat "$job" 2>/dev/null)" = $$ ] && rm -f "$job"
     { [ "$r" = 0 ] && echo ok || echo fail; printf '%s\n' "$out"; } > "$res.new" &&
         mv -f "$res.new" "$res"
     sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
@@ -289,6 +318,7 @@ while :; do
         [ -n "$pw" ] || continue
     fi
     p=$(profile_of "$ssid")
+    cancel_job
     rm -f "$res"
     : > "$waiting"
     printf '%s\n' "$pw" |
