@@ -160,9 +160,13 @@ suspend, deep sleep, charging (it goes above the charge limit).
   tools tried on 2026-11-27 (Magisk, ReZygisk, Play Integrity Fork,
   Tricky Store OSS) did not change that (details in TODO.org and
   `rag-notes/guix.json`).  On Android 11 BASIC needs only a certified
-  device identity, hence the Android 11 profile above.  Its verdict is
-  not yet measured (it needs a Google account in that profile), nor the
-  bank's app.
+  device identity, hence the Android 11 profile above.  Measured on
+  2026-12-05 and 12-06 with a Google account, the device registered and
+  Play Integrity Fork loaded: every verdict stayed UNEVALUATED, so the
+  bank's app does not run there either; not confirmed either way.
+  Android 11 also froze the phone while its logd read the kernel log;
+  ro.logd.kernel=false is the fix (2026-12-07), not yet retested, so it
+  may still be unstable.
 - x86 and x86-64 Linux programs through FEX (experimental): with
   config.scm's `pro1x-fex-binfmt-service-type`, the kernel hands x86
   programs to FEX, so `./program` runs as if native.  Programs with

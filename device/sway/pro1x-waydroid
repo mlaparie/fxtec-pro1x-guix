@@ -147,7 +147,9 @@ if [ "${1:-}" = info ]; then
             printf '%s\n' \
                 "Several Androids side by side, each with its own image, apps and data; one runs at a time." \
                 "" \
-                "E.g. the usual Android 13, and an Android 11 for banking apps: on Android 11, Play Integrity's BASIC level is within reach, which they accept." \
+                "E.g. the usual Android 13, and an Android 11." \
+                "" \
+                "Android 11 for banking apps: not confirmed. Play Integrity still failed there (UNEVALUATED), and it may be unstable on this kernel." \
                 "" \
                 "Switching stops Android and starts the other; nothing is lost either side." ;;
         add)
