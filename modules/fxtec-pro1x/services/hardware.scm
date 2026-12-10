@@ -129,8 +129,8 @@
   (keyboard-haptics?  pro1x-hardware-keyboard-haptics?  (default #t))
   ;; The vibration motor's sustained drive level, 1-127 (aw86224 drv2_lvl;
   ;; stock 59): every vibration is stronger with it, and the motor warms
-  ;; more.  80: calls and texts were too weak at 59 (author, 2026-11-06).
-  (vibration-level    pro1x-hardware-vibration-level    (default 80))
+  ;; more.  105: calls and texts were too weak at 59, then still at 80.
+  (vibration-level    pro1x-hardware-vibration-level    (default 105))
   ;; Word completion dictionaries to install besides English, which is
   ;; always there: '("fr"), any of "fr" "de" "it" (%pro1x-keyboard-languages).
   ;; Spanish has no dictionary in Guix.  Which of them are combined is chosen
