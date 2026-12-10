@@ -149,7 +149,7 @@ if [ "${1:-}" = info ]; then
                 "" \
                 "E.g. the usual Android 13, and an Android 11." \
                 "" \
-                "Android 11 for banking apps: not confirmed. Play Integrity still failed there (UNEVALUATED), and it may be unstable on this kernel." \
+                "Android 11 for banking apps: its BASIC level needs no hardware key check, unlike 13, so it may be easier. Not solved yet: its verdict stayed UNEVALUATED, and it may be unstable on this kernel." \
                 "" \
                 "Switching stops Android and starts the other; nothing is lost either side." ;;
         add)
