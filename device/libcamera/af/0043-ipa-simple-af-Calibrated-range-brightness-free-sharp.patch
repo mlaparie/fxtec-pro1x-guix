@@ -1,0 +1,271 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mlaparie <mlaparie@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 02:03:36 +0100
+Subject: [PATCH] ipa: simple: af: Calibrated range, brightness-free sharpness,
+ steady scene
+
+Four changes to the scan of 0039, from the two other ports of the
+Pro1X:
+
+- Full scans cover the module's calibrated range only (Otp: the codes
+  focused at infinity and at 10 cm, rangeMargin steps wider), or
+  scanMin-scanMax from the tuning file: the lens focuses nothing
+  outside.  On the author's unit 343-873 instead of 0-1023, about half
+  the coarse positions.  The idea from nyymi609's NixOS port (its Af
+  scans the calibrated dioptre range) and moWerk's SailfishOS port
+  (scanStart 288: "the lens focuses nothing below ~350").
+- The sharpness is divided by the squared brightness above black
+  (normalise): it is a variance, so an exposure step of 15% moved it by
+  30%, the refocus threshold, and a held focus was searched again on an
+  unchanged scene.  moWerk's libcamera 0024 (chart brightness changed
+  twice in 30 s: 3 full rescans without, 1-2 with).
+- After a focus loss the search waits for a steady scene: two
+  measurements within steadyChange (10%) of each other, at most
+  steadyMax (12).  During a pan the sharpness follows the scene and a
+  local search settled anywhere.  moWerk's libcamera-0.8 0032.
+- A local search is kept only if its best stands localContrast (15%)
+  above the lowest sample of its window; a blurred scene is flat and
+  noise put the peak anywhere.  Also moWerk's 0032.
+
+Pro1X port (fxtec-pro1x-guix), LGPL-2.1-or-later like libcamera.
+---
+ src/ipa/simple/algorithms/af.cpp | 109 ++++++++++++++++++++++++++++---
+ src/ipa/simple/algorithms/af.h   |  16 +++++
+ 2 files changed, 115 insertions(+), 10 deletions(-)
+
+diff --git a/src/ipa/simple/algorithms/af.cpp b/src/ipa/simple/algorithms/af.cpp
+index d3fbb62..7e43e36 100644
+--- a/src/ipa/simple/algorithms/af.cpp
++++ b/src/ipa/simple/algorithms/af.cpp
+@@ -48,7 +48,21 @@ int Af::init(IPAContext &context, const ValueNode &tuningData)
+ 	 *   share from the best seen;
+ 	 * - maxChange, refocusFrames: a held focus is searched again once the
+ 	 *   sharpness stayed that share below its reference for that many
+-	 *   measurements.
++	 *   measurements;
++	 * - steadyChange, steadyMax: before that search, the scene must hold
++	 *   still: two measurements in a row within steadyChange of each
++	 *   other, or steadyMax measurements waited (while the phone moves,
++	 *   the sharpness follows the scene, not the lens);
++	 * - localContrast: a local search is kept only when its best stands
++	 *   that share above the lowest sample of its window (a blurred scene
++	 *   is flat, and noise puts a "peak" anywhere), otherwise the whole
++	 *   range is scanned;
++	 * - normalise: the sharpness is divided by the squared brightness
++	 *   above black: it is a variance, and an exposure step of 15% moved
++	 *   it by 30%, the refocus threshold;
++	 * - scanMin, scanMax: the range of full scans, in VCM steps, when the
++	 *   module's calibration (Otp) gives none; with it, the codes focused
++	 *   at infinity and at the macro distance, rangeMargin steps wider.
+ 	 */
+ 	coarseStep_ = std::max(tuningData["coarseStep"].get<uint32_t>(coarseStep_), 1U);
+ 	fineStep_ = std::max(tuningData["fineStep"].get<uint32_t>(fineStep_), 1U);
+@@ -57,6 +71,14 @@ int Af::init(IPAContext &context, const ValueNode &tuningData)
+ 	coarseDrop_ = tuningData["coarseDrop"].get<double>(coarseDrop_);
+ 	fineDrop_ = tuningData["fineDrop"].get<double>(fineDrop_);
+ 	maxChange_ = tuningData["maxChange"].get<double>(maxChange_);
++	steadyChange_ = tuningData["steadyChange"].get<double>(steadyChange_);
++	steadyMax_ = tuningData["steadyMax"].get<uint32_t>(steadyMax_);
++	localContrast_ = tuningData["localContrast"].get<double>(localContrast_);
++	normalise_ = tuningData["normalise"].get<bool>(normalise_);
++	rangeMargin_ = tuningData["rangeMargin"].get<uint32_t>(rangeMargin_);
++	tuningMin_ = tuningData["scanMin"].get<uint32_t>();
++	tuningMax_ = tuningData["scanMax"].get<uint32_t>();
++	calibration_ = context.calibration.focus;
+ 
+ 	/* Informs that lens controls can get focus data */
+ 	context.afEnabled = true;
+@@ -92,6 +114,24 @@ int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ 		if (!info.def().isNone())
+ 			state.focus = static_cast<uint32_t>(info.def().get<int32_t>());
+ 	}
++	/*
++	 * Full scans: from a little beyond the calibrated infinity to a
++	 * little beyond the macro distance; the lens focuses nothing outside.
++	 */
++	scanMin_ = tuningMin_.value_or(0);
++	scanMax_ = tuningMax_.value_or(maxPos_);
++	if (calibration_) {
++		const int32_t lo = calibration_->infinity - static_cast<int32_t>(rangeMargin_);
++		const int32_t hi = calibration_->macro + static_cast<int32_t>(rangeMargin_);
++		scanMin_ = static_cast<uint32_t>(std::max(lo, 0));
++		scanMax_ = static_cast<uint32_t>(std::max(hi, 0));
++	}
++	scanMax_ = std::min(scanMax_, maxPos_);
++	if (scanMin_ >= scanMax_) {
++		scanMin_ = 0;
++		scanMax_ = maxPos_;
++	}
++
+ 	state.stable = false;
+ 	state.maxVariance = 0;
+ 	/*
+@@ -101,7 +141,8 @@ int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
+ 	phase_ = Phase::Pending;
+ 	settle_ = 0;
+ 
+-	LOG(IPASoftAf, Debug) << "Lens range 0-" << maxPos_ << ", at " << state.focus;
++	LOG(IPASoftAf, Debug) << "Lens range 0-" << maxPos_ << ", scans "
++			      << scanMin_ << "-" << scanMax_ << ", at " << state.focus;
+ 
+ 	return 0;
+ }
+@@ -161,7 +202,8 @@ void Af::process(IPAContext &context,
+ 	if (!stats->valid || !stats->varianceSamples)
+ 		return;
+ 
+-	const double variance = stats->variance;
++	const double variance = normalise_ ? normalised(context, stats)
++					   : stats->variance;
+ 	LOG(IPASoftAf, Debug) << "Focus stats: " << variance << " at " << pos_;
+ 	if (!(mode_ == controls::AfModeAuto && state.stable))
+ 		measure(state, variance);
+@@ -171,6 +213,28 @@ void Af::process(IPAContext &context,
+ 					: controls::AfStateScanning);
+ }
+ 
++/*
++ * The sharpness over the squared mean brightness above black, from the
++ * luminance histogram (8-bit scale): an exposure change leaves it alone.
++ * Moved from moWerk's SailfishOS port (libcamera 0024, 2026-11-23: chart
++ * brightness changed twice in 30 s, 3 full rescans without, 1-2 with).
++ */
++double Af::normalised(IPAContext &context, const SwIspStats *stats) const
++{
++	const auto &h = stats->yHistogram;
++	const double binWidth = 256.0 / SwIspStats::kYHistogramSize;
++	double n = 0, sum = 0;
++	for (unsigned int i = 0; i < SwIspStats::kYHistogramSize; i++) {
++		n += h[i];
++		sum += h[i] * (i + 0.5) * binWidth;
++	}
++	const double mean = n ? sum / n : 0.0;
++	const double level = std::max(mean - context.activeState.blc.level, 1.0);
++
++	/* Scaled to keep values of the order of the raw ones in the logs */
++	return stats->variance / (level * level) * 1000.0;
++}
++
+ void Af::restart(ipa::af::ActiveState &state)
+ {
+ 	state.stable = false;
+@@ -178,7 +242,7 @@ void Af::restart(ipa::af::ActiveState &state)
+ 	reference_ = 0.0;
+ 	lowCount_ = 0;
+ 	pos_ = state.focus;
+-	startScan(state, Phase::Coarse, 0, maxPos_, coarseStep_);
++	startScan(state, Phase::Coarse, scanMin_, scanMax_, coarseStep_);
+ }
+ 
+ void Af::startScan(ipa::af::ActiveState &state, Phase phase,
+@@ -271,13 +335,32 @@ void Af::measure(ipa::af::ActiveState &state, double value)
+ 		if (lowCount_ >= refocusFrames_) {
+ 			LOG(IPASoftAf, Debug) << "Sharpness " << value << " below "
+ 					      << reference_ << " at " << pos_
+-					      << ": searching nearby";
++					      << ": waiting for a steady scene";
+ 			state.stable = false;
+-			const uint32_t from = pos_ > coarseStep_ ? pos_ - coarseStep_ : 0;
+-			startScan(state, Phase::Local, from, pos_ + coarseStep_,
+-				  std::max(coarseStep_ / 2, 1U));
++			phase_ = Phase::Steady;
++			previous_ = value;
++			steadyCount_ = 0;
+ 		}
+ 		break;
++	case Phase::Steady: {
++		/*
++		 * From moWerk's SailfishOS port (libcamera-0.8 0032,
++		 * 2026-12-05): a search during a pan settled anywhere.
++		 */
++		const double change = std::abs(value - previous_) /
++				      std::max({ value, previous_, 1e-9 });
++		previous_ = value;
++		if (change > steadyChange_ && ++steadyCount_ < steadyMax_)
++			break;
++		LOG(IPASoftAf, Debug) << "Scene steady after " << steadyCount_
++				      << " measurements: searching nearby";
++		const uint32_t lo = std::max(scanMin_, std::min(pos_, scanMax_));
++		const uint32_t from = lo > scanMin_ + coarseStep_ ? lo - coarseStep_ : scanMin_;
++		startScan(state, Phase::Local, from,
++			  std::min(lo + coarseStep_, scanMax_),
++			  std::max(coarseStep_ / 2, 1U));
++		break;
++	}
+ 	default:
+ 		break;
+ 	}
+@@ -295,9 +378,15 @@ void Af::finishScan(ipa::af::ActiveState &state)
+ 		break;
+ 	}
+ 	case Phase::Local: {
+-		if (b.pos == samples_.front().pos || b.pos == samples_.back().pos) {
++		const double lowest = std::min_element(samples_.begin(), samples_.end(),
++						       [](const Sample &x, const Sample &y) {
++							       return x.value < y.value;
++						       })->value;
++		if (b.pos == samples_.front().pos || b.pos == samples_.back().pos ||
++		    b.value < (1.0 + localContrast_) * lowest) {
+ 			/* The subject may be anywhere: the whole range */
+-			LOG(IPASoftAf, Debug) << "No peak nearby, rescanning";
++			LOG(IPASoftAf, Debug) << "No clear peak nearby (" << b.value
++					      << " vs " << lowest << "), rescanning";
+ 			restart(state);
+ 			break;
+ 		}
+diff --git a/src/ipa/simple/algorithms/af.h b/src/ipa/simple/algorithms/af.h
+index 6dde142..78ba8a4 100644
+--- a/src/ipa/simple/algorithms/af.h
++++ b/src/ipa/simple/algorithms/af.h
+@@ -7,6 +7,7 @@
+ 
+ #pragma once
+ 
++#include <optional>
+ #include <vector>
+ 
+ #include <libcamera/control_ids.h>
+@@ -51,6 +52,7 @@ private:
+ 		Fine,
+ 		Settle,		/* on the final position, before the reference */
+ 		Locked,
++		Steady,		/* focus lost: waiting for the scene to hold still */
+ 	};
+ 	struct Sample {
+ 		uint32_t pos;
+@@ -64,6 +66,7 @@ private:
+ 	void measure(ipa::af::ActiveState &state, double value);
+ 	void finishScan(ipa::af::ActiveState &state);
+ 	const Sample &best() const;
++	double normalised(IPAContext &context, const SwIspStats *stats) const;
+ 
+ 	/* Tuning */
+ 	uint32_t coarseStep_ = 64;
+@@ -73,7 +76,18 @@ private:
+ 	double coarseDrop_ = 0.25;
+ 	double fineDrop_ = 0.15;
+ 	double maxChange_ = 0.3;
++	double localContrast_ = 0.15;
++	double steadyChange_ = 0.1;
++	uint32_t steadyMax_ = 12;
++	uint32_t rangeMargin_ = 32;
++	bool normalise_ = true;
+ 	uint32_t maxPos_ = 1023;
++	/* Full scans cover scanMin_ to scanMax_ (the calibrated range) */
++	uint32_t scanMin_ = 0;
++	uint32_t scanMax_ = 1023;
++	std::optional<uint32_t> tuningMin_;
++	std::optional<uint32_t> tuningMax_;
++	std::optional<ModuleCalibration::Focus> calibration_;
+ 
+ 	Phase phase_ = Phase::Pending;
+ 	uint32_t scanTo_ = 0;
+@@ -83,6 +97,8 @@ private:
+ 	std::vector<Sample> samples_;
+ 	double reference_ = 0.0;
+ 	unsigned int lowCount_ = 0;
++	double previous_ = 0.0;
++	unsigned int steadyCount_ = 0;
+ 
+ 	/* The last requested focus window, a change restarts the scan */
+ 	Rectangle window_;

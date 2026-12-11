@@ -1,7 +1,20 @@
 # libcamera 0.7 software ISP tuning for the Pro1X imx582.
-# Only BlackLevel, Ccm and Af read tuning data; Awb, Adjust and Agc use fixed constants.
+# Only Otp, BlackLevel, Lsc, Ccm and Af read tuning data; Awb, Adjust and Agc
+# use fixed constants.
 version: 1
 algorithms:
+  # The module's factory calibration in its EEPROM (our libcamera patch 0042,
+  # from nyymi609's NixOS port): first, Lsc and Af use it.  Offsets in
+  # decimal; each section a flag byte (1), the data from start to end
+  # (excluded), and at checksum the data's sum % 255 + 1.  World-readable by
+  # the port's udev rule.
+  - Otp:
+      path: /sys/bus/i2c/devices/2-0050/eeprom
+      # 0x20: 17 x 13 points over the pixel array, R Gr Gb B, 1023 at the brightest
+      shading: { flag: 32, start: 33, end: 1801, checksum: 1807,
+                 width: 17, height: 13, max: 1023 }
+      # 0x710: the lens codes focused at 10 cm, then at infinity
+      focus: { flag: 1808, start: 1809, end: 1813, checksum: 1823 }
   - BlackLevel:
       # 16-bit value, libcamera uses it >> 8. 4096 = 16/255, matching the sensor helper.
       blackLevel: 4096
@@ -61,3 +74,15 @@ algorithms:
       # stayed 30% below its reference for 3 measurements (about 0.4 s).
       maxChange: 0.3
       refocusFrames: 3
+      # Patch 0043.  Full scans cover the calibrated range (Otp: infinity
+      # 375, 10 cm 841 on the author's unit) widened by 32 steps; without
+      # a calibration, scanMin-scanMax.  The sharpness is divided by the
+      # squared brightness (an exposure step no longer looks like a focus
+      # loss).  After a loss the search waits until two measurements agree
+      # within 10% (at most 12), and a local search needs its best 15%
+      # above its window's lowest, or the whole range is scanned.
+      rangeMargin: 32
+      normalise: true
+      steadyChange: 0.1
+      steadyMax: 12
+      localContrast: 0.15
