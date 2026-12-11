@@ -775,6 +775,22 @@
     "confidence": "confirmed (headless measurement)",
     "date": "2026-12-11",
     "source": "device/libcamera/af/0045; fxtec-pro1x-nixos 9a0eabd imx582.yaml lowLightSaturation"
+   },
+   {
+    "title": "AfWindows are in full pixel array coordinates, also in binned modes",
+    "general": "libcamera's AfWindows (and anything mapped onto them) are in pixel array coordinates: the software ISP scales them by the sensor's analogue crop, which a 2x2 binned mode still reports at the full array's size. An app must map a tap against PixelArrayActiveAreas, never against the stream or still size.",
+    "instance": "IMX582 rear: 4000x3000 mode, subdev crop 8000x6000 (v4l2-ctl --get-subdev-selection); S5K4H7 front: crop (8, 8, 3264, 2448), its active area. The camera app's active_area() read the property with GstStructure.get_value, which PyGObject cannot convert for a GstValueArray (TypeError), so it fell back to 3968x2976: rear tap windows landed at half the coordinates (a centre tap measured around 25%/25% of the frame). Fixed by parsing the properties' text: a centre tap now sends <<3360, 2520, 1280, 960>>.",
+    "confidence": "confirmed (on the device: headless run, subdev selection)",
+    "date": "2026-12-11",
+    "source": "device/camera/pro1x-camera-app active_area(); libcamera software_isp.cpp applyAfWindow (patch 0013)"
+   },
+   {
+    "title": "Spot metering shares the autofocus window: hold the lens to meter elsewhere",
+    "general": "In this port's simple IPA the spot exposure is the mean of the AfWindows area (patch 0021), and a new window restarts the scan in AfModeAuto (0013). To meter one place and keep the focus on another, put the AF in manual at the lens position it reports (LensPosition is in the metadata in every mode, patch 0020), then move the window: manual mode stores the window without a scan. A separate metering window would need its own statistics area in SwStatsCpu.",
+    "instance": "Camera app long-press metering spot: AfMode 0 at the read-back lens position, then AfWindows and AeMeteringMode spot; the IPA debug log showed 'Focus mode 0', 'Lens at 921' and 'Spot mean' lines while the spot was on, no 'rescanning'. An empty AfWindows ('<>' through gst) is accepted and restores the default area. The scene was dark, so no bright/dark exposure comparison yet.",
+    "confidence": "confirmed (on the device: headless, IPA debug log)",
+    "date": "2026-12-11",
+    "source": "device/camera/pro1x-camera-app put_meter/hold_focus; libcamera af.cpp queueRequest (patches 0013, 0020), agc.cpp (0021)"
    }
   ],
   "haptics": [
