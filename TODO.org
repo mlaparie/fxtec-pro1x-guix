@@ -1350,6 +1350,12 @@ Taps now act at the release.  Rear tap windows were at half the coordinates (act
 None): fixed in f265c4c.  Headless on the phone only (synthetic presses, dark scene).  Author to
 check: long press and slider with a finger, exposure on a bright vs dark spot, tap AF now that the
 rear windows are where tapped.
+*** WAIT [#B] Camera: round focus mark and metering spot, spot metered on its circle (generation 389 from the libcamera 0046 commit, 2026-12-12)
+Focus mark and spot drawn as circles, the spot's × larger and beige on the circle at 45°, its
+slider fill beige (666eed4).  libcamera 0046: with the spot, only the circle inscribed in its
+window is metered (draft-ae-metering-circle); a tap's window stays a rectangle, AF too.  Headless:
+spot samples 66936 vs 84728 for the square (π/4).  Author to check: the new look, and exposure
+with a bright object in a corner of the spot (not measured).
 *** TODO [#C] Camera: 48 MP slow and blotchy
 Works since generation 59 plus 9adf958 (7936x5952, two buffers, any shape): frame 12.6 s after
 the switch in the app, 4.6 s headless; 0.73 GB in use.  Colour blotches in low light (gain 16),

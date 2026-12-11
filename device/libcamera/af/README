@@ -125,6 +125,11 @@ github.com/moWerk/sailfishos-pro1x-mainline, patches/libcamera/, commit
   EV, spot metering, AWB lock) or is a rewrite with no measurement to
   weigh it against ours.  moWerk's 0019-0028 (0.7.2) duplicate our
   0028/0039 or were dropped by us (0019).
+- 0046 (ours, 2026-12-12): draft::AeMeteringCircle (libcamerasrc
+  draft-ae-metering-circle): spot metering sums only the circle inscribed
+  in the AfWindows rectangle, as the camera app draws its spot (author).
+  Per line spans computed when the window changes; the autofocus keeps
+  the rectangle.
 Their 0001 (old kernel headers) and 0002/0003 (sensor helpers, ours are
 ../s5k4h7-sensor.patch and ../imx582-sensor.patch) are not used.
 Licence: libcamera is LGPL-2.1-or-later; these patches modify it.  The

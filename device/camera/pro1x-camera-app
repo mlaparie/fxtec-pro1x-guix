@@ -241,9 +241,10 @@ LENS_STEP = 0.1
 LENS_MAX_STEP = 0.25
 LENS_TICK_MS = 40
 # Light metering spot (author, 2026-12-11): a long press on the view puts a
-# circle there where the exposure is measured, its size set by a small
-# slider beside it (a share of the picture's short side, %), closed by its
-# × or METER_SECONDS after the last touch on it.  A press is long after
+# circle there where the exposure is measured (only inside the circle,
+# libcamera 0046), its size set by a small slider beside it (a share of
+# the picture's short side, %), closed by its × or METER_SECONDS after the
+# last touch on it.  A press is long after
 # LONG_PRESS_MS without the finger moving more than PRESS_SLOP pixels.
 LONG_PRESS_MS = 500
 PRESS_SLOP = 24
@@ -2213,6 +2214,7 @@ class Camera(Gtk.Application):
         self.tap_window = "<<%d, %d, %d, %d>>" % (wx, wy, ww, wh)
         Gst.util_set_object_arg(self.src, "af-windows", self.tap_window)
         self.src.set_property("ae-metering-mode", 1)            # spot
+        self.meter_circle(False)
         if self.manual:
             GLib.timeout_add(800, self.clear_mark)
             return False
@@ -2331,12 +2333,19 @@ class Camera(Gtk.Application):
             (u1 - u0) * vw * scale, (v1 - v0) * vh * scale)
         Gst.util_set_object_arg(self.src, "af-windows", window)
         self.src.set_property("ae-metering-mode", 1)            # spot
+        self.meter_circle(True)
         print("meter: spot %.2f %.2f, side %d%%, window %s, lens held %s"
               % (m["x"], m["y"], m["size"], window, self.af_hold), flush=True)
         # The exposure it led to, in the log.
         if not m.get("logging"):
             m["logging"] = True
             GLib.timeout_add(1500, self.log_meter)
+
+    def meter_circle(self, on):
+        """The spot measured on the circle inscribed in its window, as
+        drawn (libcamera 0046), or a tap's whole window."""
+        if self.src.find_property("draft-ae-metering-circle"):
+            self.src.set_property("draft-ae-metering-circle", on)
 
     def log_meter(self):
         if self.meter:
@@ -2427,6 +2436,7 @@ class Camera(Gtk.Application):
                                     self.tap_window or "<>")
             self.src.set_property("ae-metering-mode",
                                   1 if self.tap_window else 0)
+            self.meter_circle(False)
         print("meter: closed (%s), window %s" % (
             why, self.tap_window or "none") if restore else
             "meter: closed (%s)" % why, flush=True)

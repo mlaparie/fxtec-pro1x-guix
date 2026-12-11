@@ -433,7 +433,10 @@ to build an FDE userdata image on the host before flashing.")
                 "0042-ipa-simple-Otp-the-camera-module-s-calibration-from-.patch"
                 "0043-ipa-simple-af-Calibrated-range-brightness-free-sharp.patch"
                 "0044-ipa-simple-software_isp-Lens-shading-in-the-viewfind.patch"
-                "0045-ipa-simple-ccm-Less-colour-at-high-gain.patch"))))))
+                "0045-ipa-simple-ccm-Less-colour-at-high-gain.patch"
+                ;; Ours (2026-12-12): spot metering on the circle inscribed
+                ;; in AfWindows, as the camera app draws its spot.
+                "0046-ipa-simple-software_isp-Spot-metering-on-a-circle.patch"))))))
     (synopsis "libcamera with S5K4H7 (front) and IMX582 (rear) sensor support")
     (description
      "libcamera built with driver and tuning-file support for the Pro1X cameras:

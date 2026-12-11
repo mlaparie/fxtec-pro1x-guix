@@ -791,6 +791,14 @@
     "confidence": "confirmed (on the device: headless, IPA debug log)",
     "date": "2026-12-11",
     "source": "device/camera/pro1x-camera-app put_meter/hold_focus; libcamera af.cpp queueRequest (patches 0013, 0020), agc.cpp (0021)"
+   },
+   {
+    "title": "Circular spot metering in a CPU statistics pass: per-line spans, not per-pixel tests",
+    "general": "To meter a circle (or ellipse) inscribed in a rectangular window in a line-based statistics pass, compute once per window change, for each line, the first and last sample group inside the ellipse (one square root per line), then sum only between those bounds. The per-pixel loop keeps its shape; no per-pixel distance test. Use the window as requested (before growing or clipping) for the centre, and clip the spans to the measured area. Keep the autofocus contrast measure on the full rectangle: more edges, and the corners are still the subject.",
+    "instance": "libcamera 0.7.2 software ISP, patch 0046: draft::AeMeteringCircle (libcamerasrc draft-ae-metering-circle) with AeMeteringMode spot. Rear IMX582, 1280x960 stream, AfWindows <<3000,2000,2000,2000>> mapped to a 476x358 frame area: spans cover 133832 of 170408 pixels (0.785, pi/4 = 0.785); spot samples per stats frame 84728 square vs 66936 circle (0.790, with the stats' line skipping). Generation 389, from the libcamera 0046 commit. Exposure difference against a bright corner not measured (no such scene at the time).",
+    "confidence": "confirmed (pixel counts on the phone); exposure effect not verified",
+    "date": "2026-12-12",
+    "source": "headless gst-launch libcamerasrc on the phone, LIBCAMERA_LOG_LEVELS SwStatsCpu/IPASoftExposure DEBUG; device/libcamera/af/0046"
    }
   ],
   "haptics": [
