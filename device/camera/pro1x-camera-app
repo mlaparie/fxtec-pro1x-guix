@@ -241,7 +241,7 @@ LENS_STEP = 0.1
 LENS_MAX_STEP = 0.25
 LENS_TICK_MS = 40
 # Light metering spot (author, 2026-12-11): a long press on the view puts a
-# square there where the exposure is measured, its side set by a small
+# circle there where the exposure is measured, its size set by a small
 # slider beside it (a share of the picture's short side, %), closed by its
 # × or METER_SECONDS after the last touch on it.  A press is long after
 # LONG_PRESS_MS without the finger moving more than PRESS_SLOP pixels.
@@ -332,6 +332,11 @@ scrollbar slider, flowboxchild { border-radius: 0; }
 /* The metering spot's own slider, smaller than the others. */
 scale.meter slider { min-width: 20px; min-height: 20px; }
 scale.meter trough { min-width: 4px; }
+scale.meter highlight { background: #ebdbb2; }
+/* Its close button, easy to see and to hit: solid, larger. */
+button.mark.meterclose, button.mark.meterclose label {
+    background: #ebdbb2; color: #000000; font-size: 20px; font-weight: bold; }
+button.mark.meterclose { min-width: 40px; min-height: 40px; padding: 0; }
 """
 
 
@@ -604,7 +609,7 @@ class Camera(Gtk.Application):
         self.view.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK)
         self.view.connect("button-release-event", self.on_release)
         self.overlay.add(self.view)
-        # Where the focus is measured (author): a square at the tap,
+        # Where the focus is measured (author): a circle at the tap,
         # yellow while scanning, green once focused, red if it failed.
         self.marker = Gtk.DrawingArea()
         self.marker.set_can_focus(False)
@@ -818,7 +823,7 @@ class Camera(Gtk.Application):
         self.inactive_timer = None
 
         # The metering spot's slider and ×, above everything, placed by
-        # place_meter(); the square itself is drawn on the marker.  Not
+        # place_meter(); the circle itself is drawn on the marker.  Not
         # shown by wake()'s show_all.
         self.meter_scale = Gtk.Scale.new_with_range(
             Gtk.Orientation.VERTICAL, METER_SIZES[0], METER_SIZES[1], 1)
@@ -831,6 +836,7 @@ class Camera(Gtk.Application):
         self.meter_scale.connect("button-press-event",
                                  lambda *_: (self.arm_meter(), False)[1])
         self.meter_close = self.tag("✕", lambda *_: self.reset_meter("close"))
+        self.meter_close.get_style_context().add_class("meterclose")
         for w in (self.meter_scale, self.meter_close):
             w.set_halign(Gtk.Align.START)
             w.set_valign(Gtk.Align.START)
@@ -2173,7 +2179,7 @@ class Camera(Gtk.Application):
         # A tap ends a metering spot: focus and exposure both go to the
         # tap, which shares the spot's window (AfWindows).
         self.reset_meter("tap", restore=False)
-        # The square first: a tap did nothing visible while the active
+        # The circle first: a tap did nothing visible while the active
         # area was unknown (author, 2026-11-02: no focus indicator).
         self.mark = (px, py, (1.0, 0.8, 0.0))
         self.marker.queue_draw()
@@ -2363,9 +2369,9 @@ class Camera(Gtk.Application):
         bw = self.meter_close.get_preferred_width()[1]
         bh = self.meter_close.get_preferred_height()[1]
         self.meter_close.set_margin_start(
-            int(min(max(0, cx - side / 2 - bw / 2), ow - bw)))
+            int(min(max(0, cx - side / 2 * math.sqrt(0.5) - bw / 2), ow - bw)))
         self.meter_close.set_margin_top(
-            int(min(max(0, cy - side / 2 - bh / 2), oh - bh)))
+            int(min(max(0, cy - side / 2 * math.sqrt(0.5) - bh / 2), oh - bh)))
 
     def on_meter_size(self, scale):
         if not self.meter:
@@ -2449,11 +2455,12 @@ class Camera(Gtk.Application):
             cr.paint()
         self.draw_aids(area, cr)
         if self.meter:
-            # The metering spot: a square, a small cross at its centre.
+            # The metering spot: a circle, a small cross at its centre.
             cx, cy, side = self.fit_meter()
             cr.set_source_rgba(0.92, 0.86, 0.70, 0.9)
             cr.set_line_width(2)
-            cr.rectangle(cx - side / 2, cy - side / 2, side, side)
+            cr.new_sub_path()
+            cr.arc(cx, cy, side / 2, 0, 2 * math.pi)
             cr.move_to(cx - 6, cy)
             cr.line_to(cx + 6, cy)
             cr.move_to(cx, cy - 6)
@@ -2465,7 +2472,8 @@ class Camera(Gtk.Application):
         side = min(area.get_allocated_width(), area.get_allocated_height()) * 0.16
         cr.set_source_rgb(r, g, b)
         cr.set_line_width(3)
-        cr.rectangle(x - side / 2, y - side / 2, side, side)
+        cr.new_sub_path()
+        cr.arc(x, y, side / 2, 0, 2 * math.pi)
         cr.stroke()
         return False
 
