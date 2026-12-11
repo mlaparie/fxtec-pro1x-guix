@@ -751,6 +751,30 @@
     "confidence": "confirmed (driver and runtime PM source); not run",
     "date": "2026-12-05",
     "source": "drivers/media/pci/intel/ipu-bridge.c device_link_add(..., DL_FLAG_PM_RUNTIME); drivers/base/power/runtime.c rpm_get_suppliers; drivers/media/i2c/dw9800.c, imx582.c (v7.3 + port patches)"
+   },
+   {
+    "title": "Camera module EEPROM calibration gives the useful VCM range: scan autofocus only between the infinity and macro codes",
+    "general": "Module makers store the lens codes focused at infinity and at the macro distance in the module EEPROM (with a flag byte and a sum%255+1 checksum). Contrast AF that sweeps the whole DAC range wastes the positions beyond infinity and below macro, where nothing is ever sharp; restricting full scans to [infinity - margin, macro + margin] halves the coarse pass on a voice-coil lens. The same EEPROM's shading grid can drive the viewfinder's lens shading, not only the photo pipeline.",
+    "instance": "Pro¹x IMX582 + DW9800, EEPROM at24 CCI bus 2 0x50: focus section 0x710 (flag), 0x711 macro code BE16, 0x713 infinity code BE16, checksum at 0x71f; author's unit infinity 375, macro (10 cm) 841. libcamera 0043 scans 343-873: a full coarse pass 5.3 s instead of 8.7 s at 1472x1104 (headless, black frames). Shading grid at 0x21 maps onto the 1984x1488 mode as crop 7936x5952 of 8000x6000. moWerk measured on another unit: nothing in focus below ~350, infinity ~400.",
+    "confidence": "confirmed (EEPROM read and checksums on the device, scan timing); focus quality on a lit scene not measured",
+    "date": "2026-12-11",
+    "source": "device/libcamera/af/0042-0044; nyymi609 fxtec-pro1x-nixos 9a0eabd otp.cpp; moWerk sailfishos-pro1x-mainline d0ca11e (scanStart 288)"
+   },
+   {
+    "title": "A variance sharpness score scales with brightness squared: normalise it before comparing across exposure changes",
+    "general": "The soft ISP's AF statistic is a variance of pixel differences; an AGC step of 15% changes it by ~30%, which looks like a focus loss to a ratio threshold. Divide by the squared mean level above black. Also wait for two consecutive measurements to agree before searching after a loss (the score follows the scene during a pan), and accept a local search only with a clear peak above the window's floor.",
+    "instance": "libcamera 0043 (normalise, steadyChange 0.1, steadyMax 12, localContrast 0.15), from moWerk's 0024 (3 rescans -> 1-2 in 30 s of chart brightness changes) and 0.8 0032. On this port only run on black frames: no refocus behaviour observed yet.",
+    "confidence": "reported (moWerk, measured on his unit); not yet verified here",
+    "date": "2026-12-11",
+    "source": "moWerk sailfishos-pro1x-mainline patches/libcamera/0024, patches/libcamera-0.8/0032; device/libcamera/af/0043"
+   },
+   {
+    "title": "Chroma noise at high gain: desaturate the colour matrix by total gain",
+    "general": "On a software ISP, colour blotches in low light come from chroma noise amplified by the CCM. Mixing the CCM towards grey of the same luminance as gain rises (saturation 1 up to gain 8, 0.85 at 16, 0.6 at 64) removes much of it; put the applied matrix in the metadata so raw-developed photos match.",
+    "instance": "Pro¹x front s5k4h7, dark room, analogue gain 16: chroma/luminance of the processed frame 1.83 -> 1.59 (-13%), two runs each, libcamera 0045 (curve from nyymi609's NixOS port).",
+    "confidence": "confirmed (headless measurement)",
+    "date": "2026-12-11",
+    "source": "device/libcamera/af/0045; fxtec-pro1x-nixos 9a0eabd imx582.yaml lowLightSaturation"
    }
   ],
   "haptics": [

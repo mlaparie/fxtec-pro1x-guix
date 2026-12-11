@@ -1333,6 +1333,16 @@ libcamera 0029 (controls set while streaming were lost: MF, tap windows, EV), 00
 every 2nd frame in photo modes), 0030 (EV after highlights); menus, side tags, sensor-apps
 rotation, video turn, Last photo, front landscapes, lens speed cap.  Author to check: tap AF
 and AF in the 48 MP shapes, EV live, MF without clacking, front rotation, Last photo.
+*** WAIT [#B] Camera: parts of the NixOS and SailfishOS camera work (libcamera 0042-0045, generation 387 from bb28fe9, 2026-12-11)
+Taken: EEPROM calibration in the IPA (0042, nyymi609), AF full scans over the calibrated range
+343-873 with brightness-normalised sharpness, steady-scene wait and clear-peak check (0043,
+moWerk's 0024/0032 ideas), lens shading in the viewfinder and videos on the GPU (0044, nyymi609),
+less colour at high gain (0045).  Headless on the phone, both cameras covered or in the dark: AF
+coarse pass 5.3 s instead of 8.7 s, shading mapped and applied, front chroma -13% at gain 16,
+frame rate within 3%.  Author to check in light: tap AF and refocus after a pan, viewfinder
+corners (brighter, no colour cast), low-light colour.  Left for an A/B in light: nyymi609's AWB
+(CT curve through the EEPROM white reference) and a lower AGC target (ours 2.5 bins; NixOS 0.16,
+moWerk ~1.5 with dE2000 8.65 -> 3.65).
 *** TODO [#C] Camera: 48 MP slow and blotchy
 Works since generation 59 plus 9adf958 (7936x5952, two buffers, any shape): frame 12.6 s after
 the switch in the app, 4.6 s headless; 0.73 GB in use.  Colour blotches in low light (gain 16),

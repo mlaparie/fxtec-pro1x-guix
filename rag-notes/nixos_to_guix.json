@@ -111,6 +111,17 @@
         "confidence": "handover",
         "date": "2026-10-28",
         "source": "commits 1226034, 1b5d016, b62a382, 9ff38c8; README"
+      },
+      {
+        "title": "NixOS libcamera-pro1x-ipa/pipeline patches -> parts ported into our patch stack",
+        "nixos": "device/libcamera/libcamera-pro1x-ipa.patch, libcamera-pro1x-pipeline.patch, imx582.yaml (9a0eabd)",
+        "guix": "device/libcamera/af/0042-0045, device/libcamera/imx582.yaml, s5k4h7.yaml",
+        "status": "partial",
+        "general": "The NixOS port rewrote the simple IPA (zone statistics, AgcMeanLuminance, grey-search AWB along a CT curve, dioptre AF, Otp, Lsc) on plain libcamera 0.7.2, while this port carries moWerk's AF series plus its own patches that the camera app relies on (LensPosition in steps/100, EV, spot metering, AWB lock, vibrance). A wholesale swap would replace those; only self-contained parts were taken: Otp, Lsc with its shader, the low-light CCM desaturation, and the calibrated AF range idea. New files in their patch carry SPDX LGPL-2.1-or-later headers; the repository has no licence of its own.",
+        "instance": "Left out, worth an A/B on a lit scene with the author: their AWB (ctCurve through the module's EEPROM white reference) and their AGC target (relativeLuminanceTarget 0.16; moWerk also found upstream's 2.5-bin target ~2x too bright and measured dE2000 8.65 -> 3.65 with ~1.5). Our AGC still targets 2.5 bins.",
+        "confidence": "confirmed (read in source; builds and runs on the phone)",
+        "date": "2026-12-11",
+        "source": "commits e46a61d, ee5785b, bb28fe9"
       }
     ]
   }
