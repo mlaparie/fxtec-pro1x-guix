@@ -395,17 +395,17 @@ def max_width(dev):
 
 
 def active_area(dev):
-    """The pixel array active area (x, y, w, h), or None."""
+    """The pixel array active area (x, y, w, h), or None.  Read from the
+    properties' text: PyGObject cannot convert their GstValueArray
+    (get_value raised TypeError, so this was always None and taps on the
+    rear camera were mapped onto a 3968x2976 array instead of its
+    8000x6000: windows at half the coordinates; 2026-12-11)."""
     props = dev.get_properties()
     if not props:
         return None
-    ok, value = False, None
-    try:
-        value = props.get_value("api.libcamera.PixelArrayActiveAreas")
-        ok = value is not None and len(value) >= 4
-    except TypeError:
-        ok = False
-    return tuple(int(v) for v in value[:4]) if ok else None
+    m = re.search(r"PixelArrayActiveAreas=\(int\)<\s*(\d+),\s*(\d+),"
+                  r"\s*(\d+),\s*(\d+)", props.to_string())
+    return tuple(int(v) for v in m.groups()) if m else None
 
 
 class Camera(Gtk.Application):
