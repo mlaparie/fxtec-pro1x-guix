@@ -1343,6 +1343,13 @@ frame rate within 3%.  Author to check in light: tap AF and refocus after a pan,
 corners (brighter, no colour cast), low-light colour.  Left for an A/B in light: nyymi609's AWB
 (CT curve through the EEPROM white reference) and a lower AGC target (ours 2.5 bins; NixOS 0.16,
 moWerk ~1.5 with dE2000 8.65 -> 3.65).
+*** WAIT [#B] Camera: long-press metering spot; rear tap windows fixed (generation 388 from d24f0c0, 2026-12-12)
+Long press (500 ms): a metering square with a size slider (5-40 %) and a ×, reset 5 s after the
+last touch; the lens is held (AF manual at its position) so metering elsewhere keeps the focus.
+Taps now act at the release.  Rear tap windows were at half the coordinates (active_area() always
+None): fixed in f265c4c.  Headless on the phone only (synthetic presses, dark scene).  Author to
+check: long press and slider with a finger, exposure on a bright vs dark spot, tap AF now that the
+rear windows are where tapped.
 *** TODO [#C] Camera: 48 MP slow and blotchy
 Works since generation 59 plus 9adf958 (7936x5952, two buffers, any shape): frame 12.6 s after
 the switch in the app, 4.6 s headless; 0.73 GB in use.  Colour blotches in low light (gain 16),
