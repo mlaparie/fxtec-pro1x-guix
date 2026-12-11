@@ -99,6 +99,32 @@ github.com/moWerk/sailfishos-pro1x-mainline, patches/libcamera/, commit
   sums, moves half way to each new estimate (no swing from a passing
   object), and the gains may reach 8 (was 4; blue is 2.4 already under a
   3700 K room light on the IMX582).
+- 0042-0045 (2026-12-11), from the two other ports of the Pro1X,
+  compared with ours: nyymi609's NixOS port (fxtec-pro1x-nixos 9a0eabd,
+  a rewritten simple IPA) and moWerk's SailfishOS port
+  (sailfishos-pro1x-mainline, patches/libcamera 0024 and
+  patches/libcamera-0.8 0032).
+  - 0042: Otp reads the module's EEPROM calibration (lens shading grid,
+    lens codes at infinity and 10 cm) for Af and Lsc.  nyymi609's
+    otp.cpp (LGPL-2.1-or-later per its header), white balance left out.
+  - 0043: full AF scans over the calibrated range plus 32 steps
+    (343-873 on the author's unit, was 0-1023); the sharpness divided
+    by the squared brightness (moWerk's 0024); after a focus loss, a
+    wait for a steady scene, and a local search kept only with a clear
+    peak (moWerk's 0032).  Our code; ideas credited in the patch.
+  - 0044: lens shading in the viewfinder and videos, on the GPU, from
+    the EEPROM grid, the luminance part weaker at high gain.  nyymi609's
+    lsc.cpp and shader (LGPL-2.1-or-later), without its statistics
+    zones and texture folding.  The CPU debayering does not apply it.
+  - 0045: less colour at high gain (lowLightSaturation in the Ccm
+    tuning), nyymi609's idea and curve.
+  Not taken: nyymi609's AGC (AgcMeanLuminance), grey-search AWB along a
+  colour temperature curve, dioptre lens positions, zone statistics,
+  folded zero-copy texture import, AfRange/AfPause/AfTrigger: each
+  replaces one of ours that the app relies on (LensPosition in steps/100,
+  EV, spot metering, AWB lock) or is a rewrite with no measurement to
+  weigh it against ours.  moWerk's 0019-0028 (0.7.2) duplicate our
+  0028/0039 or were dropped by us (0019).
 Their 0001 (old kernel headers) and 0002/0003 (sensor helpers, ours are
 ../s5k4h7-sensor.patch and ../imx582-sensor.patch) are not used.
 Licence: libcamera is LGPL-2.1-or-later; these patches modify it.  The

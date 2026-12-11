@@ -1,5 +1,5 @@
 # libcamera 0.7 software ISP tuning for the Pro1X s5k4h7.
-# Only BlackLevel and Ccm read tuning data; Awb, Adjust and Agc use fixed constants.
+# Only BlackLevel and Ccm read tuning data (no EEPROM, fixed focus); Awb, Adjust and Agc use fixed constants.
 version: 1
 algorithms:
   - BlackLevel:
@@ -37,5 +37,8 @@ algorithms:
           ccm: [  1.9004, -0.9138,  0.0134,
                  -0.1035,  1.3111, -0.2076,
                   0.0338, -0.9037,  1.8699 ]
+      # Less colour at high gain, where chroma noise makes colour blotches
+      # (patch 0045; nyymi609's curve): saturation by the total gain.
+      lowLightSaturation: [ 1.0, 1.0, 8.0, 1.0, 16.0, 0.85, 64.0, 0.6 ]
   - Adjust:
   - Agc:

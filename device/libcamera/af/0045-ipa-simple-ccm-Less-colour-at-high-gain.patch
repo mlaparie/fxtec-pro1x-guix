@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mlaparie <mlaparie@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 02:05:31 +0100
+Subject: [PATCH] ipa: simple: ccm: Less colour at high gain
+
+At high gain chroma noise makes colour blotches (the 48 MP photos at
+gain 16 in low light).  The tuning key lowLightSaturation gives the
+saturation by the total gain (analogue gain times the digital part of
+EV); below 1 the colour matrix is mixed towards the grey of the same
+luminance.  The matrix in the metadata is the one applied, so photos
+developed from the raw stream with it get the same.
+
+The idea and the tuning curve from nyymi609's NixOS port of the Pro1X
+(fxtec-pro1x-nixos, device/libcamera/libcamera-pro1x-ipa.patch and
+imx582.yaml, 9a0eabd).
+
+Pro1X port (fxtec-pro1x-guix), LGPL-2.1-or-later like libcamera.
+---
+ src/ipa/simple/algorithms/ccm.cpp | 34 ++++++++++++++++++++++++++++---
+ src/ipa/simple/algorithms/ccm.h   |  3 +++
+ 2 files changed, 34 insertions(+), 3 deletions(-)
+
+diff --git a/src/ipa/simple/algorithms/ccm.cpp b/src/ipa/simple/algorithms/ccm.cpp
+index ace9c35..732b954 100644
+--- a/src/ipa/simple/algorithms/ccm.cpp
++++ b/src/ipa/simple/algorithms/ccm.cpp
+@@ -8,6 +8,8 @@
+ 
+ #include "ccm.h"
+ 
++#include <algorithm>
++
+ #include <libcamera/base/log.h>
+ #include <libcamera/base/utils.h>
+ 
+@@ -38,6 +40,16 @@ int Ccm::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
+ 
+ 	context.ccmEnabled = true;
+ 
++	/*
++	 * Less colour at high gain, towards the grey of the same luminance:
++	 * lowLightSaturation, saturation by the total gain (analogue times
++	 * the digital part of EV). Colour blotches from chroma noise were the
++	 * worst of the low light pictures. The idea and the tuning from
++	 * nyymi609's NixOS port of the Pro1X (fxtec-pro1x-nixos, 9a0eabd).
++	 */
++	if (tuningData.contains("lowLightSaturation"))
++		lowLightSaturation_ = tuningData["lowLightSaturation"].get<Pwl>();
++
+ 	return 0;
+ }
+ 
+@@ -53,9 +65,25 @@ void Ccm::prepare(IPAContext &context, [[maybe_unused]] const uint32_t frame,
+ 		lastCt_ = ct;
+ 	}
+ 
+-	context.activeState.combinedMatrix =
+-		currentCcm_.value() * context.activeState.combinedMatrix;
+-	frameContext.ccm = currentCcm_.value();
++	Matrix<float, 3, 3> ccm = currentCcm_.value();
++
++	if (lowLightSaturation_) {
++		const double gain = std::max(context.activeState.agc.again, 1.0) *
++				    std::max<double>(context.activeState.agc.digitalGain, 1.0);
++		const float sat = std::clamp(lowLightSaturation_->eval(gain), 0.0, 1.0);
++
++		if (sat < 0.999f) {
++			const float y[3] = { 0.299f, 0.587f, 0.114f };
++			Matrix<float, 3, 3> m;
++			for (unsigned int i = 0; i < 3; i++)
++				for (unsigned int j = 0; j < 3; j++)
++					m[i][j] = (1 - sat) * y[j] + (i == j ? sat : 0.0f);
++			ccm = m * ccm;
++		}
++	}
++
++	context.activeState.combinedMatrix = ccm * context.activeState.combinedMatrix;
++	frameContext.ccm = ccm;
+ }
+ 
+ void Ccm::process([[maybe_unused]] IPAContext &context,
+diff --git a/src/ipa/simple/algorithms/ccm.h b/src/ipa/simple/algorithms/ccm.h
+index b20a7da..e6416a6 100644
+--- a/src/ipa/simple/algorithms/ccm.h
++++ b/src/ipa/simple/algorithms/ccm.h
+@@ -12,6 +12,7 @@
+ #include "libcamera/internal/matrix.h"
+ 
+ #include <libipa/interpolator.h>
++#include <libipa/pwl.h>
+ 
+ #include "algorithm.h"
+ 
+@@ -39,6 +40,8 @@ private:
+ 	unsigned int lastCt_;
+ 	Interpolator<Matrix<float, 3, 3>> ccm_;
+ 	std::optional<Matrix<float, 3, 3>> currentCcm_;
++	/* Saturation by total gain: chroma noise is the worst noise in the dark */
++	std::optional<Pwl> lowLightSaturation_;
+ };
+ 
+ } /* namespace ipa::soft::algorithms */

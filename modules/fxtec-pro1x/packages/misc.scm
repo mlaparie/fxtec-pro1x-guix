@@ -429,10 +429,11 @@ to build an FDE userdata image on the host before flashing.")
                 ;; From the two other Pro1X ports (2026-12-11): the module's
                 ;; EEPROM calibration read by the IPA, the autofocus over the
                 ;; calibrated range with a brightness-free sharpness, lens
-                ;; shading in the viewfinder.
+                ;; shading in the viewfinder, less colour at high gain.
                 "0042-ipa-simple-Otp-the-camera-module-s-calibration-from-.patch"
                 "0043-ipa-simple-af-Calibrated-range-brightness-free-sharp.patch"
-                "0044-ipa-simple-software_isp-Lens-shading-in-the-viewfind.patch"))))))
+                "0044-ipa-simple-software_isp-Lens-shading-in-the-viewfind.patch"
+                "0045-ipa-simple-ccm-Less-colour-at-high-gain.patch"))))))
     (synopsis "libcamera with S5K4H7 (front) and IMX582 (rear) sensor support")
     (description
      "libcamera built with driver and tuning-file support for the Pro1X cameras:
