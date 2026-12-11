@@ -18,6 +18,13 @@ algorithms:
   - BlackLevel:
       # 16-bit value, libcamera uses it >> 8. 4096 = 16/255, matching the sensor helper.
       blackLevel: 4096
+  # Lens shading in the viewfinder and videos (patch 0044; photos get it in
+  # pro1x-develop).  Share of the brightness falloff corrected by the total
+  # gain, as nyymi609 tuned it: full correction quadruples the corners'
+  # noise.  Colour shading is always corrected in full.
+  - Lsc:
+      luminanceStrength: [ 1.0, 0.9, 4.0, 0.8, 12.0, 0.65, 32.0, 0.5 ]
+      maxGain: 4.0
   - Awb:
   # The phone's own calibration: Qualcomm's colour correction (cc13) for this
   # module, from the stock vendor partition (com.qti.tuned.lce_imx582.bin),
