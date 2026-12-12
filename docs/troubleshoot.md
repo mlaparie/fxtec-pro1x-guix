@@ -32,6 +32,7 @@ reboot
 
 The U-Boot menu follows within seconds (pro1x-boot-menu runs in the recovery
 too).  It does not resume a hibernated session: that image is discarded.
+State: pinned on the phone since 2026-12-04, not yet booted there.
 
 **Install or update it**: a phone flashed with `scripts/flash.sh` has it
 from the first boot (CI's rootfs.img from 2026-12-04 on, or an image the
@@ -163,10 +164,12 @@ There is no journalctl: no systemd.
 
 - **No sound, only "Dummy Output":** check `sudo dmesg | grep "fatal
   error"`.  An ADSP crash (sensor core) takes audio with it until reboot.
-- **Slower after some hours (Sway):** swaybar leaks memory (about
-  0.5 GB an hour with the port's bar; being investigated).  Super+Shift+r
-  reloads Sway, which restarts the bar and frees it.
-- **LTE:** seen once, not confirmed; 3G works.
+- **Frozen on wake from suspend:** rare (UFS does not start again; being
+  investigated).  Wait 30 s before a long press: a kernel panic reboots
+  by itself after 10 s and keeps its log in `/var/log/pstore`.
+- **Slower after some hours (Sway):** swaybar's leak was fixed in json-c
+  (2026-10-31); if the bar grows again, Super+Shift+r reloads Sway, which
+  restarts it.
 - **Settings refuse with "not authorized":** there is no logind; the port
   allows its user through polkit rules for the modem, network and sensors.
   Report other actions.

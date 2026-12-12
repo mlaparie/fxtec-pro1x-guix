@@ -125,8 +125,9 @@ profile is made, `/var/lib/waydroid` and the user's
 `~/.local/share/waydroid/data` are symlinks to the active profile's
 directories, `/var/lib/waydroid-profiles/ID/work` and
 `~/.local/share/waydroid/profiles/ID/data`.  Deleting a profile from the
-menu removes both; the Android 11 profile's certified identity lives in
-its `work/overlay/system/build.prop`, `work/overlay/vendor/build.prop` and
+menu removes both.  A profile keeps its image's identity; one given
+another (`pro1x-waydroid-admin profile add lineage-18.1-gapps
+redfin11`) has it in its `work/overlay/system/build.prop`, `work/overlay/vendor/build.prop` and
 the `[properties]` of its `work/waydroid.cfg` (`pro1x-waydroid-admin`
 documents it).
 

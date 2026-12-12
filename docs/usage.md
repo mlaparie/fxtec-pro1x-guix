@@ -165,6 +165,8 @@ of the power key is its Enter, a long one closes it.  In quick actions:
 - Keymap and keybinds help: Keymap shows the keyboard's base layer, and
   the Shift or Fn layer while that key is held (the figure above); Sway
   keys lists the bindings Super+Ctrl+h shows, filtered as you type;
+- NFC: Left turns the radio on or off; Enter or Right opens the wallet,
+  which scans a badge, saves it and replays it (experimental);
 - Automations lists your own scripts in `~/.config/pro1x/automations`,
   which run in the background while they are on and start at login:
   Enter turns one on or off, C-e edits it with `$EDITOR`, "Add a new
@@ -179,9 +181,9 @@ limit) unless the line says otherwise; the lasting ones are in
 ## Calls and messages
 
 Calls (GNOME Calls), SMS and MMS (Chatty) work.  In a call, the mute
-button does nothing yet (the other side still hears you).  On 4G, calls go
-through VoLTE (81voltd), which networks without 2G/3G fallback for calls
-need.  Without the IMS bearer (81voltd down) a call falls back to 3G and
+button is not confirmed to work yet (the other side may still hear you).  On 4G, calls
+both ways go through VoLTE (81voltd), which networks without 2G/3G
+fallback for calls need.  Without the IMS bearer (81voltd down) a call falls back to 3G and
 rings after about 6 s.
 
 MMS need your operator's MMS settings in Chatty (MMSC, MMS APN, proxy with
@@ -193,7 +195,9 @@ downloads them (mobile internet pauses briefly).
 ## Network
 
 - Wi-Fi and mobile data: Phosh quick settings or GNOME Settings; `nmcli`
-  in a terminal; in Sway, quick actions.  Mobile data works on 3G and 4G.
+  in a terminal; in Sway, quick actions (Right on Wi-Fi: the picker, where
+  C-a sets whether a network connects by itself).  Mobile data works on 3G
+  and 4G.
   For WPA2 Enterprise (eduroam…): `nm-connection-editor`.
 - USB cable to a PC: the phone is `172.16.42.1` (`ssh user@172.16.42.1`).
 - Tailscale, if in your configuration: `sudo tailscale up` once.

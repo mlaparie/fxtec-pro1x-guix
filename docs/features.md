@@ -12,18 +12,15 @@ Picked at the text login (tuigreet, remembers user and session):
 - **Phosh**: phone shell (GNOME Settings, Calls, Chatty, Snapshot).
 - **Sxmo on Sway**: starts; needs superd, not packaged yet.
 
-## Works (2026-11-06, Linux 7.3)
+## Works (2026-12-12, Linux 7.3)
 
 Display, touch, GPU; keyboard, Fn layer, backlight; Wi-Fi; Bluetooth
 (audio too); USB SSH; speaker, earpiece, microphones; both cameras
-(Snapshot, early); accelerometer, proximity sensor; battery and charge
-limit; SIM, SMS, MMS, calls (earpiece and speaker; VoLTE on 4G), mobile
-data (3G, 4G); vibration; Tailscale; full-disk encryption.
-
-`main` is on Linux 7.3 since 2026-11-04 (the phone since 2026-11-03), merged before
-the checks below; tag `pre-7.3` is the last `main` on 7.1.  Both cameras work on 7.3
-too, early; calls and audio were checked on 7.3 since.  Not yet checked on 7.3:
-suspend, deep sleep, charging (it goes above the charge limit).
+(early); accelerometer, proximity, light sensor, gyroscope; GPS;
+fingerprint reader; NFC (reading badges); battery and charge limit;
+suspend; SIM, SMS, MMS, calls (earpiece and speaker; VoLTE both ways on
+4G), mobile data (3G, 4G); vibration; Tailscale; full-disk encryption.
+The full table: [README](../README.md#what-works).
 
 ## Phone comforts
 
@@ -84,9 +81,12 @@ suspend, deep sleep, charging (it goes above the charge limit).
   details (2G/3G/4G), mobile data modes and roaming, SIM PIN entry,
   notifications with a preview, camera, lock, charge limit, word completion,
   keyboard layout; Right on Wi-Fi or Bluetooth opens a picker (nmcli-fzf,
-  bluetuith).  A change shows on its line at once, and "failed" in red if it
-  did not work.  "Edit this list" (or Ctrl-E) shows, hides and reorders its lines, kept in
-  ~/.config/pro1x/quick-actions.
+  bluetuith).  The Wi-Fi picker marks the networks that connect by
+  themselves (AUTO column, C-a toggles; a new network does not) and keeps
+  connecting after you leave it, with a notification for the result.  A
+  change shows on its line at once, and "failed" in red if it did not
+  work.  "Edit this list" (or Ctrl-E) shows, hides and reorders its
+  lines, kept in ~/.config/pro1x/quick-actions.
 - App launcher (Super+m): after the app, the workspace to open it on, the
   current one first, so Enter or power twice opens it here.
 - The bottom swipe keeps the focused window focused.
@@ -112,10 +112,17 @@ suspend, deep sleep, charging (it goes above the charge limit).
   whole sensor, shift the finger a little between touches), renames and
   removes fingers.  In Phosh, the lock screen unlocks by finger too, and
   GNOME Settings (Users, Fingerprint Login) enrols and removes fingers.
+- NFC: quick actions' NFC line turns the radio on or off (Left) and opens
+  the wallet, which reads a badge held to the phone, shows its type and
+  UID and saves it.  Replay (the phone answers a reader with a saved
+  badge's UID) is experimental: the chip engages, no reader seen accepting
+  it yet.  Badges with a crypto challenge (DESFire, MIFARE Classic) or on
+  125 kHz cannot be replayed.
 - Android apps with Waydroid: quick actions' Waydroid downloads the image
   (with or without Google Play), starts, freezes, resumes and stops Android,
   opens, installs and removes its apps, and switches between one window and
   a window per app.  config.scm's `autostart?` starts it at login.
+  Files added to the shared folders show in Android at once.
 - Position for Android apps: the modem's GPS fix, through Android's test
   providers; indoors the last fix, its accuracy widening with its age.
   Quick actions' Location: on (always), on (Waydroid running), or off;
@@ -146,10 +153,10 @@ suspend, deep sleep, charging (it goes above the charge limit).
   The first time, the Android already there becomes the profile "Android
   13", its data moved, not copied.  Known sets: LineageOS 20 with Google
   Play (the usual image; Bluetooth and GPS for Android apps work with it)
-  and LineageOS 18.1 (Android 11) with Google Play, pinned, with a
-  certified Pixel 5 identity.  Tested on the phone on 2026-12-04: the
-  Android 13 profile kept its apps and data, and its Bluetooth and GPS;
-  the Android 11 profile boots and presents the Pixel 5 identity.
+  and LineageOS 18.1 (Android 11) with Google Play, pinned, with the
+  image's own identity.  Tested on the phone on 2026-12-04: the Android 13
+  profile kept its apps and data, and its Bluetooth and GPS; the Android
+  11 profile boots.
 - Banking apps and Play Integrity (experimental).  Boursorama reads two
   things from Play Integrity: a Play licence (the app installed by the
   Play Store, under genuine Google Play services with a Google account;
@@ -183,12 +190,18 @@ suspend, deep sleep, charging (it goes above the charge limit).
   (backend `'fex` or `'box64`).  A 32-bit Direct3D 9 game runs with OpenGL
   on the Adreno (2026-11-29); DXVK does not, turnip offering no Vulkan 1.3
   on the Adreno 610.
+- Steam (experimental, no game run yet): `pro1x-steam`, the x86 client
+  under FEX; `steam-arm`, Valve's ARM64 client, with the Armv8.1 atomics
+  this SoC lacks emulated (LSE-Emu); it reaches its login window.
 - The camera app (pro1x-camera-app): photos in 16:9, 4:3 or 1:1, full or
-  half size (48 MP with a later kernel), shown as such in the viewfinder;
-  tap to focus and expose there, or manual focus with a slider; flash off,
+  half size (48 MP, slow), shown as such in the viewfinder;
+  tap to focus and expose there, or manual focus with a slider; a long
+  press for a metering spot, a circle with a size slider; flash off,
   on, auto or torch; timer; zoom by pinch or 1×/2×/4×; ISO, exposure
   compensation, a night mode and a white balance lock; videos with sound
-  on the hardware encoder.  Colours from the phone's stock calibration.
+  on the hardware encoder.  Colours from the phone's stock calibration;
+  lens shading and the focus range from the camera module's own
+  calibration, in the viewfinder and videos too.
   Being tested: some of this has not run on the phone yet (TODO.org).
 - Incoming calls show over the lock screen (not yet tried with a call);
   Calls and the camera open fullscreen in portrait, the previous
@@ -197,7 +210,8 @@ suspend, deep sleep, charging (it goes above the charge limit).
 - Volume and brightness keys show a bar for a second (grey when muted).
 - Screenshots: Fn+Alt+P (region: with Ctrl); camera button opens
   Snapshot, or takes a picture in it.
-- Videos decoded by the phone's hardware (Venus: H.264, HEVC, VP9): mpv
+- Videos decoded by the phone's hardware (Venus: H.264, HEVC; VP9 fails
+  there, so mpv decodes it in software): mpv
   (system settings with `profile=fast`, which leaves the GPU room), and
   Showtime, which hands the decoder's frames straight to the screen (about
   2 % of the CPU for 1080p30).
@@ -210,15 +224,18 @@ suspend, deep sleep, charging (it goes above the charge limit).
   and the proximity sensor leaves it on (a blank screen is not captured),
   and a picked-up call pauses the stream.  wl-cast, the browser stream as a project of its
   own, is being tried beside it ([interactive-stream.md](interactive-stream.md)).
-- SwayFX: blur behind the 90 % opaque foot (Iosevka); foot server for
+- SwayFX 0.6.1: blur behind the 90 % opaque foot (Iosevka); foot server for
   fast menus and terminals.
 - The port's Sway, bar and foot settings follow updates; your own files
   add to them ([configure.md](configure.md#files-outside-configscm)).
 
 ## Not yet
 
-Mute in calls, headphones, NFC, an external screen
-over USB-C (no DisplayPort in the SoC; USB display adapters are planned).  Details: [README](../README.md#what-works),
+Mute in calls (not confirmed), headphones (untested), hibernation (the session does not
+survive it), an external screen over USB-C (no DisplayPort in the SoC; USB
+display adapters are planned).  Suspend works, but froze on wake a few
+times since November (UFS not starting again); being investigated.
+Details: [README](../README.md#what-works),
 [TODO.org](../TODO.org).
 
 ## How it is run
