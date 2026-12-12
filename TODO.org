@@ -39,6 +39,10 @@ Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, se
 [[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user; cancelled 2026-12-04, encryption mandatory).
 
 * State on the phone
+- 2026-12-12 04:13: generation 392 (=main= 3730c68, over Tailscale), userspace only: Waydroid
+  re-arms Android's sleep timer after every unfreeze.  The container manager already running
+  (D-Bus: Resume, auto-wake, app launch) keeps the old code until Android's next start after
+  a reboot; =waydroid container unfreeze= and =waydroid shell= use the new one now.
 - 2026-12-08 00:00: generation 378 (=main= 52bc25a, over Tailscale), userspace only: Wi-Fi
   picker makes new profiles without autoconnect, C-a reloads from the cache only, returns to
   the list after connecting ("Connected to …" 1.5 s, cursor on the network in use).  Tested
@@ -131,6 +135,17 @@ probe, watch GPIO 97 again.
 *** TODO [#B] Recover a dead TA instance (restart the loader, then pro1x-fpd) by itself
 *** TODO [#C] Match rate (moWerk: about one touch in three)
 ** Waydroid
+*** DONE [#A] Android no longer froze by itself after a resume (author, 2026-12-12)
+CLOSED: [2026-12-12]
+Cause: Waydroid's suspend runs once, when Android's user activity timeout fires with no
+window open; a resume without the window being used (Resume, auto-wake, =waydroid shell=)
+left the expired timer, so Android stayed Awake for good (dumpsys power: last user activity
+2 h old, summary 0x4, no wake lock, open_windows 0).  Not the port's watchers: with all of
+them running, one user activity poke froze it 60 s later.  Fix 3730c68: Waydroid's unfreeze
+reports user activity (flag NO_CHANGE_LIGHTS; a plain poke twice in 5 min got Android 13's
+undim detector to hold the screen 10 min).  Verified on generation 392: =waydroid container
+unfreeze= at 04:15:17, frozen by Android at 04:16:17.  Not run: Android 11's form of the
+call; the D-Bus path after the next reboot (the running container manager predates it).
 *** WAIT [#A] Waydroid wake: Bluetooth "seen nearby", per-trigger modes
 2026-12-04, author: waking Android on Bluetooth not confirmed yet.
 2026-12-03: each Bluetooth or Wi-Fi trigger is "seen" or "connected" (Right on its line);

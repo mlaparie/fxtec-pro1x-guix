@@ -931,6 +931,14 @@
         "confidence": "confirmed (on the device)",
         "date": "2026-12-08",
         "source": "Steam logs/bootstrap_log.txt; /root/steam-prefetch.sh and its log on the phone"
+      },
+      {
+        "title": "Waydroid's sleep when unused needs user activity after every resume",
+        "general": "Waydroid's Android freezes its container from PowerManagerService when the user activity timeout fires with no Waydroid window open (persist.waydroid.suspend; patch 'Power: Add proper suspender'). The timeout is scheduled only by user activity, and the check runs once per timeout. A container resumed without its window being used (waydroid container unfreeze over D-Bus, an auto-wake script, 'waydroid shell', which unfreezes and never freezes back) keeps the expired timer and stays awake indefinitely, with mWakefulness=Awake, userActivitySummary=0x4 and lastUserActivityTime from before the freeze. 'input keyevent' does not help without a focused Android window. Fix: report user activity after the unfreeze (service call power userActivity) with USER_ACTIVITY_FLAG_NO_CHANGE_LIGHTS: a plain poke while the screen policy is DIM counts as an undim, and two undims within 5 min make Android 13's ScreenUndimDetector hold a SCREEN_BRIGHT wake lock for 10 min.",
+        "instance": "Pro¹x, Waydroid 1.6.3, LineageOS 20 (Android 13), 2026-12-12: unfrozen at 03:40 with no window, Android stayed Awake (no user activity for 2 h by uptime, open_windows=0, no wake locks); one 'service call power 11 i32 0 i64 <CLOCK_MONOTONIC ms> i32 0 i32 0' froze it 60 s later; a second poke 3 min after a resume got 'UndimDetectorWakeLock' and froze 11 min later; flag 1 twice 20 s apart: summary DIM, no lock, frozen 60 s after the second. Host CLOCK_MONOTONIC equals Android's uptimeMillis (same kernel). Transaction 11 is userActivity on lineage-18.1 (time, event, flags) and lineage-20.0 (displayId, time, event, flags), 10 on lineage-19.1. Fixed in the waydroid package (device/patches/waydroid-resume-idle-timer.patch, helpers.lxc.unfreeze).",
+        "confidence": "confirmed (on the device)",
+        "date": "2026-12-12",
+        "source": "dumpsys power; /var/lib/waydroid/waydroid.log; waydroid/android_vendor_waydroid base-patches-33 0006-Power-Add-proper-suspender.patch; android_hardware_waydroid hwcomposer xdg_toplevel_handle_close (pokes a key on close for the same reason)"
       }
     ]
   }
