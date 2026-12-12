@@ -1,0 +1,46 @@
+Waydroid 1.6.3: restart Android's sleep timer when the container is resumed.
+
+Android's "sleep when unused" (persist.waydroid.suspend; Waydroid's
+PowerManagerService patch "Power: Add proper suspender") freezes the
+container when the user activity timeout fires with no window open.  The
+timeout is scheduled only after user activity, so a container resumed
+without its window being used (Resume, an auto-wake trigger, "waydroid
+shell") never froze again: on the Pro1X, Android 13 stayed Awake for hours
+with lastUserActivityTime from before the freeze (2026-12-12).
+
+For this channel (fxtec-pro1x-guix), GPL-3.0-or-later like Waydroid.
+
+--- a/tools/helpers/lxc.py
++++ b/tools/helpers/lxc.py
+@@ -419,6 +419,31 @@
+     command = ["lxc-unfreeze", "-P",
+                tools.config.defaults["lxc"], "-n", "waydroid"]
+     tools.helpers.run.user(args, command)
++    restart_idle_timer(args)
++
++# Android's sleep timer (persist.waydroid.suspend) only runs after user
++# activity: once it has fired, a container resumed without a window being
++# used (by "waydroid container unfreeze", "waydroid shell" or a script) stays
++# awake for good.  So after a resume, report user activity to the power
++# manager and the timer runs again from now: IPowerManager.userActivity,
++# transaction 11 on Android 11 (time, event, flags) and 13 (display, time,
++# event, flags); the time in SystemClock.uptimeMillis, which is the kernel's
++# CLOCK_MONOTONIC; event OTHER; flag NO_CHANGE_LIGHTS, so that it does not
++# count as undimming the screen (Android 13's undim detector then holds the
++# screen on for minutes).
++def restart_idle_timer(args):
++    now = int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1000)
++    script = ('case "$(/system/bin/getprop ro.build.version.sdk)" in '
++              '30) d= ;; 33) d="i32 0" ;; *) exit 0 ;; esac; '
++              '/system/bin/service call power 11 $d i64 {} i32 0 i32 1'
++              .format(now))
++    command = ["lxc-attach", "-P", tools.config.defaults["lxc"],
++               "-n", "waydroid", "--clear-env", "--",
++               "/system/bin/sh", "-c", script]
++    with suppress(Exception):
++        subprocess.run(command, stdin=subprocess.DEVNULL,
++                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
++                       timeout=10)
+ 
+ ANDROID_ENV = {
+     "PATH": "/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin",

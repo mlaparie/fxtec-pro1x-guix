@@ -28,6 +28,7 @@
   #:use-module (gnu packages python-xyz)
   #:use-module (gnu packages virtualization)
   #:use-module (gnu packages xdisorg)
+  #:use-module (fxtec-pro1x files)
   #:use-module (guix build-system gnu)
   #:use-module (guix build-system pyproject)
   #:use-module (guix gexp)
@@ -158,7 +159,16 @@ binder library that Waydroid talks to Android with.")
               (file-name (git-file-name name version))
               (sha256
                (base32
-                "1kkk83ww4v1p6glnnf4s9s2rfh5vmblvszhn17j4pyqnl950v1nm"))))
+                "1kkk83ww4v1p6glnnf4s9s2rfh5vmblvszhn17j4pyqnl950v1nm"))
+              ;; A resumed container gets Android's sleep timer running
+              ;; again; without it, Android resumed with no window used
+              ;; never froze again.  Tested on Android 13 (2026-12-12);
+              ;; Android 11's call written from its AIDL, not yet run.
+              (patches
+               (list
+                (local-file
+                 (repository-file "device/patches/waydroid-resume-idle-timer.patch")
+                 "waydroid-resume-idle-timer.patch")))))
     (build-system gnu-build-system)
     (arguments
      (list
