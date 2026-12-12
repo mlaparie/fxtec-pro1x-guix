@@ -2371,7 +2371,10 @@ class Camera(Gtk.Application):
             w.set_margin_top(0)
         sw = max(24, self.meter_scale.get_preferred_width()[1])
         sh = max(140, self.meter_scale.get_preferred_height()[1])
-        left = cx - side / 2 - 12 - sw if cx > ow / 2 else cx + side / 2 + 12
+        # On the circle's right; on its left only where there is no room.
+        left = cx + side / 2 + 12
+        if left + sw > ow:
+            left = cx - side / 2 - 12 - sw
         top = min(max(4, cy - sh / 2), oh - sh - 4)
         self.meter_scale.set_margin_start(int(max(0, left)))
         self.meter_scale.set_margin_top(int(max(0, top)))
