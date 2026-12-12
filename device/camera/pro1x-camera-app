@@ -322,9 +322,9 @@ popover.panel { background: rgba(0,0,0,0.7); border: none; border-radius: 0; }
 grid.panel button { min-height: 44px; }
 scale { color: #ebdbb2; font-size: 15px; }
 scale slider { min-width: 28px; min-height: 28px; background: #ebdbb2;
-               border-radius: 0; }
+               border-radius: 100%; }
 scale trough { min-width: 6px; background: rgba(235,219,178,0.4); }
-/* Square corners everywhere but the round shutter (author, 2026-12-11),
+/* Square corners everywhere but the round shutter and slider handles,
    also where the theme rounds them: troughs, the filled part of a slider,
    scroll bars of the settings, focus rings. */
 scale trough, scale highlight, scale fill, scrollbar, scrollbar trough,
