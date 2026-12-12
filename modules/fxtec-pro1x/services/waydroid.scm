@@ -23,6 +23,12 @@
 ;;; again for the new profile (waydroid-bt sets itself up only on the
 ;;; LineageOS 20 image it was made for).
 ;;;
+;;; The hardware keyboard in Android: with us intl in
+;;; pro1x-keyboard-configuration, Android gets the same map with its dead
+;;; keys (waydroid-props, device/waydroid/keyboard-us-intl.kcm); Android
+;;; otherwise maps Waydroid's key codes as plain US.  ' then c gives c with
+;;; acute there, whatever cedilla? says; AltGr+, gives c cedilla.
+;;;
 ;;; The kernel log stays the phone's: every profile gets ro.logd.kernel=false
 ;;; (waydroid-props).  Android 11's logd read /proc/kmsg, took lines from
 ;;; shepherd's system log, and the phone stopped answering (2026-12-06).
@@ -141,6 +147,9 @@
                                #$util-linux "/bin:"
                                ;; waydroid, to rebuild Android's properties.
                                "/run/current-system/profile/bin"))
+        ;; The hardware keyboard's map in Android, for us intl.
+        (setenv "PRO1X_WAYDROID_KCM"
+                #$(local-file (repository-file "device/waydroid/keyboard-us-intl.kcm")))
         (apply execl #$(file-append bash-minimal "/bin/sh") "sh"
                #$(local-file (repository-file "device/waydroid/pro1x-waydroid-props"))
                (cdr (command-line))))))
@@ -151,7 +160,8 @@
    (requirement '(file-systems))
    (one-shot? #t)
    (documentation "Mesa's rendering options in Waydroid's Android (gpu-tiling?,
-gpu-multisample?, untiled-apps), and its logd kept off the kernel log.")
+gpu-multisample?, untiled-apps), its logd kept off the kernel log, and the
+hardware keyboard's map (us intl).")
    (start #~(lambda _
               (zero? (apply system* #$pro1x-waydroid-props-script
                             #$(if (waydroid-gpu-tiling? config)
