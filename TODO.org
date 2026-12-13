@@ -1034,6 +1034,23 @@ Not verified: Valve's FEX and Proton ARM64 under LSE-Emu (their binaries may use
 own SIGILL handling may clash with LSE-Emu's), Hangover listed by the ARM client.
 **** TODO [#B] steam-arm: run as installed (start time, CPU, RAM, LSE traps with the CEF sandbox off)
 **** TODO [#B] steam-arm: author logs in; tests an x86 Linux game (Valve's FEX), a Windows game (Proton ARM64, Hangover)
+**** WAIT [#B] steam-arm: first game install froze the client (2026-12-13)
+App 1145360 (tool: x86 Proton Experimental 1493710, plus SLR4 4183110 and FEX 3127680): at the
+install's start glibc aborted on a corrupted heap in the client's IPC thread; Valve's crash
+handler then deadlocked on malloc's lock (client frozen, SIGTERM blocked), the web helper died
+two minutes later ("Stalled cross-thread pipe").  Cause of the corruption unknown (LSE-Emu
+stubs for the forms used read correct; not excluded).  03d3f27: client output now logged to
+Steam/logs/steam-arm-client.txt; stale /dev/shm/u1000-* cleared at start (a start over the
+killed client's leftovers filled /dev/shm and died with SIGBUS); libssh2 for crash uploads.
+rag-notes guix desktop.  Next: author retries the install (ideally with Proton 11.0 (ARM64)
+or Proton Experimental (ARM64) set in the game's Compatibility properties first); on a
+freeze, read steam-arm-client.txt for glibc's message and kill the client by PID (-9).
+Worse, found while testing: the web helper's runaway shared memory (25 MB /dev/shm segments at
+~3/s until /dev/shm, half the RAM, is full; then SIGBUS in the web helper or the client): three
+of five starts on 2026-12-13 05:27-05:41, and every shutdown.  -cef-disable-gpu-compositing
+did not stop it.  Steam ARM is unusable until this is understood.  Next to try: --nested (does
+the 0x0 / INT_MIN window geometry under the session's Xwayland trigger it?), the helper's
+frame rate or window count.
 Left: login and the client's own use (CPU while browsing, the webhelper's 6 unpatchable LSE
 sites); rebuild the test profile from the updated package; cause of the session deaths
 (the direct start in the session stays untested); mesa-freedreno for AArch64 (not started);
