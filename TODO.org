@@ -39,6 +39,8 @@ Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, se
 [[*Plain =flash.sh= with a btrfs root (=systems/minimal.scm= cannot be flashed)][plain flash.sh]] B to C (no other user; cancelled 2026-12-04, encryption mandatory).
 
 * State on the phone
+- 2026-12-13 04:30: generation 394 (=main= c770553, over Tailscale), userspace only:
+  waydroid-props removes a keyboard layout stored by Android over the us intl map.
 - 2026-12-12 04:13: generation 392 (=main= 3730c68, over Tailscale), userspace only: Waydroid
   re-arms Android's sleep timer after every unfreeze.  The container manager already running
   (D-Bus: Resume, auto-wake, app launch) keeps the old code until Android's next start after
@@ -146,19 +148,18 @@ reports user activity (flag NO_CHANGE_LIGHTS; a plain poke twice in 5 min got An
 undim detector to hold the screen 10 min).  Verified on generation 392: =waydroid container
 unfreeze= at 04:15:17, frozen by Android at 04:16:17.  Not run: Android 11's form of the
 call; the D-Bus path after the next reboot (the running container manager predates it).
-*** NEXT [#A] Hardware keyboard in Android as us intl, dead keys (author, 2026-12-12)
+*** WAIT [#A] Hardware keyboard in Android as us intl, dead keys (author, 2026-12-12)
 Waydroid writes the compositor's Linux key codes to Android's input device
-=wayland_keyboard= (/dev/input/wl_keyboard_events, bus 6, vendor/product 0001), which Android
-maps with /system/usr/keychars/Generic.kcm (dumpsys input, 2026-12-12): plain US, so ' and `
-typed themselves.  Commit a207c8e: waydroid-props puts device/waydroid/keyboard-us-intl.kcm
-(Generic.kcm with XKB's us intl keys and dead keys) at the overlay's
-vendor/usr/keychars/wayland_keyboard.kcm when hardware-keyboard.conf says us intl.  Android's
-own "English (US), International" layout was no use: ' and " plain there, dead acute only on
-AltGr.  ' then c gives c with acute in Android (composition fixed in KeyCharacterMap);
-AltGr+, gives c cedilla.  To do: deploy, =herd start waydroid-props=, restart Android, check
-dumpsys input shows the map, then ' e and ' c by =input keyevent= into a hidden text field.
-Not done yet: the phone stopped answering SSH (USB and Tailscale) at 18:57 and was still
-down 20 min later.
+=wayland_keyboard= (bus 6, vendor/product 0001).  Commit a207c8e: waydroid-props puts
+device/waydroid/keyboard-us-intl.kcm at the overlay's vendor/usr/keychars/wayland_keyboard.kcm
+with us intl.  It still gave 'e for ' e: English (US), International was stored in Android's
+settings for vendor:1,product:1, and Android applies it as an overlay whose keys win (' plain
+there, ` dead).  Commit c770553: waydroid-props removes that stored layout
+(data/system/input-manager-state.xml) while Android is stopped.  2026-12-13, generation 394,
+by key events written into the keyboard pipe: ' e é, ' c ć, ` e è, AltGr+, ç, AltGr+' '.
+Left for the author: ' then space gives the acute accent ´ (U+00B4), not ', and ' then t
+gives ´t: Android's dead keys, fixed in KeyCharacterMap.  Keep ' dead (plain ' on Fn+Sym+')
+or make ' plain (no acute on ')?
 *** WAIT [#A] Waydroid wake: Bluetooth "seen nearby", per-trigger modes
 2026-12-04, author: waking Android on Bluetooth not confirmed yet.
 2026-12-03: each Bluetooth or Wi-Fi trigger is "seen" or "connected" (Right on its line);
