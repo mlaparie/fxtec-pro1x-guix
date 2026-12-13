@@ -55,14 +55,22 @@
 ;;;
 ;;; State (2026-12-08): see TODO.org, "Valve's native ARM64 client".  Without
 ;;; lse-emu, Valve's binaries end with SIGILL at once on the Pro¹x.  With it,
-;;; the client updates itself and reaches its login window.  Not logged in
-;;; yet: Valve's FEX, Proton for arm64 and Hangover under this client are
-;;; untested.  Started directly in the Sway session, a test build ended the
-;;; session twice on 2026-12-07 (cause unknown, not reproduced since);
-;;; --nested avoids that risk.  Valve's files are pinned by the hash in
-;;; their names; Valve replaces them on each client update, so the URLs below
-;;; go stale.  Their symbolic links are entries named with backslashes,
-;;; which unzip extracts as plain files (fixed below).
+;;; the client updates itself and reaches its login window.  Valve's FEX,
+;;; Proton for arm64 and Hangover under this client are untested.  Started
+;;; directly in the Sway session, a test build ended the session twice on
+;;; 2026-12-07 (cause unknown, not reproduced since); --nested avoids that
+;;; risk.  Logged in since 2026-12-09.  2026-12-13: the first game install
+;;; froze the client at its start (glibc found a corrupted heap in the
+;;; client and aborted; Valve's crash handler then waited for malloc's lock
+;;; forever), and its window died two minutes later ("Stalled cross-thread
+;;; pipe"); cause of the corruption unknown.
+;;; In libSDL3 of the web helper, LSE-Emu finds no room for its stubs
+;;; ("no-arena"): six sites trap on every use.
+;;;
+;;; Valve's files are pinned by the hash in their names; Valve replaces them
+;;; on each client update, so the URLs below go stale.  Their symbolic links
+;;; are entries named with backslashes, which unzip extracts as plain files
+;;; (fixed below).
 
 (define-module (fxtec-pro1x packages steam-arm)
   #:use-module (gnu packages base)
@@ -80,6 +88,7 @@
   #:use-module (gnu packages nss)
   #:use-module (gnu packages pulseaudio)
   #:use-module (gnu packages sdl)
+  #:use-module (gnu packages ssh)
   #:use-module (gnu packages video)
   #:use-module (gnu packages vulkan)
   #:use-module (gnu packages xdisorg)
@@ -220,6 +229,15 @@ fi
 export TU_DEBUG=\"${TU_DEBUG:-noconform}\"
 export LD_LIBRARY_PATH=\"$root/steamrtarm64:$root/steamrtarm64/libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"
 cd \"$root\" || exit 1
+# Started from the desktop entry, the client's output (glibc's heap
+# corruption messages, LSE-Emu's) would go nowhere: keep it in a log
+# beside Valve's, with the previous run's.
+if [ ! -t 2 ]; then
+    mkdir -p logs
+    [ -f logs/steam-arm-client.txt ] &&
+        mv -f logs/steam-arm-client.txt logs/steam-arm-client.txt.previous
+    exec > logs/steam-arm-client.txt 2>&1
+fi
 # After installing an update the client exits with 42 and expects to be
 # started again (MAGIC_RESTART_EXITCODE in Valve's steam.sh).
 while :; do
@@ -251,6 +269,9 @@ a script that installs them in the user's Steam directory and starts it.")
     ("libice" ,libice)
     ("libsm" ,libsm)
     ("sdl2" ,sdl2)
+    ;; libssh2 for steamerrorreporter, which uploads crash dumps to Valve
+    ;; ("libssh2.so.1: cannot open shared object file", 2026-12-13).
+    ("libssh2" ,libssh2)
     ("libdrm" ,libdrm)
     ("libnm" ,network-manager)
     ("libx11" ,libx11)
@@ -328,8 +349,23 @@ a script that installs them in the user's Steam directory and starts it.")
 # exits cannot reach the session's Sway.  Close it with Super+Shift+E
 # inside that window.  Logs of the nested Sway in
 # $XDG_RUNTIME_DIR/steam-arm-nested/.
-PATH=~a/bin:~a/bin${PATH:+:$PATH}
+PATH=~a/bin:~a/bin:~a/bin${PATH:+:$PATH}
 container=~a/bin/steam-arm-container
+# Steam's shared memory (/dev/shm/u<uid>-Shm_*, 25 MB each for the web
+# helper's windows, and u<uid>-ValveIPCSharedObj-Steam) stays in /dev/shm,
+# that is in RAM, when Steam ends: on 2026-12-13 the web helper made about
+# 150 of them while the client shut down (3.7 GB, /dev/shm full), and a
+# client started over a killed one's leftovers did the same and died with
+# SIGBUS.  Remove them before and after a run, when no process of this
+# user uses them; the x86 Steam uses the same names.
+clean_shm() {
+    u=$(id -u)
+    if ! grep -qs \"/dev/shm/u$u-\" /proc/[0-9]*/maps &&
+       ! ls -l /proc/[0-9]*/fd 2>/dev/null | grep -q \"/dev/shm/u$u-\"; then
+        rm -f /dev/shm/u$u-Shm_* /dev/shm/u$u-ValveIPCSharedObj-*
+    fi
+}
+clean_shm
 # The x86 Steam's library, shared at its own path so that its games can be
 # added in Settings > Storage instead of downloaded again; not while the
 # x86 Steam runs (both would write its manifests).
@@ -338,7 +374,12 @@ if [ -d \"$x86/steamapps\" ]; then
     export GUIX_SANDBOX_EXTRA_SHARES=\"${GUIX_SANDBOX_EXTRA_SHARES:+$GUIX_SANDBOX_EXTRA_SHARES:}$x86\"
 fi
 case $1 in --nested) STEAM_ARM_NESTED=1; shift ;; esac
-[ \"$STEAM_ARM_NESTED\" = 1 ] || exec \"$container\" \"$@\"
+if [ \"$STEAM_ARM_NESTED\" != 1 ]; then
+    \"$container\" \"$@\"
+    rc=$?
+    clean_shm
+    exit $rc
+fi
 
 dir=${XDG_RUNTIME_DIR:-/tmp}/steam-arm-nested
 mkdir -p \"$dir\"
@@ -369,10 +410,11 @@ WAYLAND_DISPLAY=$(get WAYLAND_DISPLAY) DISPLAY=$(get DISPLAY) \\
     SWAYSOCK=$(get SWAYSOCK) \"$container\" \"$@\"
 rc=$?
 kill $sway 2>/dev/null
+clean_shm
 exit $rc
 "
                         #$(file-append bash-minimal "/bin/sh")
-                        #$coreutils #$sed
+                        #$coreutils #$grep #$sed
                         #$steam-arm-container)))
             (chmod bin #o755)
             (mkdir-p apps)
@@ -387,7 +429,7 @@ Terminal=false
 Type=Application
 Categories=Game;
 " bin)))))))
-    (inputs (list bash-minimal coreutils sed steam-arm-container))
+    (inputs (list bash-minimal coreutils grep sed steam-arm-container))
     (supported-systems '("aarch64-linux"))
     (home-page "https://store.steampowered.com")
     (synopsis "Valve's ARM64 Steam client, for the Pro¹x")
