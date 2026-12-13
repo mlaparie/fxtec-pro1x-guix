@@ -148,6 +148,11 @@ reports user activity (flag NO_CHANGE_LIGHTS; a plain poke twice in 5 min got An
 undim detector to hold the screen 10 min).  Verified on generation 392: =waydroid container
 unfreeze= at 04:15:17, frozen by Android at 04:16:17.  Not run: Android 11's form of the
 call; the D-Bus path after the next reboot (the running container manager predates it).
+*** DONE [#B] Quick actions: adjust Brightness/Volume with the volume keys (author, 2026-12-13)
+Commit 7312aa1, generation 395: Enter or a short power press on the line enters an adjust
+state (◂ value ▸ in yellow); the volume keys step it, held keys repeat; Enter/power again,
+Esc, another line or 5 s idle end it.  Tested with a separate instance driven by its socket
+and pro1x-menu key; not yet tried by hand with the real keys.
 *** DONE [#A] Hardware keyboard in Android as us intl, dead keys (author, 2026-12-12)
 Waydroid writes the compositor's Linux key codes to Android's input device
 =wayland_keyboard= (bus 6, vendor/product 0001).  Commit a207c8e: waydroid-props puts
