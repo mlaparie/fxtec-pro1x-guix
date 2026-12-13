@@ -156,6 +156,12 @@ fi
 rt="${XDG_RUNTIME_DIR:-/tmp}"
 sock="$rt/pro1x-quick-actions.sock"
 osk_flag="$rt/pro1x-quick-actions.osk"   # --bar showed the keyboard
+# The Brightness or Volume line being adjusted: Enter on it (or the power
+# key's short press, pro1x-menu's Enter) writes its key here, and while it
+# is there the volume keys step that line instead of moving (pro1x-menu
+# sends F3/F4).  Enter again, Esc, a move to another line or 5 s without a
+# step remove it; Left and Right step as always (author, 2026-12-13).
+adjust="$rt/pro1x-qa-adjust"
 
 qs_state() {                    # shown, hidden or none
     swaymsg -t get_tree -r 2>/dev/null |
@@ -175,6 +181,7 @@ qs_hide() {
           sleep 1
       done ) &
     swaymsg '[app_id="^quickactions$"] move scratchpad' >/dev/null
+    rm -f "$adjust"
     if [ -f "$osk_flag" ]; then rm -f "$osk_flag"; osk false; fi
 }
 
@@ -1366,10 +1373,15 @@ cache="$rt/pro1x-qs-lines"
 pending="$rt/pro1x-qs-pending"
 
 overlay() {
+    a=; [ -r "$adjust" ] && read -r a < "$adjust"
     while IFS= read -r l; do
         k=${l%% *}
         if [ -f "$pending/$k" ]; then
             printf '%.39s%s\n' "$l" "$(cat "$pending/$k")"
+        elif [ "$k" = "$a" ]; then      # adjusted: its value in bold yellow
+            printf '%.39s\033[1;93m◂ %s ▸\033[0m\n' "$l" \
+                   "$(printf '%s' "${l#???????????????????????????????????????}" |
+                      sed -e 's/\x1b\[[0-9;]*m//g' -e 's/^ *//')"
         else
             printf '%s\n' "$l"
         fi
@@ -2153,7 +2165,21 @@ case "${1:-}" in
     --edit-reset) rm -f "$qa_conf"; exit ;;
     # A step, then the lines, in one run: a held key made two runs per step,
     # about 60 ms each only to start (author, 2026-11-06: sluggish).
-    --step-cached) step "$2" "$3" >/dev/null 2>&1; cached_lines; exit ;;
+    --step-cached)
+        [ -e "$adjust" ] && touch "$adjust"     # 5 s again
+        step "$2" "$3" >/dev/null 2>&1; cached_lines; exit ;;
+    # Enter (or the power key's short press) on Brightness or Volume.
+    # Left by a second press, or by itself after 5 s without a step: one
+    # sleeper until the file's time plus 5 s, no polling.
+    --adjust)
+        printf '%s\n' "$2" > "$adjust"
+        ( while m=$(date -r "$adjust" +%s%3N 2>/dev/null); do
+              left=$(( m + 5000 - $(date +%s%3N) ))
+              if [ "$left" -le 0 ]; then rm -f "$adjust"; qs_reload; break; fi
+              sleep "$((left / 1000)).$(printf %03d $((left % 1000)))"
+          done ) >/dev/null 2>&1 </dev/null &
+        cached_lines; exit ;;
+    --adjust-off) rm -f "$adjust"; cached_lines; exit ;;
     --act) act "$2" >/dev/null 2>&1; exit ;;
     # Right turns an on/off line on, Left turns it off; nothing when it
     # already is (a Left after Enter undid airplane mode, 2026-12-04).
@@ -2241,7 +2267,8 @@ if [ -n "${QS_START_HIDDEN:-}" ]; then
 fi
 set --
 [ -n "${QS_RESIDENT:-}" ] &&
-    set -- --listen="$sock" --bind="esc:execute-silent($self --hide)"
+    set -- --listen="$sock" \
+        --bind="esc:transform:[ -e $adjust ] && echo \"reload($self --adjust-off)\" || echo \"execute-silent($self --hide)\""
 # The notification preview, on the Notifications line only: right in
 # landscape, below in portrait (author), from the window's shape in
 # characters.  No <SIZE(...) in --preview-window: it compares the preview's
@@ -2249,11 +2276,16 @@ set --
 # On focus in the background (bg-transform, the last one only): a
 # transform there made fzf wait ~20 ms for a shell on every row, and a
 # scroll went on after the finger stopped (author, 2026-11-06).
-preview='[ {1} = notif ] && [ {3} != 0 ] || { echo hide-preview; exit; }
+# The cursor moved off the line being adjusted: that ends the adjusting.
+preview='r=
+         if [ -e '"$adjust"' ] && [ {1} != "$(cat '"$adjust"')" ]; then
+             rm -f '"$adjust"'; r="reload('"$self"' --cached)+"
+         fi
+         [ {1} = notif ] && [ {3} != 0 ] || { echo "${r}hide-preview"; exit; }
          if [ "$FZF_COLUMNS" -gt $((FZF_LINES * 2)) ]; then
-             echo "change-preview-window(right,$((FZF_COLUMNS * 45 / 100 + 3)),wrap,border-left)+show-preview"
+             echo "${r}change-preview-window(right,$((FZF_COLUMNS * 45 / 100 + 3)),wrap,border-left)+show-preview"
          else
-             echo "change-preview-window(down,50%,wrap,border-top)+show-preview"
+             echo "${r}change-preview-window(down,50%,wrap,border-top)+show-preview"
          fi'
 # The last lines at once if there are any (a restart of the menu), read
 # again behind it; else read first (each fzf draws once its lines are in).
@@ -2271,7 +2303,9 @@ cached_lines |
         --bind="focus:bg-cancel+bg-transform:$preview" \
         --bind="load:transform:$preview" \
         --bind="resize:transform:$preview" \
-        --bind="enter:transform:case {1} in
+        --bind="enter:transform:[ -e $adjust ] && { echo \"reload($self --adjust-off)\"; exit; }
+                case {1} in
+                  bright|volume) echo \"reload($self --adjust {1})\" ;;
                   hotspot|timezone|energy|stream|tests|automations|fingerprint|waydroid|nfc|keys) echo \"execute($self --tool {1})+reload-sync($self --refreshed {1})\" ;;
                   wwan|operator|feedback|cpu|orient|charge|wifi|bluetooth|location|rotation|layout|audio|dicts|apps|touchpad|x86) echo \"execute($self --choose {1})+reload-sync($self --refreshed {1})\" ;;
                   sim) echo \"execute($self --choose sim)+reload($self --lines)\" ;;

@@ -145,6 +145,9 @@ of the power key is its Enter, a long one closes it.  In quick actions:
 - Right and Left step brightness and volume, and turn airplane mode,
   caffeine, torch and the on-screen keyboard on and off; Right opens the
   Wi-Fi and Bluetooth tools; Left on another line closes quick actions;
+- Enter or a short power press on Brightness or Volume adjusts it (value
+  in yellow between ◂ ▸): the volume keys then step it, held keys repeat;
+  Enter, the power key again, Esc, another line or 5 s idle end it;
 - the Notifications line opens them, with the text beside (landscape) or
   below (portrait); Del dismisses one;
 - the GPU monitor line opens nvtop (GPU load, clock, GPU time per app),
