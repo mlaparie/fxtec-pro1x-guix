@@ -939,6 +939,14 @@
         "confidence": "confirmed (on the device)",
         "date": "2026-12-12",
         "source": "dumpsys power; /var/lib/waydroid/waydroid.log; waydroid/android_vendor_waydroid base-patches-33 0006-Power-Add-proper-suspender.patch; android_hardware_waydroid hwcomposer xdg_toplevel_handle_close (pokes a key on close for the same reason)"
+      },
+      {
+        "title": "Waydroid: a keyboard layout stored by Android's settings overlays the device's key character map",
+        "general": "Android applies a keyboard layout chosen for a device (Settings, Physical keyboard; stored per vendor:product in /data/system/input-manager-state.xml) as an OVERLAY key character map over the device's own .kcm: every key the layout defines replaces the device map's key. Waydroid's devices are all vendor 1 product 1, so one stored choice covers wayland_keyboard, and dumpsys input still names only the device's own KeyCharacterMapFile, which hides the overlay. A custom device .kcm (vendor/usr/keychars/wayland_keyboard.kcm) therefore only fully applies with no layout stored. Android's dead keys also differ from XKB's: a dead key then space, or then a letter it does not combine with, gives the spacing accent from KeyCharacterMap's fixed table (U+0301 gives U+00B4), never a plain apostrophe. Test keys without anyone typing: write struct input_event records (CLOCK_MONOTONIC times, as the hwcomposer does; zero times are dropped as stale) into the container's /dev/input/wl_keyboard_events from the host (as /proc/<container init>/root/dev/input/...), each key's press and release in one write (separate writes about 30 ms apart got 50 ms key repeats), and read the focused field with uiautomator dump. Never read that FIFO: it would take the user's keystrokes.",
+        "instance": "Pro¹x, Waydroid 1.6.3, LineageOS 20, android-13 profile, 2026-12-13: with device/waydroid/keyboard-us-intl.kcm installed (commit a207c8e) and English (US), International stored for vendor:1,product:1, ' then e gave 'e while ` then e gave è (the overlay defines APOSTROPHE plain and GRAVE dead). State file removed with Android stopped: ' e gave é, ' c ć, ` e è, Shift+' e Ë, Shift+6 a Â, AltGr+, ç, AltGr+' '; ' space gave U+00B4, ' t U+00B4 t. Waydroid's own patch (base-patches-33 0017) adds keyboard_layout_<first word of the XKB layout name, lowercased> at boot: 'english' for us(intl), a layout that does not exist, so no overlay. pro1x-waydroid-props now removes a stored layout while Android is stopped.",
+        "confidence": "confirmed",
+        "date": "2026-12-13",
+        "source": "dumpsys input; /data/system/input-manager-state.xml (ABX); waydroid/android_vendor_waydroid base-patches-33 frameworks/base 0017-InputManager-Add-default-waydroid-keylayout.patch and frameworks/native 0004-EventHub-Add-wayland-inputs-support.patch; android_hardware_waydroid hwcomposer/wayland-hwc.cpp send_key_event"
       }
     ]
   }

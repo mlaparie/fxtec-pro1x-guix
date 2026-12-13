@@ -27,7 +27,10 @@
 ;;; pro1x-keyboard-configuration, Android gets the same map with its dead
 ;;; keys (waydroid-props, device/waydroid/keyboard-us-intl.kcm); Android
 ;;; otherwise maps Waydroid's key codes as plain US.  ' then c gives c with
-;;; acute there, whatever cedilla? says; AltGr+, gives c cedilla.
+;;; acute there, whatever cedilla? says; AltGr+, gives c cedilla.  A layout
+;;; picked in Android's settings would cover that map: waydroid-props
+;;; removes it before Android starts.  ' then space gives an acute accent
+;;; in Android, not '; AltGr+' gives '.
 ;;;
 ;;; The kernel log stays the phone's: every profile gets ro.logd.kernel=false
 ;;; (waydroid-props).  Android 11's logd read /proc/kmsg, took lines from

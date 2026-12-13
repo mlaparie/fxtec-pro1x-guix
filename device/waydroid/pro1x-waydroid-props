@@ -58,6 +58,16 @@
 # the overlay gets $PRO1X_WAYDROID_KCM as that device's map
 # (vendor/usr/keychars/wayland_keyboard.kcm); with another layout, a map put
 # there before is removed.  Android reads it when it starts.
+# A layout picked in Android's Settings (Physical keyboard) for that device
+# is an overlay over this map, and its keys win: with English (US),
+# International, ' was plain again while ` stayed dead (2026-12-13).  So
+# with the map, the layout Android stored (data/system/
+# input-manager-state.xml in the user's Waydroid data) is removed, only
+# while Android is stopped (a running Android would write it back).
+# Android's dead keys differ from XKB's in one way: a dead key then space,
+# or then a letter it does not combine with, gives the spacing accent
+# (' space is acute U+00B4, ' t is U+00B4 t; KeyCharacterMap's own table),
+# not '; a plain ' is AltGr+' (Fn+Sym+').
 
 set -u
 cfg=/var/lib/waydroid/waydroid.cfg
@@ -77,6 +87,21 @@ esac
 shift 2
 wrap="env FD_MESA_DEBUG=sysmem"
 
+# The keyboard layout Android stored, which would cover the map (see above).
+drop_layout() {
+    local user home state
+    [ -d /sys/fs/cgroup/lxc.payload.waydroid ] && return 0
+    user=$(awk -F= '$1 == "USER_NAME" { print $2 }' /etc/pro1x/waydroid.conf 2>/dev/null)
+    [ -n "$user" ] || return 0
+    home=$(awk -F: -v u="$user" '$1 == u { print $6 }' /etc/passwd)
+    state=$home/.local/share/waydroid/data/system/input-manager-state.xml
+    [ -n "$home" ] && [ -f "$state" ] || return 0
+    awk 'index($0, "keyboard_layout_") { found = 1 } END { exit !found }' "$state" ||
+        return 0
+    rm -f "$state" &&
+        logger -t pro1x-waydroid-props "keyboard map: Android's stored layout removed"
+}
+
 # The keyboard map (see above), before the properties, which may exit early.
 keyboard_map() {
     local kcm=/var/lib/waydroid/overlay/vendor/usr/keychars/wayland_keyboard.kcm
@@ -86,6 +111,7 @@ keyboard_map() {
     [ "$XKB_LAYOUT" = us ] && [ "$XKB_VARIANT" = intl ] &&
         want=${PRO1X_WAYDROID_KCM:-}
     if [ -n "$want" ]; then
+        drop_layout
         [ -f "$kcm" ] && [ "$(cat "$kcm")" = "$(cat "$want")" ] && return 0
         mkdir -p "${kcm%/*}" &&
             cp --no-preserve=mode,ownership "$want" "$kcm" &&
