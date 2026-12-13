@@ -269,9 +269,11 @@ a script that installs them in the user's Steam directory and starts it.")
     ("libice" ,libice)
     ("libsm" ,libsm)
     ("sdl2" ,sdl2)
-    ;; libssh2 for steamerrorreporter, which uploads crash dumps to Valve
-    ;; ("libssh2.so.1: cannot open shared object file", 2026-12-13).
+    ;; libssh2 and libzstd for steamerrorreporter, which uploads crash
+    ;; dumps to Valve ("libssh2.so.1: cannot open shared object file",
+    ;; then libzstd.so.1, 2026-12-13).
     ("libssh2" ,libssh2)
+    ("zstd" ,zstd "lib")
     ("libdrm" ,libdrm)
     ("libnm" ,network-manager)
     ("libx11" ,libx11)
