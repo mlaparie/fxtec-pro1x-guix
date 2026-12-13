@@ -80,12 +80,17 @@
         ;; nfc-robust makes power-up a real VEN reset and self-heals a chip
         ;; that stopped answering I2C (which hung the driver in D state on an
         ;; unbind/rebind); EXPERIMENTAL, never run, needs its own CI build.
-        ;; UFS resume after suspend (2026-12-05: the UFS PHY never became
-        ;; ready on one resume, the root file system was lost): the PHY
-        ;; waits up to 1 s for ready, as the stock driver does, and logs its
-        ;; state when ready comes late or never.  The supply patches
-        ;; (ufs-refclk-supply, ufs-phy-supplies: the stock tree's votes) are
-        ;; kept out until that log points at the supplies.  Not yet run.
+        ;; UFS resume after suspend (2026-12-05 and 12-07: the UFS PHY never
+        ;; became ready on one resume, the root file system was lost): the
+        ;; PHY waits up to 1 s for ready, as the stock driver does, and logs
+        ;; its state when ready comes late or never (qmp-ufs-pcs-wait, in
+        ;; the kernel since gen 372, never exercised).  Since 2026-12-13 the
+        ;; PHY rails are voted as the stock tree does (ufs-phy-supplies:
+        ;; L4A 0.925 V and the PHY loads sent to the RPM, so the LDO runs in
+        ;; high-power mode at the cold start a resume is; ufs-refclk-supply:
+        ;; L18A 1.232 V, the UFS reference clock pad).  Linux starts the UFS
+        ;; PHY from unpowered rails only at a resume from spm_lvl 5; at boot
+        ;; the bootloader's votes are still applied.  Not yet run.
         '("panelgap" "dpugap" "qrtr-modem-wake" "charger-awake-switch"
           "kbd-backlight-on" "qseecom-tee" "tzmem-bridge-errno"
           "qseecom-listener-rounds" "qseecom-inout" "imx582-4x3" "imx582-48mp"
@@ -93,7 +98,7 @@
           "hibernate-debug" "adreno-zap-hibernate"
           "bt-le-conn-nodup" "ath-country-ie-no-ir"
           "nfc" "nfc-init" "nfc-replay" "nfc-data" "nfc-robust"
-          "qmp-ufs-pcs-wait"))))
+          "qmp-ufs-pcs-wait" "ufs-phy-supplies" "ufs-refclk-supply"))))
 
 (define-public linux-pro1x
   (package

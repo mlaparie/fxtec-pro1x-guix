@@ -1,9 +1,9 @@
 From: fxtec-pro1x-guix
 Subject: [PATCH] arm64: dts: qcom: sm6115-pro1x: L18A at 1.232 V for the UFS reference clock pad
 
-UNUSED for now (author, 2026-12-05): not in linux-pro1x's patch list.
-Only the PHY wait and its log (qmp-ufs-pcs-wait) are applied, until
-that log shows the supplies are at fault.
+Applied since 2026-12-13 as the fix candidate for the resume crashes
+(kept out 2026-12-05 to 12-13, when only qmp-ufs-pcs-wait was applied).
+Rationale in rag-notes hardware.json (power) and the commit message.
 
 L18A feeds the UFS reference clock pad (vdd-hba here; downstream's
 qcom,vddp-ref-clk-supply) and the DSI PHY.  Its constraints were the
