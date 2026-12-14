@@ -244,6 +244,9 @@ case "${1:-}" in
             cur=$((cur - max / 10)); (( cur < 1 )) && cur=1
         fi
         echo "$cur" > "$bl/brightness"
+        # Put back at session start (pro1x-osd daemon).
+        state=${XDG_STATE_HOME:-$HOME/.local/state}/pro1x
+        mkdir -p "$state" && printf '%s\n' "$cur" > "$state/brightness"
         wake bright ;;
     *)
         echo "usage: pro1x-status watch BLOCK | temp|bright|bt|stream|hotspot|mobile | bt-toggle | bright-up|bright-down" >&2

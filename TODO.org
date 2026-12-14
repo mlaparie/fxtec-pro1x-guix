@@ -1062,6 +1062,15 @@ sites); rebuild the test profile from the updated package; cause of the session 
 liblse_emu needs dlsym@GLIBC_2.34 (everything else GLIBC_2.17), so it will not load in
 sniper's glibc 2.31 inside pressure-vessel.
 ** Sway session
+*** WAIT [#B] Brightness and volume kept across reboots (not yet deployed)
+2026-12-14, phone just booted: backlight at 127 of 255, the driver's default; nothing saved
+it.  Now pro1x-osd (keys, quick actions) and pro1x-status (bar) save the level to
+=~/.local/state/pro1x/brightness=, and =pro1x-osd daemon= puts it back at session start,
+never 0.  Volume: WirePlumber already keeps it (=~/.local/state/wireplumber/default-routes=,
+rewritten within 4 s of a =wpctl set-volume=; this boot came back with a Speaker volume
+of 106 %, inferred from pro1x-osd's note of the level before the first key press).  Previous boot ended in the suspend crash of 23:08 (sync_on_suspend is
+1, so saved state was on disk).  To check after the deploy: brightness after a reboot and
+after a Sway restart; ask the author which volume case they saw lost (another output?).
 *** NEXT [#A] Awake draw with the panel off (240 mA, 2026-12-05): what holds the SoC up
 Author: "I would love to decrease our draw when not suspended too."  Baseline from the
 2026-12-05 night (Android stopped, panel off, never suspended): about 240 mA / 910 mW,
