@@ -1191,7 +1191,7 @@ there mainline votes L4A at 0.488 V and sends the RPM no load, where the stock t
 not measured.  Fix candidate 44fe89a: pro1x-ufs-phy-supplies and pro1x-ufs-refclk-supply
 applied (the 1 s PCS wait stays); CI branch =ci-ufs-supplies=, run 49170707919; worktree
 =../fxtec-pro1x-guix-ufs=.  No SM6115 report of this upstream or in postmarketOS.
-Test: =scripts/pro1x-suspend-stress.sh= (copied to the phone as =/root/pro1x-suspend-stress.sh=),
+Test: =pro1x-suspend-stress= (quick actions > Tests > Test 5, or =sudo pro1x-suspend-stress -n 20=),
 RTC-wake cycles of 30 s to 10 min, UFS lines per resume, stops at the first error; 100 clean
 cycles (about 4 h) leave 5 % of the old 1/35 rate, 150 leave 1 %.  Steps with the author:
 1. Import CI's kernel (sudo): =gh run download 49170707919 -R mlaparie/fxtec-pro1x-guix -n kernel-pro1x -D /tmp/k=,
@@ -1200,7 +1200,7 @@ cycles (about 4 h) leave 5 % of the old 1/35 rate, 150 leave 1 %.  Steps with th
    stop it if it starts building linux-pro1x.  Kernel and DTB change: reboot; fallback gen 395.
 3. After the boot: =regulator_summary= l4 925 mV, l18 1232 mV, a load column on l4/l12 while
    UFS is awake; display, USB network, charging; =dmesg | grep -i -e qmp-ufs -e ufshcd= quiet.
-4. =ssh root@phone 'sh /root/pro1x-suspend-stress.sh -n 20'= with the author present (about
+4. Test 5 in quick actions > Tests with the author present (about
    1 h), mostly unplugged; then longer batches (-n 40) while the author is around.  An
    optional first batch on gen 395 would tell whether the 1 s wait alone saves resumes
    ('PCS ready after N us'), at the risk of a crash per batch.

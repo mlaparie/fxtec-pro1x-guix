@@ -1681,7 +1681,7 @@ lines() {
         "torch       Torch                      $(dim "$t")" \
         "waydroid    Waydroid                   $(dim "$(cat "$d/waydroid")")" \
         "stream      Stream                     $(stream_state)" \
-        "tests       Tests                      car stream ways, Tesla key logs" \
+        "tests       Tests                      car stream ways, Tesla key logs, suspend" \
         "automations Automations                $(dim "$(pro1x-automations --count)")" \
         "bluetooth   Bluetooth                  $(dim "$bt")" \
         "wifi        Wi-Fi                      $(dim "$wifi")$( [ "$wifi" = on ] && cat "$d/wifiinfo")" \

@@ -475,10 +475,10 @@
       {
         "title": "A suspend stress test for an author-present session: RTC-wake cycles logged per resume, synced before each suspend",
         "general": "To test a resume fix whose failure crashes the phone, run many short suspends while the author is there to type the passphrase: a root script arms a relative RTC alarm (+N to /sys/class/rtc/rtc0/wakealarm), writes 'mem' to /sys/power/state, and after each wake logs one line (planned and real length, wake source from /sys/class/wakeup counts, qcom_stats vmin delta, battery, cable, the kernel's UFS lines since a /dev/kmsg marker) and fsyncs it; a 'start' line synced before each suspend names the cycle that died. It stops at the first UFS error. It takes the same precautions as the port's sleep script (panel off, UART/IPA/gpio-keys wakeups off, modem wakes off, console level 7 for the pstore console). With a prior failure rate of 1/35, 100 clean cycles leave 5 % of the old behaviour, 150 leave 1 %; lengths from 30 s to 10 min average 2.5 min, so 100 cycles take about 4 h.",
-        "instance": "scripts/pro1x-suspend-stress.sh (-n cycles, -d lengths, -l log, -k keep going, -x dry run without suspending). Written 2026-12-13 for the UFS PHY resume crashes; a dry run on the phone was interrupted when the phone went offline (cause unknown at the time of writing), so the real run is untested.",
+        "instance": "device/sway/pro1x-suspend-stress (-n cycles, -d lengths, -l log, -k keep going, -x dry run without suspending). Written 2026-12-13 for the UFS PHY resume crashes; a dry run on the phone was interrupted when the phone went offline (cause unknown at the time of writing), so the real run is untested.",
         "confidence": "handover",
         "date": "2026-12-13",
-        "source": "scripts/pro1x-suspend-stress.sh; device/sway/pro1x-sleep"
+        "source": "device/sway/pro1x-suspend-stress; device/sway/pro1x-sleep"
       }
     ],
     "licensing": [

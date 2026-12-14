@@ -640,6 +640,8 @@ the disk (services/fde.scm)."
                               "/run/current-system/profile/sbin/halt, "
                               "/run/current-system/profile/sbin/reboot, "
                               "/run/current-system/profile/bin/pro1x-sleep, "
+                              ;; Quick actions' Tests: the suspend stress test.
+                              "/run/current-system/profile/bin/pro1x-suspend-stress, "
                               ;; Quick actions' hotspot: expel, ban.
                               "/run/current-system/profile/bin/pro1x-hotspot-admin, "
                               ;; Wi-Fi power saving: quick actions, streams.

@@ -230,6 +230,16 @@ info() {                        # info WHAT KEY
             if s=$(sudo -n /run/current-system/profile/bin/pro1x-bt-log status 2>/dev/null) && [ -n "$s" ]; then
                 echo "Logging now: $s"
             fi ;;
+        test:5)
+            echo "Suspends and wakes the phone 20 times, by its alarm clock, from 30 s to 10 min asleep: about an hour.  It stops by itself at the first storage error on waking, the crash this test looks for.  Best unplugged."
+            echo
+            echo "To stop it early: press the power key (it ends at that wake), or choose Test 5 again."
+            echo
+            echo "If it crashes, the phone reboots by itself into the passphrase prompt; the log is /var/log/pro1x-suspend-stress.log."
+            if s=$(sudo -n /run/current-system/profile/bin/pro1x-suspend-stress -q 2>/dev/null) && [ -n "$s" ]; then
+                echo
+                echo "Running now: $s"
+            fi ;;
         approve:off) echo "The access key alone lets a viewer in." ;;
         approve:tap) echo "A notification on the phone: a tap lets the viewer in." ;;
         approve:fingerprint)
@@ -828,9 +838,25 @@ bt_log_test() {
     fi
 }
 
+# Test 5: the suspend stress test (pro1x-suspend-stress, as root through
+# sudo): the same entry starts and stops it.
+stress_test() {
+    stress="sudo -n /run/current-system/profile/bin/pro1x-suspend-stress"
+    if [ -n "$($stress -q 2>/dev/null)" ]; then
+        $stress -s
+        notice "Test 5: stopped.  The log is /var/log/pro1x-suspend-stress.log."
+    else
+        setsid $stress -n 20 >/dev/null 2>&1 </dev/null &
+        echo "$(date '+%F %T') test 5: suspend stress test started" >> "$tests_log"
+        notice "Test 5: the screen goes off in a few seconds and the phone sleeps and wakes by itself for about an hour.  The power key stops it."
+        leave_menu
+    fi
+}
+
 run_test() {                    # run_test N
     n=$1
     [ "$n" = 4 ] && { bt_log_test; return; }
+    [ "$n" = 5 ] && { stress_test; return; }
     case "$n" in
         1) missing=$(funnel_missing)
            [ -z "$missing" ] || { notice "Test 1 needs Tailscale Funnel: $missing"; return; } ;;
@@ -871,7 +897,8 @@ tests_menu() {
         1 "Test 1  Funnel, VIDEO: page by Tailscale, video and touch by WebRTC" \
         2 "Test 2  Another hotspot, the phone's IPv6 address (own certificate)" \
         3 "Test 3  Another hotspot, IPv6 by the HTTPS name (trusted certificate)" \
-        4 "Test 4  Tesla phone key, Waydroid's Bluetooth: logs (start/stop)" |
+        4 "Test 4  Tesla phone key, Waydroid's Bluetooth: logs (start/stop)" \
+        5 "Test 5  Suspend and wake 20 times, about an hour (start/stop)" |
         pick_info "tests" test)
     [ -n "$choice" ] && run_test "$choice"
 }
