@@ -240,6 +240,14 @@ info() {                        # info WHAT KEY
                 echo
                 echo "Running now: $s"
             fi ;;
+        test:6)
+            echo "As test 5 with long sleeps, for the night: 8 sleeps of 30 min to 2 h, about 9 hours.  The crashes so far came after long sleeps.  Plugged in or not, as at night.  Calls and texts do not wake the phone meanwhile: they show at its next wake."
+            echo
+            echo "To stop it: press the power key (it ends at that wake), or choose Test 5 or 6 again."
+            if s=$(sudo -n /run/current-system/profile/bin/pro1x-suspend-stress -q 2>/dev/null) && [ -n "$s" ]; then
+                echo
+                echo "Running now: $s"
+            fi ;;
         approve:off) echo "The access key alone lets a viewer in." ;;
         approve:tap) echo "A notification on the phone: a tap lets the viewer in." ;;
         approve:fingerprint)
@@ -840,15 +848,15 @@ bt_log_test() {
 
 # Test 5: the suspend stress test (pro1x-suspend-stress, as root through
 # sudo): the same entry starts and stops it.
-stress_test() {
+stress_test() {                 # stress_test ARGS
     stress="sudo -n /run/current-system/profile/bin/pro1x-suspend-stress"
     if [ -n "$($stress -q 2>/dev/null)" ]; then
         $stress -s
-        notice "Test 5: stopped.  The log is /var/log/pro1x-suspend-stress.log."
+        notice "Test $n: stopped.  The log is /var/log/pro1x-suspend-stress.log."
     else
-        setsid $stress -n 20 >/dev/null 2>&1 </dev/null &
-        echo "$(date '+%F %T') test 5: suspend stress test started" >> "$tests_log"
-        notice "Test 5: the screen goes off in a few seconds and the phone sleeps and wakes by itself for about an hour.  The power key stops it."
+        setsid $stress "$@" >/dev/null 2>&1 </dev/null &
+        echo "$(date '+%F %T') test $n: suspend stress test started" >> "$tests_log"
+        notice "Test $n: the screen goes off in a few seconds and the phone sleeps and wakes by itself.  The power key stops it."
         leave_menu
     fi
 }
@@ -856,7 +864,8 @@ stress_test() {
 run_test() {                    # run_test N
     n=$1
     [ "$n" = 4 ] && { bt_log_test; return; }
-    [ "$n" = 5 ] && { stress_test; return; }
+    [ "$n" = 5 ] && { stress_test -n 20; return; }
+    [ "$n" = 6 ] && { stress_test -n 8 -d "1800 3600 7200 3600 1800 7200 3600 5400"; return; }
     case "$n" in
         1) missing=$(funnel_missing)
            [ -z "$missing" ] || { notice "Test 1 needs Tailscale Funnel: $missing"; return; } ;;
@@ -898,7 +907,8 @@ tests_menu() {
         2 "Test 2  Another hotspot, the phone's IPv6 address (own certificate)" \
         3 "Test 3  Another hotspot, IPv6 by the HTTPS name (trusted certificate)" \
         4 "Test 4  Tesla phone key, Waydroid's Bluetooth: logs (start/stop)" \
-        5 "Test 5  Suspend and wake 20 times, about an hour (start/stop)" |
+        5 "Test 5  Suspend and wake 20 times, about an hour (start/stop)" \
+        6 "Test 6  Suspend and wake 8 times, long sleeps, overnight (start/stop)" |
         pick_info "tests" test)
     [ -n "$choice" ] && run_test "$choice"
 }
