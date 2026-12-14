@@ -34,7 +34,7 @@ menu() {                        # menu PROMPT: tab-separated lines on stdin
 
 ask_name() {                    # ask_name DEFAULT: a name, typed
     local name
-    printf '\033[?2026l'; read -r -e -p "Name: " -i "$1" name
+    printf '\033[?2026l' >&2; read -r -e -p "Name: " -i "$1" name
     printf '%s' "${name:-$1}" | tr -d '\t\n'
 }
 
