@@ -1,0 +1,256 @@
+soc: qcom: smd-rpm: show the RPM sleep set (debugging)
+
+The RPM applies the sleep set once the application processor sleeps; a
+vote left in it (a clock, a bus rate, a power-domain corner, a regulator)
+keeps the SoC out of XO shutdown and vdd-min (qcom_stats vlow and vmin
+stay at 0), and nothing in the kernel shows what the set holds.  Keep the
+last value written per resource type, id and key for the active and the
+sleep set, list them in debugfs qcom_smd_rpm/{active,sleep}_set, and with
+qcom_smd_rpm.log_sleep_set=1 print the non-zero sleep-set votes from
+syscore_suspend, after every device has made its suspend votes.  The table
+holds 512 (type, id, key, state) entries; a write that fails is not
+recorded.
+
+Ours (fxtec-pro1x-guix, 2026-12-14), after moWerk's clksleep snapshots
+(sailfishos-pro1x-mainline notes/sleep.md, 2026-11-02), which read clock
+prepare counts; this reads what was sent to the RPM, so it also covers
+rpmpd corners, interconnect bus rates and regulators.  Not yet built.
+
+--- a/drivers/soc/qcom/smd-rpm.c	2026-12-14 10:55:10.524835057 +0100
++++ b/drivers/soc/qcom/smd-rpm.c	2026-12-14 11:01:52.976118114 +0100
+@@ -10,12 +10,42 @@
+ #include <linux/io.h>
+ #include <linux/interrupt.h>
+ #include <linux/slab.h>
++#include <linux/debugfs.h>
++#include <linux/seq_file.h>
++#include <linux/syscore_ops.h>
+ 
+ #include <linux/rpmsg.h>
+ #include <linux/soc/qcom/smd-rpm.h>
+ 
+ #define RPM_REQUEST_TIMEOUT     (5 * HZ)
+ 
++/*
++ * Debugging: the last value written for every resource type, id and key,
++ * for the active and the sleep set.  The sleep set is what the RPM applies
++ * once the application processor sleeps; a stale vote there (a clock, a
++ * bus rate, a power-domain corner, a regulator) keeps the SoC out of XO
++ * shutdown and vdd-min, and nothing in the kernel shows it.  debugfs
++ * qcom_smd_rpm/{active,sleep}_set lists it while awake; with
++ * qcom_smd_rpm.log_sleep_set=1 the sleep set is also printed from
++ * syscore_suspend, after every device has made its suspend votes.
++ */
++#define RPM_VOTE_TABLE_SIZE	512
++
++struct qcom_rpm_vote {
++	u32 type;
++	u32 id;
++	u32 key;
++	u32 value;
++	u32 nbytes;
++	u8 state;
++	bool used;
++};
++
++static bool log_sleep_set;
++module_param(log_sleep_set, bool, 0644);
++MODULE_PARM_DESC(log_sleep_set,
++		 "Print the RPM sleep set from syscore_suspend (debugging)");
++
+ /**
+  * struct qcom_smd_rpm - state of the rpm device driver
+  * @rpm_channel:	reference to the smd channel
+@@ -23,6 +53,8 @@
+  * @ack:		completion for acks
+  * @lock:		mutual exclusion around the send/complete pair
+  * @ack_status:		result of the rpm request
++ * @votes:		the last value written per resource and key (debugging)
++ * @nvotes:		entries used in @votes
+  */
+ struct qcom_smd_rpm {
+ 	struct rpmsg_endpoint *rpm_channel;
+@@ -31,8 +63,14 @@
+ 	struct completion ack;
+ 	struct mutex lock;
+ 	int ack_status;
++
++	struct qcom_rpm_vote *votes;
++	unsigned int nvotes;
+ };
+ 
++/* The one RPM of the SoC, for the syscore hook and debugfs. */
++static struct qcom_smd_rpm *qcom_smd_rpm_debug;
++
+ /**
+  * struct qcom_rpm_header - header for all rpm requests and responses
+  * @service_type:	identifier of the service
+@@ -82,6 +120,136 @@
+ #define RPM_MSG_TYPE_ERR		0x00727265 /* "err\0" */
+ #define RPM_MSG_TYPE_MSG_ID		0x2367736d /* "msg#" */
+ 
++/*
++ * Remember @buf's key/value pairs as the last vote for @type:@id in
++ * @state.  Called with rpm->lock held.  The payload is a sequence of
++ * { key, nbytes, value[nbytes] }; values of other sizes than 4 bytes are
++ * kept by their size only.
++ */
++static void qcom_rpm_record_vote(struct qcom_smd_rpm *rpm, int state,
++				 u32 type, u32 id, const u8 *buf, size_t count)
++{
++	const u8 *end = buf + count;
++	struct qcom_rpm_vote *v;
++	unsigned int i;
++	u32 key, nbytes, value;
++
++	if (!rpm->votes)
++		return;
++
++	while (buf + 2 * sizeof(u32) <= end) {
++		key = le32_to_cpup((const __le32 *)buf);
++		nbytes = le32_to_cpup((const __le32 *)(buf + 4));
++		buf += 2 * sizeof(u32);
++		if (buf + nbytes > end)
++			break;
++		value = nbytes == sizeof(u32) ? le32_to_cpup((const __le32 *)buf) : 0;
++		buf += nbytes;
++
++		for (i = 0; i < rpm->nvotes; i++) {
++			v = &rpm->votes[i];
++			if (v->type == type && v->id == id && v->key == key &&
++			    v->state == state)
++				break;
++		}
++		if (i == rpm->nvotes) {
++			if (i == RPM_VOTE_TABLE_SIZE)
++				continue;
++			rpm->nvotes++;
++			v = &rpm->votes[i];
++			v->type = type;
++			v->id = id;
++			v->key = key;
++			v->state = state;
++			v->used = true;
++		}
++		v->value = value;
++		v->nbytes = nbytes;
++	}
++}
++
++static void qcom_rpm_show_vote(struct seq_file *s, const struct qcom_rpm_vote *v)
++{
++	__le32 type = cpu_to_le32(v->type);
++	__le32 key = cpu_to_le32(v->key);
++
++	if (s)
++		seq_printf(s, "%.4s %3u %.4s %u (%u bytes)\n", (const char *)&type,
++			   v->id, (const char *)&key, v->value, v->nbytes);
++	else
++		pr_info("qcom_smd_rpm: sleep set %.4s %3u %.4s %u (%u bytes)\n",
++			(const char *)&type, v->id, (const char *)&key, v->value,
++			v->nbytes);
++}
++
++static int qcom_rpm_set_show(struct seq_file *s, void *unused)
++{
++	struct qcom_smd_rpm *rpm = qcom_smd_rpm_debug;
++	int state = (long)s->private;
++	unsigned int i;
++
++	if (!rpm)
++		return -ENODEV;
++
++	mutex_lock(&rpm->lock);
++	for (i = 0; i < rpm->nvotes; i++)
++		if (rpm->votes[i].state == state)
++			qcom_rpm_show_vote(s, &rpm->votes[i]);
++	mutex_unlock(&rpm->lock);
++
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(qcom_rpm_set);
++
++/*
++ * After every device's suspend callbacks (noirq included) and with
++ * interrupts off: the sleep set as the RPM will see it for this sleep.
++ * No lock (not allowed here); nothing writes votes at this point.
++ */
++static int qcom_rpm_syscore_suspend(void)
++{
++	struct qcom_smd_rpm *rpm = qcom_smd_rpm_debug;
++	unsigned int i, n = 0;
++
++	if (!log_sleep_set || !rpm)
++		return 0;
++
++	for (i = 0; i < rpm->nvotes; i++) {
++		if (rpm->votes[i].state != QCOM_SMD_RPM_SLEEP_STATE ||
++		    !rpm->votes[i].value)
++			continue;
++		qcom_rpm_show_vote(NULL, &rpm->votes[i]);
++		n++;
++	}
++	pr_info("qcom_smd_rpm: %u non-zero sleep set votes\n", n);
++
++	return 0;
++}
++
++static struct syscore_ops qcom_rpm_syscore_ops = {
++	.suspend = qcom_rpm_syscore_suspend,
++};
++
++static void qcom_rpm_debug_init(struct qcom_smd_rpm *rpm)
++{
++	struct dentry *dir;
++
++	rpm->votes = devm_kcalloc(rpm->dev, RPM_VOTE_TABLE_SIZE,
++				  sizeof(*rpm->votes), GFP_KERNEL);
++	if (!rpm->votes)
++		return;
++
++	qcom_smd_rpm_debug = rpm;
++	dir = debugfs_create_dir("qcom_smd_rpm", NULL);
++	debugfs_create_file("active_set", 0400, dir,
++			    (void *)(long)QCOM_SMD_RPM_ACTIVE_STATE,
++			    &qcom_rpm_set_fops);
++	debugfs_create_file("sleep_set", 0400, dir,
++			    (void *)(long)QCOM_SMD_RPM_SLEEP_STATE,
++			    &qcom_rpm_set_fops);
++	register_syscore_ops(&qcom_rpm_syscore_ops);
++}
++
+ /**
+  * qcom_rpm_smd_write - write @buf to @type:@id
+  * @rpm:	rpm handle
+@@ -137,6 +305,9 @@
+ 	else
+ 		ret = rpm->ack_status;
+ 
++	if (!ret)
++		qcom_rpm_record_vote(rpm, state, type, id, buf, count);
++
+ out:
+ 	kfree(pkt);
+ 	mutex_unlock(&rpm->lock);
+@@ -206,12 +377,21 @@
+ 	rpm->dev = &rpdev->dev;
+ 	rpm->rpm_channel = rpdev->ept;
+ 	dev_set_drvdata(&rpdev->dev, rpm);
++	if (IS_ENABLED(CONFIG_DEBUG_FS))
++		qcom_rpm_debug_init(rpm);
+ 
+ 	return of_platform_populate(rpdev->dev.of_node, NULL, NULL, &rpdev->dev);
+ }
+ 
+ static void qcom_smd_rpm_remove(struct rpmsg_device *rpdev)
+ {
++	struct qcom_smd_rpm *rpm = dev_get_drvdata(&rpdev->dev);
++
++	if (qcom_smd_rpm_debug == rpm) {
++		unregister_syscore_ops(&qcom_rpm_syscore_ops);
++		debugfs_lookup_and_remove("qcom_smd_rpm", NULL);
++		qcom_smd_rpm_debug = NULL;
++	}
+ 	of_platform_depopulate(&rpdev->dev);
+ }
+ 

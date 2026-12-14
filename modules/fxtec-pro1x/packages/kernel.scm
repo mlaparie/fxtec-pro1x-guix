@@ -91,6 +91,12 @@
         ;; L18A 1.232 V, the UFS reference clock pad).  Linux starts the UFS
         ;; PHY from unpowered rails only at a resume from spm_lvl 5; at boot
         ;; the bootloader's votes are still applied.  Not yet run.
+        ;; Deep sleep debugging (smd-rpm-sleep-set): the RPM sleep set as the
+        ;; kernel last wrote it, in debugfs qcom_smd_rpm/{active,sleep}_set,
+        ;; and printed at each suspend with qcom_smd_rpm.log_sleep_set=1; a
+        ;; vote left there keeps the SoC out of vlow/vmin (2026-12-14: vmin
+        ;; never counted; the modem is the master that never sleeps).  Debug
+        ;; only, no behaviour change; not yet built.
         '("panelgap" "dpugap" "qrtr-modem-wake" "charger-awake-switch"
           "kbd-backlight-on" "qseecom-tee" "tzmem-bridge-errno"
           "qseecom-listener-rounds" "qseecom-inout" "imx582-4x3" "imx582-48mp"
@@ -98,7 +104,8 @@
           "hibernate-debug" "adreno-zap-hibernate"
           "bt-le-conn-nodup" "ath-country-ie-no-ir"
           "nfc" "nfc-init" "nfc-replay" "nfc-data" "nfc-robust"
-          "qmp-ufs-pcs-wait" "ufs-phy-supplies" "ufs-refclk-supply"))))
+          "qmp-ufs-pcs-wait" "ufs-phy-supplies" "ufs-refclk-supply"
+          "smd-rpm-sleep-set"))))
 
 (define-public linux-pro1x
   (package
