@@ -244,8 +244,11 @@ watch() {
             }
             continue
         fi
-        # The GPS while Android runs, or always.
-        if [ "$mode" = always ] || [ -n "$id" ]; then
+        # The GPS while Android runs, or always; never while the phone
+        # sleeps (pro1x-sleep turned it off, and turns nothing on again).
+        if [ -e /run/pro1x-sleep.asleep ]; then
+            on=
+        elif [ "$mode" = always ] || [ -n "$id" ]; then
             [ -n "$on" ] || { gps_on && on=1; }
         elif [ -n "$on" ]; then
             gps_off; on=

@@ -241,8 +241,21 @@ suspend_loop() {
     rm -f "$before" "$after"
 }
 
+# The modem's GPS off while asleep: it kept the modem from ever powering
+# down (no vmin, 2026-12-14).  pro1x-waydroid-bt's watch leaves it off while
+# this file exists and turns it on again once it is gone.
+asleep=/run/pro1x-sleep.asleep
+gps_off() {
+    : > "$asleep"
+    mmcli -m any --location-status 2>/dev/null | grep -q 'enabled:.*gps-raw' &&
+        timeout 20 mmcli -m any --location-disable-gps-raw --location-disable-gps-nmea >/dev/null 2>&1 &&
+        logger -t pro1x-sleep "modem GPS off while asleep"
+}
+
 case "${1:-}" in
     suspend)
+        trap 'rm -f "$asleep"' EXIT
+        gps_off
         while :; do
             herd stop pro1x-shake-torch >/dev/null 2>&1
             panel off
@@ -272,6 +285,7 @@ case "${1:-}" in
                     logger -t pro1x-sleep "$woke, nothing touched: sleeping again" ;;
                 *) break ;;
             esac
-        done ;;
+        done
+        rm -f "$asleep" ;;
     *) echo "usage: pro1x-sleep suspend" >&2; exit 1 ;;
 esac
