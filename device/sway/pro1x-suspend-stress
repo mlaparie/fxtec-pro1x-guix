@@ -131,7 +131,7 @@ logline() { printf '%s\n' "$*" >> "$log"; sync -f "$log" 2>/dev/null || sync; }
 saved_wake_on_data=$(cat "$wake_on_data" 2>/dev/null)
 restore() {
     echo 0 > "$rtcwake" 2>/dev/null
-    rm -f "$pid_file"
+    rm -f "$pid_file" /run/pro1x-sleep.asleep
     [ -z "$dry" ] || { rm -f "$before" "$after"; return; }
     [ -n "$uart" ] && echo enabled > "$uart"
     [ -n "$ipa" ] && echo enabled > "$ipa"
@@ -151,6 +151,10 @@ trap "exit 1" INT TERM
 before=$(mktemp) after=$(mktemp)
 if [ -z "$dry" ]; then
     herd stop pro1x-shake-torch >/dev/null 2>&1
+    # The modem's GPS off, as pro1x-sleep does (pro1x-waydroid-bt's watch
+    # turns it on again once the mark is gone).
+    : > /run/pro1x-sleep.asleep
+    timeout 20 mmcli -m any --location-disable-gps-raw --location-disable-gps-nmea >/dev/null 2>&1
     [ -n "$uart" ] && echo disabled > "$uart"
     [ -n "$ipa" ] && echo disabled > "$ipa"
     [ -w "$gpiokeys" ] && echo disabled > "$gpiokeys"
@@ -180,10 +184,12 @@ while [ $i -lt "$cycles" ]; do
     logline "$(date '+%F %T')	$i	$dur	start"
     echo "$mark" > /dev/kmsg
     vmin0=$(stat_count vmin) vlow0=$(stat_count vlow)
-    fail0=$(cat /sys/power/suspend_stats/fail)
     tries=0 slept=- why=aborted
     while [ $tries -lt 3 ]; do
         tries=$((tries + 1))
+        # An aborted try counts as a failed suspend too: only the last one
+        # tells a resume failure.
+        fail0=$(cat /sys/power/suspend_stats/fail)
         counts > "$before"
         echo 0 > "$rtcwake"; echo "+$dur" > "$rtcwake"
         t0=$(date +%s)
