@@ -1071,6 +1071,34 @@ rewritten within 4 s of a =wpctl set-volume=; this boot came back with a Speaker
 of 106 %, inferred from pro1x-osd's note of the level before the first key press).  Previous boot ended in the suspend crash of 23:08 (sync_on_suspend is
 1, so saved state was on disk).  To check after the deploy: brightness after a reboot and
 after a Sway restart; ask the author which volume case they saw lost (another output?).
+*** NEXT [#A] Deep sleep never reached (vmin 0): the modem is the master that never sleeps
+2026-12-14 (author: 20 s2idle cycles of 30 s-10 min, 46 min asleep, unplugged, vmin +0 every
+cycle, battery 75 to 64 %).  Read on the phone the same day (gen 398, rag-notes hardware
+power, two entries): =rpm_master_stats= (modprobe it; moWerk's 0037) MPSS Shutdown count 12,
+all within 52 s of boot, Active cores 0x1, while APSS 782 shutdowns / 271 XO shutdowns, ADSP
+692 / 685, CDSP 238 / 235: our 0050/0054-0057 work (power-domain-system entered in every
+s2idle, the APSS XO vote released), the modem keeps the RPM awake.  Suspects, ranked:
+1. GNSS tracking on the modem: ModemManager has gps-raw and gps-nmea enabled (NMEA streaming,
+   no fix), switched on by pro1x-waydroid-bt's gps watch for Location "always" (and whenever
+   Android runs).  The GNSS engine runs on the modem: it never power-collapses.
+2. QRTR flow control: af_qrtr answers the modem's confirm_rx with RESUME_TX only from
+   qrtr_recvmsg (user space reading); our wake filter (voice and SMS ports) leaves NAS/WDS
+   indications unread in a frozen ModemManager, the modem's tx flow stalls at 10 packets.
+   moWerk's 110-170 mA stretches vanished once every modem message woke the host (0058-0060).
+3. Sleep-set XO holders on the APSS side (gpu_cc_pll0 prepared with the GPU idle, holder
+   unknown; ce1_clk by the BAM driver): needs the smd-rpm sleep-set patch to see.
+Cleared: rpmpd and interconnect providers are state_synced (no max-corner clamp); gcc and
+gpucc unsynced (1b53000.rng has no driver, HW_RANDOM_QCOM not set) but gcc has no sync_state
+gating, same as moWerk's kernel.
+Prepared, not run: =/root/pro1x-vmin-probe= (scripts/debug/pro1x-vmin-probe): one change,
+one 2 min RTC suspend, per-master and vlow/vmin deltas, log /var/log/pro1x-vmin-probe.log;
+steps base, gnss, qrtr-any, bt, wowlan, wifi, sensors, usb, venus, fpd, kbdled, (modem-low
+with -M), all.  Kernel for the next CI batch: pro1x-smd-rpm-sleep-set (debugfs
+qcom_smd_rpm/sleep_set, printed at suspend with qcom_smd_rpm.log_sleep_set=1) and
+CONFIG_PM_ADVANCED_DEBUG; both debug only.
+Decisions for the author: Location "on" instead of "always" (the GPS on only while something
+uses it); whether the phone may wake for every modem message (downstream behaviour, moWerk's
+0058-0060 or our qrtr wake_ports empty) if step qrtr-any shows the modem sleeping then.
 *** NEXT [#A] Awake draw with the panel off (240 mA, 2026-12-05): what holds the SoC up
 Author: "I would love to decrease our draw when not suspended too."  Baseline from the
 2026-12-05 night (Android stopped, panel off, never suspended): about 240 mA / 910 mW,

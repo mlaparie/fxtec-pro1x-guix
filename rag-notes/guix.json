@@ -479,6 +479,14 @@
         "confidence": "handover",
         "date": "2026-12-13",
         "source": "device/sway/pro1x-suspend-stress; device/sway/pro1x-sleep"
+      },
+      {
+        "title": "pro1x-vmin-probe: one reversible change per RTC-timed suspend, with the RPM master stats as the readout",
+        "general": "To find which vote or master keeps an SMD-RPM SoC out of deep sleep, do not stack changes: a root script applies one change (a radio off, a daemon stopped, a device's runtime PM allowed, a kernel module parameter), arms a relative RTC alarm, writes mem to /sys/power/state, and after the wake logs one TSV line with the deltas of qcom_stats vlow/vmin and, per RPM master, the shutdown and XO shutdown counts plus the active-cores bitmask; then undoes the change. A last step applies every change together. The awake snapshot before the first step (state_synced of every provider, deferred devices, clocks with a prepare count, pm_genpd, regulators, interconnect, wakeup sources) is what the per-step lines are read against. Steps that would stop the modem or a DSP remoteproc, or unbind a driver known to hang, are excluded on purpose.",
+        "instance": "scripts/debug/pro1x-vmin-probe, copied to /root/pro1x-vmin-probe on the Pro¹x (2026-12-14, not yet run; it needs the author present as a resume crash lands on the LUKS prompt). Steps: base, gnss (also stops pro1x-waydroid-bt's gps watch, which would switch the GPS back on), qrtr-any (wake_on_data Y, wake_ports empty), bt, wowlan, wifi, sensors, usb, venus, fpd, kbdled, modem-low (-M), all. Suspend mechanics as pro1x-suspend-stress (panel off, UART/IPA/gpio-keys wakeups off, console level 7, modem wakes off). Log /var/log/pro1x-vmin-probe.log.",
+        "confidence": "confirmed (script written, syntax-checked); untested on the device",
+        "date": "2026-12-14",
+        "source": "scripts/debug/pro1x-vmin-probe; device/sway/pro1x-suspend-stress"
       }
     ],
     "licensing": [
