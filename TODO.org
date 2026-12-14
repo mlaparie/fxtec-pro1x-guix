@@ -1072,6 +1072,10 @@ of 106 %, inferred from pro1x-osd's note of the level before the first key press
 1, so saved state was on disk).  To check after the deploy: brightness after a reboot and
 after a Sway restart; ask the author which volume case they saw lost (another output?).
 *** NEXT [#A] Deep sleep never reached (vmin 0): the modem is the master that never sleeps
+Found (2026-12-14, generation 400, kernel gqaq4s1): the modem's GPS was the holder.  With
+GPS off in suspend (pro1x-sleep 2a88c10, stress script 3f4b9c7), vmin counted in 18 of 20
+cycles (30 s to 10 min; MPSS shutting down, vmin Count 3042); before, 0 of 20 with GPS on.
+Current not measured yet.  GPS stays on while awake (author: "gps on is fine").
 2026-12-14 (author: 20 s2idle cycles of 30 s-10 min, 46 min asleep, unplugged, vmin +0 every
 cycle, battery 75 to 64 %).  Read on the phone the same day (gen 398, rag-notes hardware
 power, two entries): =rpm_master_stats= (modprobe it; moWerk's 0037) MPSS Shutdown count 12,
@@ -1220,6 +1224,10 @@ in a frame) and never checked that a tap was short, so a grip while the phone mo
 Fixed in the commit after this note: decided at the release, one finger, at most 250 ms and
 60 units.  Built on the PC; waits for a deploy and the author's handling.
 *** NEXT [#A] Lock and suspend: once frozen on wake (author, 2026-11-20)
+Generation 397+ (CI kernel with the UFS PHY votes, 44fe89a): 40 short cycles clean
+(2026-12-14: 20 with GPS on, 20 with GPS off and vmin reached), one manual wake clean.
+The crashes came after long sleeps (12-13: 4.5 h); Test 6 (8 sleeps of 30 min-2 h) not run
+yet (battery).  Not enough for "fixed".
 2026-12-13, analysis (rag-notes power 'A resume from spm_lvl 5 is the only cold start...'):
 a resume with the link off is the only time Linux starts the UFS PHY from unpowered rails
 (boot inherits the bootloader's state, runtime keeps the PHY in hibern8 and the GDSC on);
