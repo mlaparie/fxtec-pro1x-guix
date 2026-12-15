@@ -526,11 +526,15 @@ screen-keyboard-enabled=true
         ;; missing: Snapshot could not save ("Could not find
         ;; XDG_PICTURES_DIR").  Desktop sessions run this at login.
         (system* #$(file-append xdg-user-dirs "/bin/xdg-user-dirs-update"))
-        ;; Keep the session's output (greetd discards it): /tmp/sway-UID.log.
-        (let ((log (open-file (string-append "/tmp/sway-"
-                                             (number->string (getuid))
-                                             ".log")
-                              "w")))
+        ;; Keep the session's output (greetd discards it): /tmp/sway-UID.log,
+        ;; the previous session's in sway-UID.log.old (a session that died
+        ;; was lost at the next login, 2026-12-15).
+        (let* ((name (string-append "/tmp/sway-" (number->string (getuid))
+                                    ".log"))
+               (log (begin
+                      (false-if-exception
+                       (rename-file name (string-append name ".old")))
+                      (open-file name "w"))))
           (dup2 (fileno log) 1)
           (dup2 (fileno log) 2))
         ;; A session bus for mako and other clients, as for Phosh.  The
