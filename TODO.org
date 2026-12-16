@@ -92,6 +92,16 @@ Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, se
   4 % CPU for capture and encoding.
 
 * Tasks
+** TODO [#A] Wi-Fi firmware wedges until reboot (since 2026-12-14)
+Four times since 2026-12-14 08:58 (none in the logs from 2026-11-08 to 12-13): a
+link or auth timeout while connected (once right after a 30 min suspend, 12-16
+09:33), then every scan fails with ENETDOWN and ath10k_drain_tx warns every 7
+min.  No firmware crash and no PDR message is logged.  Reloading ath10k_snoc and
+toggling the radio did not help (the WLAN firmware runs in the modem); a
+reboot does.  The first occurrence follows generation 396/397 (UFS rail votes,
+44fe89a), but the Wi-Fi rails (L8, L16, L17, L23) are not the changed ones
+(L4, L18): a correlation, not a cause.  Next time, before rebooting: dmesg,
+qrtr-lookup, ath10k debugfs, and the wlan PD state.
 ** TODO [#B] Wi-Fi: 500 ms to the router on the home network's 2.4 GHz band
 On generation 226 (2026-11-21), wlan0 on the home network's 2.4 GHz band
 (-67 dBm): ping to the router 500 ms on average, 1 s at worst, with no stream;
