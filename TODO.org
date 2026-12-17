@@ -1503,6 +1503,11 @@ the workflow change was reverted, the key deleted.
 moWerk's autofocus series (0005-0018) does not apply: 0.8.0 renamed src/ipa/simple to
 src/ipa/softisp and moved AWB and CCM to libipa.  Rebase it, or wait for the series' next version.
 The AWB fix alone (7ebae537) conflicts with 0006/0010 in swstats_cpu.cpp.
+Do not take Mecha's dafe4e8 (setCamera() moved from open() to negotiate()): our app's
+resize() cycles READY→PLAYING with the camera open, so negotiate() runs again with
+controls_acc_ full of merged metadata; setCamera() then calls idmap().at() on
+metadata-only ids (throws) or re-sends every reported value as a control.  The simple
+pipeline's controls do not depend on the configuration, so it gains nothing here.
 *** DONE Colour matrices for both cameras, from the stock calibration (2026-11-16)
 *** DONE [#B] libcamera: VBLANK follows the exposure (steps 2-3 of the plan in History)
 Step 1 in device/libcamera/af/0018, step 2 in 2d2ac45 (Night button); step 3, moWerk's notes, is
