@@ -104,14 +104,14 @@
   (package
     (inherit linux)                           ; nonguix `linux`, no deblob
     (name "linux-pro1x")
-    (version "7.3.0")
+    (version "7.3.9")
     (source
      (origin
        (method url-fetch)
-       ;; Mainline v7.3, as moWerk's series expects.
-       (uri "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.tar.xz")
+       ;; Stable v7.3.9: moWerk's 7.3 series, rebased (patches-7.3/README.md).
+       (uri "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.9.tar.xz")
        (sha256
-        (base32 "0ls902gz6h1ydcnwx2zzdcglg52f14hmaxk2ncg341hfy4j3qdl7"))
+        (base32 "1bilrifim72hz5ilsydi8xfvy3q6c0bmwmz4zs2zxp38zapkckhb"))
        (patches %pro1x-patches)))
     (supported-systems '("aarch64-linux"))
     (arguments
