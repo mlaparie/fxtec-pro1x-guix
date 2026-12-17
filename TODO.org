@@ -1508,6 +1508,8 @@ resize() cycles READY→PLAYING with the camera open, so negotiate() runs again 
 controls_acc_ full of merged metadata; setCamera() then calls idmap().at() on
 metadata-only ids (throws) or re-sends every reported value as a control.  The simple
 pipeline's controls do not depend on the configuration, so it gains nothing here.
+Our 0029 is upstream now: libcamera 8b48f906 (Mecha, 2026-12-16) applies the controls after
+the buffers, as 0029 does.  On the rebase, drop 0029 and keep only 0014's lock_ around that call.
 *** DONE Colour matrices for both cameras, from the stock calibration (2026-11-16)
 *** DONE [#B] libcamera: VBLANK follows the exposure (steps 2-3 of the plan in History)
 Step 1 in device/libcamera/af/0018, step 2 in 2d2ac45 (Night button); step 3, moWerk's notes, is
