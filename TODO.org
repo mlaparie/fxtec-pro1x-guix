@@ -93,6 +93,8 @@ Priorities that look wrong: [[*Sensor interrupt (TLMM 97) instead of polling, se
 
 * Tasks
 ** TODO [#A] Wi-Fi firmware wedges until reboot (since 2026-12-14)
+2026-12-17: kernel 7.3.9 (generation 402) booted; 20 suspend cycles (30 s to 10 min, on the
+charger) without a UFS error, vmin in 12, Wi-Fi still up after them.  Watch whether the wedge returns.
 Four times since 2026-12-14 08:58 (none in the logs from 2026-11-08 to 12-13): a
 link or auth timeout while connected (once right after a 30 min suspend, 12-16
 09:33), then every scan fails with ENETDOWN and ath10k_drain_tx warns every 7
