@@ -1409,7 +1409,8 @@ screen, for entering the password without a hardware keyboard.")
 ;;; json_object_put loop went from 992 MB to 21 MB with the patch
 ;;; (2026-10-31).  Fixed upstream after the 0.19 release (json-c commit
 ;;; f291fa81c6, with two related fixes for the same code, Issue #934);
-;;; Guix master still has plain 0.19.  Drop these once json-c 0.20 is in.
+;;; Guix took f291fa81c6 in 2026-12 (c4a2ab40ef5); the other two and our
+;;; locale fix stay here.  Drop these once json-c 0.20 is in.
 ;;; ---------------------------------------------------------------------------
 (define-public json-c/pro1x
   (package
@@ -1417,21 +1418,20 @@ screen, for entering the password without a hardware keyboard.")
     (source
      (origin
        (inherit (package-source json-c))
-       ;; Upstream json-c commits from after 0.19 (2026-06-30, 07-04):
-       ;; f291fa81c6, 3aa996b5b6, 0c3a5a1994.
+       ;; Guix's patches carry upstream f291fa81c6 (2026-12); then the
+       ;; upstream json-c commits 3aa996b5b6 and 0c3a5a1994 that follow it.
        (patches
         (append
+         (origin-patches (package-source json-c))
          (map (lambda (name)
                 (local-file (repository-file
                              (string-append "device/patches/" name))
                             name))
-              '("json-c-0.19-put-free-outside-assert.patch"
-                "json-c-0.19-put-clear-user-delete.patch"
+              '("json-c-0.19-put-clear-user-delete.patch"
                 "json-c-0.19-put-clear-userdata.patch"
                 ;; Ours: one C numeric locale per process, not one per
                 ;; parse (each newlocale() leaked in Guix's glibc).
-                "json-c-0.19-tokener-one-c-locale.patch"))
-         (origin-patches (package-source json-c))))))))
+                "json-c-0.19-tokener-one-c-locale.patch"))))))))
 
 (define with-json-c/pro1x
   (package-input-rewriting `((,json-c . ,json-c/pro1x)) #:deep? #f))
