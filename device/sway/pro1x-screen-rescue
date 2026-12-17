@@ -1,0 +1,26 @@
+#!/bin/sh
+# pro1x-screen-rescue — the panel back, whatever a stream left behind
+# (Super+Shift+Escape).
+#
+# A stream with a screen of its own in client mode moves every workspace to
+# a headless output, shows it on the panel (wl-mirror, workspace "mirror")
+# and keeps the focus there.  When the mirror or the stream died without
+# cleaning up, the panel showed an empty "mirror" workspace, the focus sat on
+# an output nobody saw, and neither windows nor quick actions could be
+# reached to stop it (author, 2026-12-03).  This stops the streams, removes
+# the mirrors and headless outputs (Sway moves their workspaces back to the
+# panel) and focuses the panel.  Key bindings work wherever the focus is.
+panel=DSI-1
+
+pro1x-stream --stop >/dev/null 2>&1
+wl-cast stop >/dev/null 2>&1
+pro1x-virtual-screen stop >/dev/null 2>&1
+for p in $(pgrep -x wl-mirror); do kill "$p"; done
+for o in $(swaymsg -t get_outputs -r | jq -r '.[].name | select(startswith("HEADLESS-"))'); do
+    swaymsg -- "output $o unplug" >/dev/null
+done
+swaymsg -- "focus output $panel" >/dev/null
+back=$(swaymsg -t get_workspaces -r | jq -r '.[] | select(.name != "mirror") | .name' | head -1)
+if [ -n "$back" ]; then swaymsg -- "workspace \"$back\"" >/dev/null
+else swaymsg -- "workspace number 1" >/dev/null; fi
+notify-send -a Sway "Screen restored" "Streams stopped, the panel focused." 2>/dev/null || true

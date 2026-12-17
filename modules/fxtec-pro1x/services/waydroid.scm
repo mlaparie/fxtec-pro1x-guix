@@ -13,6 +13,29 @@
 ;;; Without Waydroid: (delete waydroid-service-type) in config.scm's
 ;;; modify-services.  A downloaded image stays in /var/lib/waydroid.
 ;;;
+;;; Profiles (several Androids, one active; quick actions' Waydroid menu,
+;;; pro1x-waydroid-admin profile): /var/lib/waydroid and the user's
+;;; ~/.local/share/waydroid/data become symlinks to the active profile's
+;;; directories under /var/lib/waydroid-profiles/ID/work and
+;;; ~/.local/share/waydroid/profiles/ID/data.  Every service here reads
+;;; through those links; a switch stops and starts waydroid-share (its
+;;; storage view follows the data) and runs waydroid-props and waydroid-bt
+;;; again for the new profile (waydroid-bt sets itself up only on the
+;;; LineageOS 20 image it was made for).
+;;;
+;;; The hardware keyboard in Android: with us intl in
+;;; pro1x-keyboard-configuration, Android gets the same map with its dead
+;;; keys (waydroid-props, device/waydroid/keyboard-us-intl.kcm); Android
+;;; otherwise maps Waydroid's key codes as plain US.  ' then c gives c with
+;;; acute there, whatever cedilla? says; AltGr+, gives c cedilla.  A layout
+;;; picked in Android's settings would cover that map: waydroid-props
+;;; removes it before Android starts.  ' then space gives an acute accent
+;;; in Android, not '; AltGr+' gives '.
+;;;
+;;; The kernel log stays the phone's: every profile gets ro.logd.kernel=false
+;;; (waydroid-props).  Android 11's logd read /proc/kmsg, took lines from
+;;; shepherd's system log, and the phone stopped answering (2026-12-06).
+;;;
 ;;; Shared folders (pro1x-waydroid-share, at boot): Android's internal
 ;;; storage at storage-view (/mnt/waydroid), owned there by the user; and
 ;;; shared-folders, the phone's folders shown in Android's storage, both
@@ -31,6 +54,7 @@
   #:use-module ((gnu packages file-systems) #:select (bindfs))
   #:use-module ((gnu packages gawk) #:select (gawk))
   #:use-module (gnu packages linux)         ; util-linux, fuse, procps
+  #:use-module ((gnu packages gnome) #:select (geoclue)) ; its demo agent
   #:use-module ((gnu packages admin) #:select (inetutils)) ; logger
   #:use-module (gnu services)
   #:use-module (gnu services dbus)
@@ -126,6 +150,9 @@
                                #$util-linux "/bin:"
                                ;; waydroid, to rebuild Android's properties.
                                "/run/current-system/profile/bin"))
+        ;; The hardware keyboard's map in Android, for us intl.
+        (setenv "PRO1X_WAYDROID_KCM"
+                #$(local-file (repository-file "device/waydroid/keyboard-us-intl.kcm")))
         (apply execl #$(file-append bash-minimal "/bin/sh") "sh"
                #$(local-file (repository-file "device/waydroid/pro1x-waydroid-props"))
                (cdr (command-line))))))
@@ -136,7 +163,8 @@
    (requirement '(file-systems))
    (one-shot? #t)
    (documentation "Mesa's rendering options in Waydroid's Android (gpu-tiling?,
-gpu-multisample?, untiled-apps).")
+gpu-multisample?, untiled-apps), its logd kept off the kernel log, and the
+hardware keyboard's map (us intl).")
    (start #~(lambda _
               (zero? (apply system* #$pro1x-waydroid-props-script
                             #$(if (waydroid-gpu-tiling? config)
@@ -180,7 +208,11 @@ memory-limit, cpu-cores, cpu-priority.")
                                #$(file-append glibc "/bin") ":"   ; getent
                                #$e2fsprogs "/sbin:" #$inetutils "/bin:"
                                #$(file-append modem-manager-1.24 "/bin") ":"
+                               ;; waydroid-geoclue-fix
+                               #$(file-append waydroid-host-stack "/bin") ":"
                                "/run/current-system/profile/bin"))
+        (setenv "GEOCLUE_AGENT"
+                #$(file-append geoclue "/libexec/geoclue-2.0/demos/agent"))
         (apply execl #$(file-append bash-minimal "/bin/sh") "sh"
                #$(local-file (repository-file "device/waydroid/pro1x-waydroid-bt"))
                (cdr (command-line))))))
@@ -263,6 +295,8 @@ storage-view and shared-folders.")
                    "# Written by waydroid-service-type (config.scm).\n"
                    "AUTOSTART="
                    (if (waydroid-autostart? config) "yes" "no") "\n"
+                   ;; pro1x-waydroid-admin's profiles: whose data.
+                   "USER_NAME=" (waydroid-user config) "\n"
                    ;; pro1x-waydroid-limits' defaults.
                    "MEMORY_LIMIT=" (or (waydroid-memory-limit config) "none") "\n"
                    "CPU_CORES=" (match (waydroid-cpu-cores config)

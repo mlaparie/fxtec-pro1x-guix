@@ -33,6 +33,11 @@ case "${FZF_DEFAULT_OPTS:-}" in
     *--with-shell=*) ;;
     *) export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:+$FZF_DEFAULT_OPTS }--with-shell='sh -c'" ;;
 esac
+# One list to the next without a blank frame between them (fzf/sync-screens,
+# see sway-quick-actions), each drawn once its lines are all read (--sync);
+# text printed outside fzf ends the update first.
+export FZF_SYNC_SCREENS=1
+case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
 
 rt="${XDG_RUNTIME_DIR:-/tmp}"
 sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
@@ -137,8 +142,10 @@ print_qr() {
 
 trap 'rm -f "$rt/pro1x-tool.done"' EXIT
 
-clear_screen() { printf '\033[H\033[2J\033[3J'; }
-pause() { printf '\nPress any key to go back.\n'; read -rsn1; }
+clear_screen() {                # the clear and the text after it, shown together
+    printf '\033[?2026h\033[H\033[2J\033[3J'; (sleep 0.05; printf '\033[?2026l') &
+}
+pause() { printf '\033[?2026l\nPress any key to go back.\n'; read -rsn1; }
 
 # The first start makes the connection, with a random password.
 ensure() {
@@ -331,14 +338,14 @@ esac
 
 set_name() {
     clear_screen
-    read -rp "Network name: " v
+    printf '\033[?2026l'; read -rp "Network name: " v
     [ -n "$v" ] || return
     nmcli connection modify "$con" 802-11-wireless.ssid "$v" && restart_if_active
 }
 
 set_password() {
     clear_screen
-    read -rp "Password (8 characters or more): " v
+    printf '\033[?2026l'; read -rp "Password (8 characters or more): " v
     if [ "${#v}" -lt 8 ]; then
         echo "Too short: not changed."
         pause
@@ -348,15 +355,16 @@ set_password() {
 }
 
 # A list of choices, the current one marked, the highlighted one explained
-# in a preview (info); the key picked on stdout, nothing for Esc or Left.
+# in a short hint where it needs one (info): right in landscape, below in
+# portrait; the key picked on stdout, nothing for Esc or Left.
 choose_one() {                  # choose_one PROMPT WHAT CURRENT
     { printf 'back\t← back\n'
       awk -F'\t' -v cur="$3" '{ print $1 "\t" ($1 == cur ? "● " : "  ") $2 }'; } |
         fzf --listen="$sock" --delimiter='\t' --with-nth=2 --prompt="$1 > " \
             --layout=reverse-list --no-info --cycle --margin=1,2 \
             --color=16,gutter:-1 --bind='load:pos(2)' --bind='left:abort' --bind='right:accept' \
-            --preview="$0 --info $2 {1}" --preview-window=right,50%,wrap,border-left \
-            --bind='start,resize:transform:echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)"' |
+            --preview="$0 --info $2 {1} | pro1x-hint" --preview-window=hidden,right,48,wrap-word,border-left \
+            --bind="focus:bg-cancel+bg-transform:pro1x-hint pane \"\$($0 --info $2 {1})\"" |
         cut -f1 | sed '/^back$/d'
 }
 info() {                        # info WHAT KEY
@@ -418,15 +426,8 @@ pick_idle() {
     mkdir -p "$statedir"
     echo "$m" > "$idle_file"
 }
-# For the previews of choose_one.
-# Fixed help in a preview, reflowed narrower than the pane, so that it
-# reads as a column rather than wrapped at its edge (author, 2026-11-25).
-narrow() {
-    w=$(( ${FZF_PREVIEW_COLUMNS:-64} - 4 ))
-    [ "$w" -gt 60 ] && w=60; [ "$w" -lt 20 ] && w=20
-    fmt -w "$w"
-}
-[ "${1:-}" = --info ] && { info "${2:-}" "${3:-}" | narrow; exit; }
+# For the previews of choose_one (pro1x-hint lays them out).
+[ "${1:-}" = --info ] && { info "${2:-}" "${3:-}"; exit; }
 
 # One line per device, connected or banned: MAC, tab, what is shown.
 client_lines() {

@@ -97,8 +97,11 @@
 ;;; open its IMS data connection; 81voltd opens it through ModemManager (APN
 ;;; "ims" on Free, chosen by the modem).  Without it, incoming calls on Free
 ;;; 4G rang about one time in three; with it, 8 of 8 rang over VoLTE, audio
-;;; both ways in 7 (2026-11-05, run by hand).  Stopping it leaves the IMS
-;;; bearer up (81voltd's README).
+;;; both ways in 7 (2026-11-05, run by hand).  Outgoing calls go over VoLTE
+;;; too, ringing within about 1 s of the dial (4 of 4, 2026-12-04); with the
+;;; bearer down they fall back to 3G and ring after about 6 s.  ModemManager
+;;; sends the number only; the modem picks IMS itself.  Stopping 81voltd
+;;; leaves the IMS bearer up (81voltd's README).
 (define (pro1x-81voltd-service config)
   (shepherd-service
    (provision '(81voltd))

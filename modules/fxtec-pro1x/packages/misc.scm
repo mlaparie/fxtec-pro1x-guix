@@ -19,6 +19,7 @@
 
 (define-module (fxtec-pro1x packages misc)
   #:use-module (fxtec-pro1x files)
+  #:use-module (ice-9 rdelim)
   #:use-module (gnu packages base)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages gawk)
@@ -288,7 +289,7 @@ device-mapper linear target.  It is static, for an initrd without dmsetup.")
 
 ;;; pro1x-xts-encrypt — host tool: offline AES-XTS-plain64 for FDE image creation
 ;;; Encrypts a disk image the same way dm-crypt does for a LUKS2 volume, without
-;;; needing root or device-mapper.  Used by scripts/flash-encrypted.sh.
+;;; needing root or device-mapper.  Used by scripts/flash.sh.
 ;;; ---------------------------------------------------------------------------
 (define-public pro1x-xts-encrypt
   (package
@@ -327,7 +328,7 @@ device-mapper linear target.  It is static, for an initrd without dmsetup.")
     (description
      "pro1x-xts-encrypt encrypts a disk image sector-by-sector using
 AES-256-XTS-plain64 with the same tweak convention as dm-crypt, without
-needing root or device-mapper.  It is used by scripts/flash-encrypted.sh
+needing root or device-mapper.  It is used by scripts/flash.sh
 to build an FDE userdata image on the host before flashing.")
     (license license:gpl2+)))
 
@@ -415,7 +416,27 @@ to build an FDE userdata image on the host before flashing.")
                 "0034-ipa-simple-awb-White-balance-kept-near-real-light-so.patch"
                 "0035-ipa-simple-agc-EV-by-the-exposure-first-digitally-whe.patch"
                 "0036-ipa-simple-awb-Looser-limits-for-white-balance.patch"
-                "0037-ipa-simple-software_isp-Saturation-above-1-as-vibran.patch"))))))
+                "0037-ipa-simple-software_isp-Saturation-above-1-as-vibran.patch"
+                ;; Ours (2026-12-04): statistics without saturated samples
+                ;; and per channel, an autofocus that measures after the
+                ;; lens settled and refines around the peak, highlights
+                ;; counted on the channel that clips, white balance
+                ;; smoothed and up to 8.
+                "0038-software_isp-stats-Unsaturated-sums-per-channel-histog.patch"
+                "0039-ipa-simple-af-Measure-after-the-lens-settled-a-fine-pa.patch"
+                "0040-ipa-simple-agc-Highlights-by-the-channel-that-clips.patch"
+                "0041-ipa-simple-awb-Unsaturated-sums-smoothed-gains-up-to-8.patch"
+                ;; From the two other Pro1X ports (2026-12-11): the module's
+                ;; EEPROM calibration read by the IPA, the autofocus over the
+                ;; calibrated range with a brightness-free sharpness, lens
+                ;; shading in the viewfinder, less colour at high gain.
+                "0042-ipa-simple-Otp-the-camera-module-s-calibration-from-.patch"
+                "0043-ipa-simple-af-Calibrated-range-brightness-free-sharp.patch"
+                "0044-ipa-simple-software_isp-Lens-shading-in-the-viewfind.patch"
+                "0045-ipa-simple-ccm-Less-colour-at-high-gain.patch"
+                ;; Ours (2026-12-12): spot metering on the circle inscribed
+                ;; in AfWindows, as the camera app draws its spot.
+                "0046-ipa-simple-software_isp-Spot-metering-on-a-circle.patch"))))))
     (synopsis "libcamera with S5K4H7 (front) and IMX582 (rear) sensor support")
     (description
      "libcamera built with driver and tuning-file support for the Pro1X cameras:
@@ -1292,6 +1313,47 @@ sends a power-key press when it sees two quick taps close together.")
     (license license:agpl3+)))
 
 ;;; ---------------------------------------------------------------------------
+;;; pro1x-vibrate — buzz the motor straight through its input device
+;;; For system services, with no session and no feedbackd: the charge-limit
+;;; service's buzz when a charger is plugged in, under
+;;; Sway and Phosh alike; in the system profile for tools/haptics-demo.sh
+;;; and patterns tried by hand.  ON@PCT sets a buzz's strength (2026-12-04,
+;;; build-tested only).  Source: device/input/pro1x-vibrate.c.
+;;; ---------------------------------------------------------------------------
+(define-public pro1x-vibrate
+  (package
+    (name "pro1x-vibrate")
+    (version "0.1")
+    (source (local-file (repository-file "device/input/pro1x-vibrate.c")
+                        "pro1x-vibrate.c"))
+    (build-system trivial-build-system)
+    (native-inputs
+     (list (@ (gnu packages commencement) gcc-toolchain)
+           linux-libre-headers))
+    (arguments
+     (list
+      #:modules '((guix build utils))
+      #:builder
+      #~(begin
+          (use-modules (guix build utils))
+          (let ((bin (string-append #$output "/bin")))
+            (mkdir-p bin)
+            (setenv "PATH"
+                    (string-append #$(this-package-native-input "gcc-toolchain")
+                                   "/bin"))
+            (invoke "gcc" "-O2" "-Wall" "-o"
+                    (string-append bin "/pro1x-vibrate") #$source
+                    (string-append
+                     "-I" #$(this-package-native-input "linux-libre-headers")
+                     "/include"))))))
+    (home-page "https://git.sr.ht/~mlaparie/fxtec-pro1x-guix")
+    (synopsis "Vibrate the F(x)tec Pro1X with a pattern")
+    (description
+     "pro1x-vibrate plays a pattern of buzzes on the first force-feedback
+input device that can rumble, without a feedback daemon.")
+    (license license:agpl3+)))
+
+;;; ---------------------------------------------------------------------------
 ;;; gtklock-virtkb-module — an on-screen keyboard inside gtklock
 ;;; Sway's lock screen hides every other surface, stevia included, so the
 ;;; phone could not be unlocked with the keyboard closed (author).  This
@@ -1374,20 +1436,29 @@ screen, for entering the password without a hardware keyboard.")
 (define with-json-c/pro1x
   (package-input-rewriting `((,json-c . ,json-c/pro1x)) #:deep? #f))
 
+;; SwayFX 0.6.1 (Guix has 0.6): with animations on, 0.6 left the workspace
+;; shown after leaving or entering a fullscreen window transparent, its
+;; windows not drawn until set fullscreen themselves (upstream 663cf66).
 ;; Ours: Super and a finger drag move floating windows, as with a mouse
 ;; (the touch went to the app).
 (define-public swayfx/pro1x
   (with-json-c/pro1x
    (package
      (inherit swayfx)
+     (version "0.6.1")
      (source
       (origin
-        (inherit (package-source swayfx))
+        (method git-fetch)
+        (uri (git-reference
+              (url "https://github.com/WillPower3309/swayfx")
+              (commit version)))
+        (file-name (git-file-name "swayfx" version))
+        (sha256
+         (base32 "1b2gav6nn6237j7lsvs12w2pc51ybfi0mnbzdl3vrpqyrxcfz1l0"))
         (patches
-         (cons (local-file
+         (list (local-file
                 (repository-file "device/patches/swayfx-touch-floating-modifier.patch")
-                "swayfx-touch-floating-modifier.patch")
-               (origin-patches (package-source swayfx)))))))))
+                "swayfx-touch-floating-modifier.patch"))))))))
 (define-public sway/pro1x (with-json-c/pro1x sway))
 
 ;;; xdg-desktop-portal-wlr with one frame at a time on ext-image-copy-capture:
@@ -1813,6 +1884,29 @@ keyboard, sensors and cell broadcast alerts.")
     (license license:gpl3+)))
 
 ;;; ---------------------------------------------------------------------------
+;;; fzf, with a patch for menus that open sub-menus through execute(): with
+;;; FZF_SYNC_SCREENS set, the switch to the other screen and the next frame
+;;; reach the terminal as one synchronized update, so no blank frame shows
+;;; between a menu and its sub-menu.  Unset, it is Guix's fzf.  Quick actions,
+;;; the tools in its window, the launcher and the window switcher set it.
+;;; A second patch stops the spinner's 100 ms ticker once input is read: a
+;;; resident menu hidden in the scratchpad woke about 54 times a second.
+;;; Same name, so that the inputs below still find it as "fzf".
+(define-public fzf/sync-screens
+  (package
+    (inherit fzf)
+    (source
+     (origin
+       (inherit (package-source fzf))
+       (patches
+        (list (local-file
+               (repository-file "device/patches/fzf-sync-screens.patch")
+               "fzf-sync-screens.patch")
+              (local-file
+               (repository-file "device/patches/fzf-idle-spinner.patch")
+               "fzf-idle-spinner.patch")))))))
+
+;;; ---------------------------------------------------------------------------
 ;;; sway-launcher-desktop — fzf launcher for .desktop entries and commands
 ;;; Run in a floating terminal from the sway config (Super+d).  The script's
 ;;; awk uses BEGINFILE, so it needs gawk; it is wrapped with fzf, gawk, sed,
@@ -1835,7 +1929,7 @@ keyboard, sensors and cell broadcast alerts.")
         (list (local-file
                (repository-file "device/sway/sway-launcher-desktop-preview.patch"))))))
     (build-system copy-build-system)
-    (inputs (list bash coreutils fzf gawk sed util-linux))
+    (inputs (list bash coreutils fzf/sync-screens gawk sed util-linux))
     (arguments
      (list
       #:install-plan
@@ -1878,6 +1972,10 @@ window opened by a sway key binding.")
 ;;;   bin/sway-autorotate                rotation from iio-sensor-proxy
 ;;;   bin/sway-quick-actions            Phosh-like toggles in fzf (Super+q)
 ;;;   bin/sway-notifications             mako's notifications for its dock
+;;;   bin/pro1x-hint                     the menus' hints, laid out alike
+;;;   bin/pro1x-keys                     keymap and Sway key bindings help
+;;;   bin/pro1x-keys-held                its Shift and Fn held state (EVIOCGKEY)
+;;;   share/pro1x-sway/keymap.txt        the keymap figure of docs/usage.md
 ;;;   bin/pro1x-osk-slider               no on-screen keyboard while slid out
 ;;;   bin/pro1x-sim-prompt               the SIM PIN prompt at login, if locked
 ;;;   bin/pro1x-agps                     A-GPS: XTRA orbits for the modem's GNSS
@@ -1911,14 +2009,16 @@ window opened by a sway key binding.")
 ;;;   bin/pro1x-stream                   send the screen to another device
 ;;;   bin/pro1x-timezone                 timezone: pick, detect, automatic
 ;;;   bin/pro1x-timezone-admin           its root part (sudoers)
-;;;   bin/pro1x-nfc                      NFC wallet: read, save, replay badges
+;;;   bin/pro1x-power                    battery drain by process and hardware part
+;;;   bin/pro1x-power-admin              its root part: the system bus's traffic (sudoers)
+;;;   bin/pro1x-nfc                    NFC wallet: read, save, replay badges
 ;;;   bin/pro1x-nfc-feedback             NFC on the LED and the motor (feedbackd)
 ;;;   bin/pro1x-nfc-target               the kernel's report of a found card (UID)
 ;;;   bin/pro1x-nfc-listen               replay: LA_NFCID1 + NCI listen (nci_cmd)
 ;;;   bin/pro1x-nfc-emulate              Type-4 NDEF tag emulation (experimental)
 ;;;   bin/pro1x-fingerprint              enrolled fingers: add, rename, remove
 ;;;   bin/pro1x-waydroid                 Android: start, freeze, stop, apps
-;;;   bin/pro1x-waydroid-admin           its root part: image, Google ID (sudoers)
+;;;   bin/pro1x-waydroid-admin           its root part: image, profiles, Google ID (sudoers)
 ;;;   bin/pro1x-waydroid-limits          Android's memory, cores, priority (sudoers)
 ;;;   bin/pro1x-blank-led                dim white LED while blank, not locked
 ;;;   bin/pro1x-camera                   open, focus or shoot Snapshot
@@ -1936,6 +2036,25 @@ window opened by a sway key binding.")
 ;;;   bin/pro1x-sleep                    suspend (root, sudo)
 ;;;   bin/pro1x-power-button             power key: short off/on, held the menu
 ;;; ---------------------------------------------------------------------------
+(define %pro1x-keymap
+  ;; The keyboard figure of docs/usage.md, between its keymap markers, for
+  ;; pro1x-keys: the docs and the phone show the same layers.
+  (plain-file
+   "pro1x-keymap.txt"
+   (call-with-input-file (repository-file "docs/usage.md")
+     (lambda (port)
+       (set-port-encoding! port "UTF-8")
+       (let loop ((inside? #f) (lines '()))
+         (let ((line (read-line port)))
+           (cond ((or (eof-object? line)
+                      (string-prefix? "<!-- keymap end" line))
+                  (string-join (reverse lines) "\n" 'suffix))
+                 ((string-prefix? "<!-- keymap begin" line)
+                  (loop #t lines))
+                 ((and inside? (not (string-prefix? "```" line)))
+                  (loop #t (cons line lines)))
+                 (else (loop inside? lines)))))))))
+
 (define-public pro1x-sway-config
   (package
     (name "pro1x-sway-config")
@@ -1943,11 +2062,11 @@ window opened by a sway key binding.")
     (source (local-file (repository-file "device/sway") "pro1x-sway"
                         #:recursive? #t))
     (build-system copy-build-system)
-    (inputs (list bash certbot chafa coreutils curl evtest ffmpeg font-dejavu foot fzf gawk grep
-                  grim guile-3.0 imagemagick iw jq libnotify lisgd nftables procps
+    (inputs (list bash certbot chafa coreutils curl e2fsprogs evtest ffmpeg font-dejavu foot fzf/sync-screens gawk grep
+                  grim guile-3.0 imagemagick inotify-tools iw jq libnotify lisgd nftables procps
                   python python-evdev
                   mobile-broadband-provider-info qrencode sed slurp swayidle
-                  openssl tzdata wl-clipboard wl-mirror wtype
+                  openssl tzdata unzip wl-clipboard wl-mirror wtype
                   (list glib "bin")))
     (arguments
      (list
@@ -1973,6 +2092,9 @@ window opened by a sway key binding.")
           ("pro1x-idle" "bin/")
           ("sway-autorotate" "bin/")
           ("sway-quick-actions" "bin/")
+          ("pro1x-hint" "bin/")
+          ("pro1x-keys" "bin/")
+          ("pro1x-keys-held" "bin/")
           ("sway-notifications" "bin/")
           ("pro1x-osk-slider" "bin/")
           ("pro1x-sim-prompt" "bin/")
@@ -2003,6 +2125,8 @@ window opened by a sway key binding.")
           ("pro1x-wifi-powersave" "bin/")
           ("pro1x-timezone" "bin/")
           ("pro1x-timezone-admin" "bin/")
+          ("pro1x-power" "bin/")
+          ("pro1x-power-admin" "bin/")
           ("pro1x-nfc" "bin/")
           ("pro1x-nfc-feedback" "bin/")
           ("pro1x-nfc-target" "bin/")
@@ -2011,6 +2135,7 @@ window opened by a sway key binding.")
           ("pro1x-fingerprint" "bin/")
           ("pro1x-waydroid" "bin/")
           ("pro1x-waydroid-wake" "bin/")
+          ("pro1x-waydroid-mediascan" "bin/")
           ("pro1x-waydroid-admin" "bin/")
           ("pro1x-waydroid-limits" "bin/")
           ("pro1x-blank-led" "bin/")
@@ -2026,14 +2151,17 @@ window opened by a sway key binding.")
           ("pro1x-browser-fit" "bin/")
           ("pro1x-portrait-ua.xpi" "share/pro1x-sway/")
           ("pro1x-sleep" "bin/")
+          ("pro1x-suspend-stress" "bin/")
           ("pro1x-cpu-mode" "bin/")
           ("pro1x-bt-auto-off" "bin/")
           ("pro1x-charge-limit" "bin/")
           ("pro1x-sov" "bin/")
           ("pro1x-osk" "bin/")
           ("pro1x-virtual-screen" "bin/")
+          ("pro1x-screen-rescue" "bin/")
           ("pro1x-bt-log" "bin/")
           ("pro1x-bt-autoconnect" "bin/")
+          ("pro1x-bt-cleanup" "bin/")
           ("pro1x-automations" "bin/")
           ("automations" "share/pro1x-sway/automations")
           ("pro1x-alarm-watch" "bin/")
@@ -2054,6 +2182,7 @@ window opened by a sway key binding.")
                               (string-append (assoc-ref inputs p) "/bin"))
                             '("coreutils" "foot" "fzf" "jq")))))
                 (chmod dim #o755)
+                (chmod (string-append #$output "/bin/pro1x-hint") #o755)
                 (wrap-program dim
                   `("PATH" ":" prefix
                     (,(string-append (assoc-ref inputs "coreutils")
@@ -2065,6 +2194,18 @@ window opened by a sway key binding.")
                       ,(map (lambda (p)
                               (string-append (assoc-ref inputs p) "/bin"))
                             '("chafa" "curl" "imagemagick" "libnotify" "qrencode")))))
+                ;; Run by sudo, with a bare environment: Android profiles
+                ;; (curl for the images, unzip, debugfs to read an image's
+                ;; build.prop, pgrep).
+                (let ((wd-admin (string-append #$output "/bin/pro1x-waydroid-admin")))
+                  (chmod wd-admin #o755)
+                  (wrap-program wd-admin
+                    `("PATH" ":" prefix
+                      ,(append
+                        (map (lambda (p)
+                               (string-append (assoc-ref inputs p) "/bin"))
+                             '("coreutils" "curl" "gawk" "grep" "procps" "sed" "unzip"))
+                        (list (string-append (assoc-ref inputs "e2fsprogs") "/sbin"))))))
                 ;; Run by sudo, with a bare environment.
                 (let ((hotspot-admin
                        (string-append #$output "/bin/pro1x-hotspot-admin")))
@@ -2163,7 +2304,8 @@ window opened by a sway key binding.")
                        (("^#!/usr/bin/env python3")
                         (string-append
                          "#!" (search-input-file inputs "/bin/python3"))))))
-                 '("pro1x-nfc-target" "pro1x-nfc-listen" "pro1x-nfc-emulate"))
+                 '("pro1x-nfc-target" "pro1x-nfc-listen" "pro1x-nfc-emulate"
+                   "pro1x-keys-held"))
                 ;; fbcli comes from the system profile.
                 (let ((fb (string-append #$output "/bin/pro1x-nfc-feedback")))
                   (chmod fb #o755)
@@ -2181,6 +2323,18 @@ window opened by a sway key binding.")
                                 (string-append (assoc-ref inputs p) "/bin"))
                               '("coreutils" "curl" "evtest" "foot" "fzf"
                                 "gawk" "glib" "grep" "jq" "procps" "sed"))))))
+                ;; The keymap figure, from the docs (%pro1x-keymap).
+                (copy-file #$%pro1x-keymap
+                           (string-append #$output
+                                          "/share/pro1x-sway/keymap.txt"))
+                (let ((keys (string-append #$output "/bin/pro1x-keys")))
+                  (chmod keys #o755)
+                  (wrap-program keys
+                    `("PATH" ":" prefix
+                      (,(string-append #$output "/bin")
+                       ,@(map (lambda (p)
+                                (string-append (assoc-ref inputs p) "/bin"))
+                              '("coreutils" "fzf" "gawk" "grep" "sed"))))))
                 (let ((lock (string-append #$output "/bin/pro1x-lock")))
                   (chmod lock #o755)
                   (wrap-program lock
@@ -2203,7 +2357,7 @@ window opened by a sway key binding.")
                           ,@(map (lambda (p)
                                    (string-append (assoc-ref inputs p) "/bin"))
                                  '("coreutils" "curl" "evtest" "fzf" "jq"
-                                   "procps" "glib")))))))
+                                   "libnotify" "procps" "glib")))))))
                  '("pro1x-menu" "pro1x-switcher" "pro1x-wifi" "pro1x-blank-led"
                    "pro1x-camera" "pro1x-bar" "pro1x-volume-lock"
                    "pro1x-power-key" "pro1x-osd" "pro1x-power-menu"
@@ -2211,11 +2365,32 @@ window opened by a sway key binding.")
                    "pro1x-power-button" "pro1x-camera-button" "pro1x-open"
                    "pro1x-osk" "pro1x-alarm-watch" "pro1x-waydroid"
                    "pro1x-waydroid-wake" "pro1x-automations"))
+                ;; gawk for the snapshots and the plot, curl for its redraws;
+                ;; iw, bluetoothctl and mmcli from the system profile.
+                (let ((power (string-append #$output "/bin/pro1x-power")))
+                  (chmod power #o755)
+                  (wrap-program power
+                    `("PATH" ":" prefix
+                      ,(map (lambda (p)
+                              (string-append (assoc-ref inputs p) "/bin"))
+                            '("coreutils" "curl" "fzf" "gawk" "grep" "procps" "sed")))))
+                ;; Run by sudo; it sets its own PATH (dbus-monitor, dbus-send).
+                (chmod (string-append #$output "/bin/pro1x-power-admin") #o755)
+                ;; inotifywait, for the shared folders' changes.
+                (let ((ms (string-append #$output "/bin/pro1x-waydroid-mediascan")))
+                  (chmod ms #o755)
+                  (wrap-program ms
+                    `("PATH" ":" prefix
+                      ,(map (lambda (p)
+                              (string-append (assoc-ref inputs p) "/bin"))
+                            '("coreutils" "gawk" "inotify-tools")))))
                 ;; Run by sudo; it sets its own PATH (the system profile's
                 ;; waydroid, btmon, bluetoothctl).
                 (chmod (string-append #$output "/bin/pro1x-bt-log") #o755)
                 ;; Also by sudo, its own PATH (btmgmt, bluetoothctl).
                 (chmod (string-append #$output "/bin/pro1x-bt-autoconnect") #o755)
+                ;; Root's timer (system/mobile.scm); its own PATH (dbus-send).
+                (chmod (string-append #$output "/bin/pro1x-bt-cleanup") #o755)
                 ;; wl-mirror: the panel shows the screen (client mode).
                 (let ((vs (string-append #$output "/bin/pro1x-virtual-screen")))
                   (chmod vs #o755)
@@ -2225,6 +2400,16 @@ window opened by a sway key binding.")
                        ,@(map (lambda (p)
                                 (string-append (assoc-ref inputs p) "/bin"))
                               '("coreutils" "grep" "jq" "wl-mirror"))))))
+                ;; Stops streams, removes mirrors (pgrep) and headless
+                ;; outputs (jq); swaymsg and wl-cast from the session.
+                (let ((sr (string-append #$output "/bin/pro1x-screen-rescue")))
+                  (chmod sr #o755)
+                  (wrap-program sr
+                    `("PATH" ":" prefix
+                      (,(string-append #$output "/bin")
+                       ,@(map (lambda (p)
+                                (string-append (assoc-ref inputs p) "/bin"))
+                              '("coreutils" "jq" "libnotify" "procps"))))))
                 (let ((pa (string-append #$output "/bin/pro1x-portrait-apps")))
                   (chmod pa #o755)
                   (wrap-program pa
@@ -2308,11 +2493,15 @@ window opened by a sway key binding.")
                                 "swayidle"))))))
                 (let ((mako (string-append #$output "/bin/pro1x-mako")))
                   (chmod mako #o755)
-                  ;; sway-notifications for on-notify; mako from the system.
+                  ;; sway-notifications for on-notify; mako from the system;
+                  ;; pgrep and grep to replace a mako without its config;
+                  ;; gdbus to have the bus reread its service file.
                   (wrap-program mako
                     `("PATH" ":" prefix
                       (,(string-append #$output "/bin")
-                       ,(string-append (assoc-ref inputs "coreutils") "/bin")))))
+                       ,@(map (lambda (p)
+                                (string-append (assoc-ref inputs p) "/bin"))
+                              '("coreutils" "glib" "grep" "procps"))))))
                 ;; Its wake: jq, pgrep, pro1x-dim and pro1x-power-key.
                 (let ((o (string-append #$output "/bin/pro1x-osk-slider")))
                   (chmod o #o755)

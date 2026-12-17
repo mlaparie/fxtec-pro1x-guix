@@ -1,0 +1,1308 @@
+#!/usr/bin/env bash
+# pro1x-power — where the battery goes: a logger of the drain over days,
+# reports and plots of any stretch of it, and a measure of what draws now
+# by process and hardware part.  Opened by Enter or Right on the Power use
+# line of sway-quick-actions, inside its window (--tool energy there).
+#
+# The menu, a tree; a line ending in "…" opens a list, as in quick
+# actions, "●" marks the current choice, Left goes back, and a pane shows a
+# short hint where the line needs one:
+#   Logger   off, continuous (again at login), or for 10 min to 24 h;
+#            the interval
+#   Data     Reports: a period (since the last charge, the last hours, a
+#            timed run), then its Figures or a Plot (curves picked with
+#            Space; the plot fills the window, Down shows its figures)
+#            Live: the last hour as a plot, the last 10 min as figures,
+#            redrawn at the logger's interval
+#            Measure now: 10 s, 30 s or 2 min, by process and part
+#            Log file: its last lines; Del clears it
+#
+# Commands:
+#   --status                 the quick actions line: discharging or
+#                            charging, the draw over the last 10 min and
+#                            since the last charge, coloured (see status)
+#   --log-start [S] [MIN]    the logger every S seconds (default: the last
+#                            interval, else 30), for MIN minutes or until
+#                            --log-stop (then again at login)
+#   --log-stop               stop the logger and its start at login
+#   --autostart              at login (desktop.conf): the logger if it is on
+#   --watch S [END]          the logger itself (one bash process)
+#   --plot T0 T1 W H [CURVES] the log between two epochs (T1 0: now) as a
+#                            braille plot; CURVES a comma list (mw, pct,
+#                            ma, busy, temp, mv, bri, forks, wlan, scr, susp,
+#                            andr)
+#   --report PERIOD          the report of a period (charge, 1, 6, 24, 72,
+#                            all, run:START:END)
+#   --measure SECONDS        sample for SECONDS and print what draws
+#   --snap                   note every process's CPU time (for the reports)
+#
+# What it reads, all as the user: the fuel gauge (voltage_now, current_now:
+# negative while discharging, the driver polls it every 5 s), /proc/stat and
+# /proc/PID/stat for the CPU time and the main thread's voluntary context
+# switches of each process, /proc/interrupts, cpuidle and cpufreq
+# residencies, the GPU's devfreq statistics (its time counts only while the
+# GPU is awake), the network counters, /sys/class/wakeup, the remoteprocs,
+# runtime PM and the suspend statistics.  The system bus's traffic needs
+# root: pro1x-power-admin (sudoers in system/mobile.scm).
+# "Its children" is cutime + cstime, which a child hands up whole when it
+# exits: a daemon that ends during the sample puts its life's CPU time in
+# its parent's column (shepherd showed 62 % of a core the minute Android's
+# container was stopped, 2026-12-04).
+# The panel's brightness is the cached value; actual_brightness is never
+# read (it wedges the DSI link, AGENTS.md §7).
+#
+# The logger (--watch) is one bash process that runs no command per line:
+# it reads sysfs and /proc with the read builtin, sleeps with read -t on a
+# pipe (no RTC alarm, so it never wakes the phone; while suspended it stops,
+# which shows as a gap in the timestamps) and appends one line with printf.
+# It runs a command only at an unplug and at the end of a timed run: a
+# snapshot of every process's CPU time (--snap), as the menu does when it
+# starts or stops the logger.  Two snapshots give the reports their ranking
+# of processes over a period at no cost in between; a process that ended
+# in between is lost, unless its parent still runs (its children column).
+#
+# The battery hogs of a report are estimated from the log itself: a least-
+# squares fit over every discharging line, draw = base + k * CPU busy +
+# screen on, splits the period's draw into the screen, the CPU and the rest
+# (radios, DSPs, RAM, the SoC awake); each process gets the CPU part in
+# proportion to its CPU time.  On the first day's log: base 953 mW, 35 mW
+# per % of the 8 cores busy, screen 682 mW (2026-12-04).
+#
+# The plots, reports and the status line are each one gawk run over the
+# log (tail of it for recent periods), braille dots (2 x 4 per cell); a
+# plot is shown as fzf's list with no pointer (page), so that Down can
+# scroll to the legend and figures below it.
+#
+# State: the logger, the measure, the menu tree, the reports and the status
+# line run on the phone (generation 359, 2026-12-04); the full-window plot
+# and the short hints were tested in a terminal of the window's size.  The
+# android column and its strip and report lines: logger and report run on
+# the phone, the plot in a terminal of the window's size (2026-12-05).
+
+case "${FZF_DEFAULT_OPTS:-}" in
+    *--with-shell=*) ;;
+    *) export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:+$FZF_DEFAULT_OPTS }--with-shell='sh -c'" ;;
+esac
+
+rt="${XDG_RUNTIME_DIR:-/tmp}"
+sock="${PRO1X_TOOL_SOCK:-$rt/pro1x-tool.sock}"
+statedir="${XDG_STATE_HOME:-$HOME/.local/state}/pro1x"
+watchpid="$rt/pro1x-power-watch.pid"    # the logger: "PID INTERVAL START [END]"
+tsv="$statedir/power.tsv"               # the logger's file
+logflag="$statedir/power-log"           # present while continuous: the interval
+intervalf="$statedir/power-interval"    # the logger's interval
+runs="$statedir/power-runs"             # timed runs: "START END INTERVAL"
+snapdir="$statedir/power-snap"          # process snapshots, one file an epoch
+periodf="$statedir/power-period"        # the reports' period
+curvesf="$statedir/power-curves"        # the plot's curves
+admin="/run/privileged/bin/sudo -n /run/current-system/profile/bin/pro1x-power-admin"
+bat=/sys/class/power_supply/battery
+for backlight in /sys/class/backlight/*; do break; done
+for dsi in /sys/class/drm/card*-DSI-1; do break; done
+# Design capacity in mAh: the %/h of a current.
+mah=3150000; read -r mah 2>/dev/null < $bat/charge_full_design; mah=$(( mah / 1000 ))
+# The status line's colours, by the draw in mA: below LOW green (the phone
+# sleeps part of the time; awake with the panel off it drew 315 mA here, and
+# moWerk's mainline SailfishOS draws 35-48 mA suspended), above HIGH orange
+# (more than the 573 mA of ordinary use with the panel on; a heavy Electron
+# app with the GPU awake drew 759 mA).  Between: normal, uncoloured.
+LOW_MA=150 HIGH_MA=600
+
+# ── The logger ────────────────────────────────────────────────────────────
+# The columns, tab-separated.  mA is negative while discharging; mW is
+# mV * mA / 1000; ocv is the gauge's open-circuit voltage (the battery's
+# charge without the load); soc is the CPU cluster's temperature in tenths
+# of a degree (cpu0123-thermal; the gauge has no temperature); busy is the
+# CPU's busy share since the previous line, in %; susp, forks and wlan are
+# counters since boot (suspend_stats/success, /proc/stat processes, wlan0
+# rx + tx bytes): their differences between two lines say what happened in
+# between.  android is Waydroid's container: 0 stopped, 1 frozen, 2 running,
+# from its cgroup's events file (no cgroup, or an empty one: stopped).  Lines
+# written before 2026-12-05 have no android column: unknown, not drawn.
+header=$'time\tst\tmV\tmA\tpct\tocv\tsoc\tscr\tbri\tbusy\tsusp\tforks\twlan\tandroid'
+cgev=/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events
+
+watch() {                       # watch SECONDS [END]: the sampler; builtins only
+    local iv=$1 end=${2:-0} fd st v i cap ocv tmp scr br susp rx tx forks k a b c d e f g h _
+    local busy tot pbusy ptot b10 now scrb zone z t pst= andr pop frz first
+    exec {fd}<> <(:)            # a pipe never at EOF: read -t on it sleeps
+    exec 2>/dev/null            # a file absent (wlan0 down): no message
+    trap 'rm -f "$watchpid"; exit' TERM INT HUP
+    printf '%s %s %s %s\n' "$$" "$iv" "$EPOCHSECONDS" "$end" > "$watchpid"
+    [ -s "$tsv" ] || printf '%s\n' "$header" > "$tsv"
+    # A log begun with fewer columns: its header names the new ones.
+    read -r first < "$tsv"
+    [ "$first" = "$header" ] || sed -i "1s/^time\t.*/$header/" "$tsv"
+    # The CPU cluster's thermal zone, by its type: the numbers move.
+    zone=/dev/null
+    for z in /sys/class/thermal/thermal_zone*; do
+        read -r t < "$z/type" && [ "$t" = cpu0123-thermal ] && { zone=$z/temp; break; }
+    done
+    pbusy= ptot=
+    while :; do
+        st=? v=0 i=0 cap=0 ocv=0 tmp=0 scr=? br=0 susp=0 rx=0 tx=0 forks=0
+        read -r st < $bat/status; read -r v < $bat/voltage_now
+        read -r i < $bat/current_now; read -r cap < $bat/capacity
+        read -r ocv < $bat/voltage_ocv; read -r tmp < "$zone"
+        read -r scr < "$dsi/dpms"; read -r br < "$backlight/brightness"
+        read -r susp < /sys/power/suspend_stats/success
+        read -r rx < /sys/class/net/wlan0/statistics/rx_bytes
+        read -r tx < /sys/class/net/wlan0/statistics/tx_bytes
+        while read -r k a b c d e f g h _; do
+            case $k in
+                cpu) busy=$(( a + b + c + f + g + h )); tot=$(( busy + d + e )) ;;
+                processes) forks=$a; break ;;
+            esac
+        done < /proc/stat
+        b10=0
+        [ -n "$ptot" ] && [ "$tot" -gt "$ptot" ] &&
+            b10=$(( (busy - pbusy) * 1000 / (tot - ptot) ))
+        pbusy=$busy ptot=$tot
+        scrb=0; [ "$scr" = On ] && scrb=1
+        pop=0 frz=0
+        while read -r k a; do
+            case $k in populated) pop=$a ;; frozen) frz=$a ;; esac
+        done < "$cgev"
+        andr=0; [ "$pop" = 1 ] && { andr=2; [ "$frz" = 1 ] && andr=1; }
+        printf '%s\t%s\t%d\t%d\t%s\t%d\t%s\t%s\t%s\t%d.%d\t%s\t%s\t%d\t%s\n' \
+            "$EPOCHSECONDS" "${st:0:1}" "$(( v / 1000 ))" "$(( i / 1000 ))" "$cap" \
+            "$(( ocv / 1000 ))" "$(( tmp / 100 ))" "$scrb" "$br" \
+            "$(( b10 / 10 ))" "$(( b10 % 10 ))" "$susp" "$forks" "$(( rx + tx ))" "$andr" >> "$tsv"
+        # Unplugged: the processes' CPU time now, so that "since the last
+        # charge" ranks them (one command per unplug).
+        [ "${st:0:1}" = D ] && [ -n "$pst" ] && [ "$pst" != D ] && "$0" --snap
+        pst=${st:0:1}
+        # A timed run ends with a snapshot, for its report.
+        if [ "$end" -gt 0 ] && [ "$EPOCHSECONDS" -ge "$end" ]; then
+            "$0" --snap; rm -f "$watchpid"; exit 0
+        fi
+        # Until the next multiple of the interval, to the microsecond: the
+        # lines keep their grid after a suspend, whose time the sleep does
+        # not count.
+        now=${EPOCHREALTIME/./}; now=$(( iv * 1000000 - now % (iv * 1000000) ))
+        printf -v now '%d.%06d' $(( now / 1000000 )) $(( now % 1000000 ))
+        read -r -t "$now" -u "$fd" _
+    done
+}
+
+watch_running() {               # exit 0 with "PID INTERVAL START END" on stdout
+    local pid iv start end
+    [ -r "$watchpid" ] || return 1
+    read -r pid iv start end < "$watchpid"
+    kill -0 "$pid" 2>/dev/null || { rm -f "$watchpid"; return 1; }
+    echo "$pid $iv $start ${end:-0}"
+}
+
+interval() {                    # the logger's interval, in seconds
+    local iv
+    read -r iv 2>/dev/null < "$intervalf" || read -r iv 2>/dev/null < "$logflag"
+    echo "${iv:-30}"
+}
+
+log_start() {                   # log_start [SECONDS] [MINUTES|@END]
+    local iv=${1:-$(interval)} end=0
+    case "${2:-0}" in
+        @*) end=${2#@} ;;
+        0) ;;
+        *) end=$(( EPOCHSECONDS + $2 * 60 )) ;;
+    esac
+    mkdir -p "$statedir"
+    echo "$iv" > "$intervalf"
+    log_stop_process
+    if [ "$end" -gt 0 ]; then
+        # A timed run: not again at login; listed under the reports' periods.
+        rm -f "$logflag"
+        printf '%s %s %s\n' "$EPOCHSECONDS" "$end" "$iv" >> "$runs"
+    else
+        echo "$iv" > "$logflag"
+    fi
+    snap
+    setsid -f "$0" --watch "$iv" "$end" >/dev/null 2>&1 < /dev/null
+    # Until it runs, for the menu line that shows it next.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do watch_running >/dev/null && break; sleep 0.1; done
+}
+
+log_stop_process() {
+    local run pid end
+    run=$(watch_running) || return 0
+    read -r pid _ _ end <<< "$run"
+    kill "$pid" 2>/dev/null
+    rm -f "$watchpid"
+    # A timed run stopped early: its period ends now.
+    [ "$end" -gt "$EPOCHSECONDS" ] && [ -s "$runs" ] &&
+        sed -i "\$s/ $end / $EPOCHSECONDS /" "$runs"
+    snap
+}
+
+log_stop() { log_stop_process; rm -f "$logflag"; }
+
+# The logger's own cost: its CPU time from /proc, against the time since it
+# started (the clock runs through a suspend; the CPU does not).
+watch_cost() {                  # "N lines, 0.02 % of a core (12 ms each)"
+    local run pid iv start stat ticks lines
+    run=$(watch_running) || return 1
+    read -r pid iv start _ <<< "$run"
+    read -r stat < /proc/$pid/stat; stat=${stat##*) }
+    set -- $stat; ticks=$(( ${12} + ${13} ))
+    lines=$(( ($EPOCHSECONDS - start) / iv + 1 ))
+    awk -v t="$ticks" -v s="$(( EPOCHSECONDS - start ))" -v n="$lines" '
+        BEGIN { if (s < 1) s = 1
+                printf "%d lines, %.3f %% of a core, %.0f ms a line", n, t / s, t * 10 / n }'
+}
+
+logger_state() {                # "on, every 30 s", "on, 42 min left", "off"
+    local run iv end
+    if run=$(watch_running); then
+        read -r _ iv _ end <<< "$run"
+        if [ "$end" -gt 0 ]; then
+            printf 'on, %d min left, every %s s\n' "$(( (end - EPOCHSECONDS + 59) / 60 ))" "$iv"
+        else
+            printf 'on, every %s s\n' "$iv"
+        fi
+    else
+        echo off
+    fi
+}
+
+# ── Process snapshots ─────────────────────────────────────────────────────
+# snap [FILE]: the CPU line of /proc/stat, then "pid start ticks children
+# comm" for each process (start tells a reused PID apart), into
+# $snapdir/EPOCH; the last 40 are kept.
+snap() {
+    local f=${1:-$snapdir/$EPOCHSECONDS}
+    mkdir -p "${f%/*}"
+    { head -n 1 /proc/stat
+      gawk 'BEGINFILE { if (ERRNO) nextfile }
+            FNR == 1 { match($0, /\(.*\)/); comm = substr($0, RSTART + 1, RLENGTH - 2)
+                       split(substr($0, RSTART + RLENGTH + 1), x, " ")
+                       split(FILENAME, a, "/")
+                       print a[3], x[20], x[12] + x[13], x[14] + x[15], comm; nextfile }' \
+          /proc/[0-9]*/stat 2>/dev/null; } > "$f.tmp" && mv "$f.tmp" "$f"
+    [ -n "${1:-}" ] && return
+    ls -1 "$snapdir" | sort -n | head -n -40 | while read -r o; do rm -f "$snapdir/$o"; done
+}
+
+# ── Measure now ───────────────────────────────────────────────────────────
+# snapshot DIR: the counters this moment, one file each.
+snapshot() {
+    local d=$1 c
+    mkdir -p "$d"
+    date +%s%N > "$d/ns"
+    head -n 1 /proc/stat > "$d/stat"
+    grep ^processes /proc/stat > "$d/forks"
+    cat /proc/interrupts > "$d/irq"
+    # pid ticks child-ticks vctx comm, in one awk: a loop with a read per
+    # process took 15 s for 550 processes.  A process gone since the glob is
+    # skipped.  The children's ticks (cutime, cstime) are the short-lived
+    # commands a daemon runs, which no snapshot catches themselves: the
+    # bar's shell blocks were 29 % of a core that way (2026-12-04).
+    gawk 'BEGINFILE { if (ERRNO) nextfile }
+          FILENAME ~ /\/stat$/ && FNR == 1 {
+              match($0, /\(.*\)/); comm = substr($0, RSTART + 1, RLENGTH - 2)
+              split(substr($0, RSTART + RLENGTH + 1), f, " ")
+              split(FILENAME, a, "/"); p = a[3]
+              ticks[p] = f[12] + f[13]; kids[p] = f[14] + f[15]; name[p] = comm }
+          FILENAME ~ /\/status$/ && /^voluntary_ctxt_switches/ {
+              split(FILENAME, a, "/"); vol[a[3]] = $2 }
+          END { for (p in ticks) print p, ticks[p], kids[p], vol[p] + 0, name[p] }' \
+        /proc/[0-9]*/stat /proc/[0-9]*/status > "$d/procs" 2>/dev/null
+    for c in /sys/devices/system/cpu/cpu[0-9]*; do
+        for s in "$c"/cpuidle/state*; do
+            printf '%s %s %s\n' "${c##*/cpu}" "${s##*/state}" "$(cat "$s/time")"
+        done
+    done > "$d/idle"
+    for p in /sys/devices/system/cpu/cpufreq/policy*; do
+        awk -v p="${p##*/policy}" '{ print p, $1, $2 }' "$p/stats/time_in_state"
+    done > "$d/freq"
+    # devfreq's table: the frequency first, its time in ms last.
+    awk 'NF > 2 && $1 != "From" && $1 != ":" { sub(/^\*/, ""); print $1, $NF }' \
+        /sys/class/devfreq/*.gpu/trans_stat > "$d/gpu" 2>/dev/null
+    for i in wlan0 rmnet_ipa0; do
+        [ -d /sys/class/net/$i ] &&
+            echo "$i $(cat /sys/class/net/$i/statistics/rx_bytes) $(cat /sys/class/net/$i/statistics/tx_bytes)"
+    done > "$d/net"
+    for w in /sys/class/wakeup/wakeup*; do
+        echo "$(cat "$w/event_count") $(cat "$w/name")"
+    done > "$d/wakeup"
+}
+
+# One fuel gauge reading: "epoch mV mA % status" (mA negative: discharging).
+battery_line() {
+    printf '%s %s %s %s %s\n' "$(date +%s)" \
+        "$(( $(cat $bat/voltage_now) / 1000 ))" "$(( $(cat $bat/current_now) / 1000 ))" \
+        "$(cat $bat/capacity)" "$(cat $bat/status | tr ' ' _)"
+}
+
+# ── The report ────────────────────────────────────────────────────────────
+report() {                      # report DIR0 DIR1 BATTERY_SAMPLES DBUS
+    local d0=$1 d1=$2 bats=$3 dbus=$4 ms ncpu
+    ms=$(awk -v a="$(cat "$d0/ns")" -v b="$(cat "$d1/ns")" 'BEGIN { printf "%d", (b - a) / 1e6 }')
+    ncpu=$(grep -c ^processor /proc/cpuinfo)
+    printf 'Power use, %d s, %s\n\n' "$(( (ms + 500) / 1000 ))" "$(date '+%H:%M')"
+
+    # Battery: the average of the gauge's readings over the sample, with
+    # their standard deviation.
+    awk -v mah="$mah" '
+        { n++; v += $2; i += $3; i2 += $3 * $3; w = $2 * $3 / 1000; w1 += w; w2 += w * w
+          cap = $4; st = $5 }
+        END {
+            if (!n) { print "Battery   no reading"; exit }
+            v /= n; i /= n; x = i2 / n - i * i; si = x > 0 ? sqrt(x) : 0
+            w1 /= n; x = w2 / n - w1 * w1; sw = x > 0 ? sqrt(x) : 0
+            gsub(/_/, " ", st)
+            printf "Battery   %s, %d %%, %.2f V\n", tolower(st), cap, v / 1000
+            if (st ~ /^Dis/ && i < -5) {
+                ph = -i / mah * 100
+                printf "Draw      %d ± %d mW, %d ± %d mA\n", -w1, sw, -i, si
+                printf "          %.1f %%/h · full %.1f h · left %.1f h\n", ph, 100 / ph, cap / ph
+            } else if (st ~ /^Charg/) {
+                printf "Charging  %+d ± %d mA, %.1f %%/h\n", i, si, i / mah * 100
+            } else {
+                print "Draw      on USB power: not measurable"
+            }
+        }' "$bats"
+
+    # CPU: busy ticks of /proc/stat, the average clock of each cluster from
+    # time_in_state, their deep idle from cpuidle (the states past WFI).
+    printf 'CPU       '
+    paste -d' ' "$d0/stat" "$d1/stat" | awk -v n="$ncpu" '{
+        h = NF / 2; tot = 0; idle = 0
+        for (k = 2; k <= h; k++) { d = $(k + h) - $k; tot += d; if (k == 5 || k == 6) idle += d }
+        printf "%d %% busy (%.1f of %d cores)", tot ? (tot - idle) * 100 / tot : 0, tot ? (tot - idle) * n / tot : 0, n }'
+    paste -d' ' "$d0/freq" "$d1/freq" | awk '
+        { d = $6 - $3; t[$1] += d; s[$1] += d * $2 }
+        END { for (p in t) if (t[p]) printf ", %s %.2f GHz", (p == 0 ? "little" : "big"), s[p] / t[p] / 1e6; print "" }'
+    paste -d' ' "$d0/idle" "$d1/idle" | awk -v ms="$ms" '
+        $2 > 0 { c = ($1 < 4 ? "little" : "big"); t[c] += $6 - $3
+                 if (!(($1, c) in seen)) { seen[$1, c] = 1; n[c]++ } }
+        END { printf "          deep idle"
+              for (c in t) if (n[c]) printf " %s %d %%", c, t[c] / 1000 / ms * 100 / n[c]
+              print "" }'
+    printf '          %d processes started /s\n' \
+        "$(awk -v ms="$ms" 'NR == FNR && /^processes/ { a = $2 } NR != FNR && /^processes/ { printf "%d", ($2 - a) * 1000 / ms }' "$d0/forks" "$d1/forks")"
+
+    # GPU: devfreq counts time only while the GPU is awake.
+    paste -d' ' "$d0/gpu" "$d1/gpu" | awk -v ms="$ms" -v st="$(cat /sys/class/devfreq/*.gpu/device/power/runtime_status 2>/dev/null)" '
+        { d = $4 - $2; t += d; s += d * $1 }
+        END { if (t) printf "GPU       awake %d %%, %d MHz average, now %s\n", t * 100 / ms, s / t / 1e6, st
+              else printf "GPU       asleep the whole time, now %s\n", st }'
+
+    # Display: the DPMS state of the connector, the cached brightness (never
+    # actual_brightness, it wedges the panel).
+    printf 'Display   %s, brightness %s/%s\n' \
+        "$(tr 'A-Z' 'a-z' < "$dsi/dpms" 2>/dev/null || echo '?')" \
+        "$(cat "$backlight/brightness" 2>/dev/null)" "$(cat "$backlight/max_brightness" 2>/dev/null)"
+
+    # Radios.
+    local link ps
+    if [ -d /sys/class/net/wlan0 ]; then
+        link=$(iw dev wlan0 link 2>/dev/null)
+        ps=$(iw dev wlan0 get power_save 2>/dev/null | awk '{ print $3 }')
+        if [ "${link%%$'\n'*}" = "Not connected." ] || [ -z "$link" ]; then
+            printf 'Wi-Fi     not connected\n'
+        else
+            printf 'Wi-Fi     %s GHz, power save %s, %s\n' \
+                "$(printf '%s\n' "$link" | awk '/freq:/ { print ($2 > 4000 ? "5" : "2.4") }')" "${ps:-?}" \
+                "$(net_rate wlan0 "$d0" "$d1" "$ms")"
+        fi
+    fi
+    local btshow
+    btshow=$(timeout 3 bluetoothctl show 2>/dev/null)
+    if printf '%s' "$btshow" | grep -q 'Powered: yes'; then
+        printf 'Bluetooth on%s, %s connected, %s known\n' \
+            "$(printf '%s' "$btshow" | grep -q 'Discovering: yes' && echo ', discovering')" \
+            "$(timeout 3 bluetoothctl devices Connected 2>/dev/null | grep -c '^Device')" \
+            "$(timeout 3 bluetoothctl devices 2>/dev/null | grep -c '^Device')"
+    else
+        printf 'Bluetooth off\n'
+    fi
+    local kv
+    kv=$(timeout 5 mmcli -m any --output-keyvalue 2>/dev/null)
+    if [ -n "$kv" ]; then
+        printf 'Modem     %s%s%s\n' \
+            "$(printf '%s\n' "$kv" | sed -n 's/^modem.generic.state *: //p')" \
+            "$(printf '%s\n' "$kv" | sed -n 's/^modem.generic.access-technologies.value\[1\] *: /, /p' | tr 'a-z' 'A-Z')" \
+            "$([ -d /sys/class/net/rmnet_ipa0 ] && printf ', %s' "$(net_rate rmnet_ipa0 "$d0" "$d1" "$ms")")"
+    else
+        printf 'Modem     off or no ModemManager\n'
+    fi
+    printf 'Location  %s%s\n' "$(cat "$statedir/location" 2>/dev/null || echo on)" \
+        "$(pgrep -x geoclue >/dev/null && echo ', GeoClue running')"
+    printf 'DSPs      '
+    for r in /sys/class/remoteproc/remoteproc*; do printf ' %s %s' "$(cat "$r/name")" "$(cat "$r/state")"; done
+    echo
+    printf 'Suspend   %s done, %s failed since boot\n' \
+        "$(cat /sys/power/suspend_stats/success 2>/dev/null)" "$(cat /sys/power/suspend_stats/fail 2>/dev/null)"
+    # Devices awake the whole time (runtime PM), by their usual names.
+    printf 'Awake     '
+    for p in /sys/bus/platform/devices/*/power/runtime_status; do
+        [ "$(cat "$p")" = active ] || continue
+        p=${p%/power/runtime_status}; p=${p##*/}; p=${p#*.}
+        case "$p" in phy|qfprom|*:*) continue ;; esac
+        echo "$p"
+    done | sort -u | paste -sd' '
+
+    # Processes: CPU time of one core, the estimated share of the drain.
+    local mw
+    mw=$(awk '{ n++; v += $2; i += $3; st = $5 } END { if (n && st ~ /^Dis/) printf "%d", v / n * (i < 0 ? -i : i) / n / 1000 }' "$bats")
+    printf '\nProcesses  CPU %% (own, children), wake/s%s\n' "${mw:+, est. mW}"
+    sort -s -k1,1n "$d0/procs" "$d1/procs" | awk -v ms="$ms" -v mw="$mw" -v self="$$" -v stat0="$(cat "$d0/stat")" -v stat1="$(cat "$d1/stat")" '
+        BEGIN { split(stat0, a, " "); split(stat1, b, " ")
+                for (k = 2; k <= 9; k++) if (k != 5 && k != 6) busy += b[k] - a[k] }
+        $1 == last { n = $5; for (k = 6; k <= NF; k++) n = n " " $k
+                     if ($1 == self) n = "pro1x-power itself"
+                     t[n] += $2 - lt; c[n] += $3 - lc; w[n] += $4 - lw }
+        { last = $1; lt = $2; lc = $3; lw = $4 }
+        END { for (n in t) if (t[n] + c[n] > 0 || w[n] / (ms / 1000) >= 1)
+                  printf "%5.1f %5.1f %5.0f %s%s\n", t[n] * 1000 / ms, c[n] * 1000 / ms, w[n] * 1000 / ms, substr(n, 1, 16),
+                         (mw && busy) ? sprintf(" ~%d mW", (t[n] + c[n]) / busy * mw) : "" }' |
+        sort -k1,1rn -k2,2rn | awk '{ s[NR] = $0; k[NR] = $1 + $2 } END { for (i = 1; i <= NR; i++) print k[i] "\t" s[i] }' |
+        sort -rn | cut -f2 | head -n 10
+
+    # Interrupts: the hot ones, per second.
+    printf '\nInterrupts /s\n'
+    paste -d'\t' "$d0/irq" "$d1/irq" | awk -F'\t' -v ms="$ms" -v n="$ncpu" '
+        NR > 1 { split($1, a, " "); split($2, b, " "); s = 0
+                 for (k = 2; k <= n + 1; k++) s += b[k] - a[k]
+                 if (s <= 0) next
+                 d = ""; for (k = n + 2; k <= length(b); k++) d = d " " b[k]
+                 sub(/^ +(GICv3|[^ ]+) +[0-9]+ +(Level|Edge) +/, " ", d); sub(/^ +/, "", d)
+                 printf "%6d %s %s\n", s * 1000 / ms, a[1], d }' | sort -rn | head -n 6
+
+    # Wakeup sources: events per second.
+    printf '\nWakeup sources /s\n'
+    paste -d' ' "$d0/wakeup" "$d1/wakeup" | awk -v ms="$ms" '
+        { h = int(NF / 2) + 1; d = $(h) - $1; if (d <= 0) next
+          nm = ""; for (k = h + 1; k <= NF; k++) nm = nm " " $k
+          if (nm == "") nm = " (unnamed)"
+          ev[nm] += d }
+        END { for (nm in ev) printf "%6.1f%s\n", ev[nm] * 1000 / ms, nm }' | sort -rn | head -n 6
+
+    # The system bus, as root.
+    printf '\nD-Bus calls /s (sender, destination)\n'
+    if [ -s "$dbus" ]; then cat "$dbus"; else echo "  not read (pro1x-power-admin needs sudo)"; fi
+
+    echo
+    printf '%s\n' \
+        "±         standard deviation of the gauge's readings (every 5 s)" \
+        "%/h       battery percent an hour, from the current and the $mah mAh design capacity" \
+        "full      hours a full charge lasts at this rate; left: hours to empty from now" \
+        "CPU %     share of one core ($ncpu cores)" \
+        "children  CPU time of the commands a process ran that ended; a daemon that ended in the sample counts whole in its parent" \
+        "wake/s    voluntary context switches of the main thread: how often it sleeps and wakes" \
+        "est. mW   the draw shared by CPU time; the radios, the panel and the DSPs draw without it" \
+        "deep idle share of time in the cores' sleep states past WFI (wait for interrupt)" \
+        "DSPs      adsp: audio and sensors, cdsp: compute, modem" \
+        "Awake     devices kept on by runtime power management"
+}
+
+net_rate() {                    # net_rate IFACE DIR0 DIR1 MS: "12 kbit/s down, 3 up"
+    awk -v i="$1" -v ms="$4" '
+        $1 == i { if (!n) { r0 = $2; t0 = $3; n = 1 } else { r1 = $2; t1 = $3 } }
+        END { printf "%.0f kbit/s down, %.0f up", (r1 - r0) * 8 / ms, (t1 - t0) * 8 / ms }' "$2/net" "$3/net"
+}
+
+# ── Measuring ─────────────────────────────────────────────────────────────
+measure() {                     # measure SECONDS
+    local secs=$1 tmp end now dsecs
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/pro1x-power.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    snapshot "$tmp/0"
+    # The bus, for the first seconds; the gauge every 5 s, as the driver polls.
+    dsecs=$(( secs < 10 ? secs : 10 ))
+    $admin dbus "$dsecs" > "$tmp/dbus" 2>/dev/null &
+    end=$(( $(date +%s) + secs )); : > "$tmp/bat"
+    while :; do
+        battery_line >> "$tmp/bat"
+        now=$(date +%s)
+        [ "$now" -ge "$end" ] && break
+        sleep $(( end - now < 5 ? end - now : 5 ))
+    done
+    wait
+    snapshot "$tmp/1"
+    report "$tmp/0" "$tmp/1" "$tmp/bat" "$tmp/dbus"
+}
+
+# ── The status line ───────────────────────────────────────────────────────
+# One gawk run over the log's end, read backwards (tac stops when gawk has
+# what it needs): the draw over the last line's 10 minutes, and since the
+# last line that was not discharging.  Logger off: the gauge, read once.
+# Colours: green below LOW_MA, orange above HIGH_MA, faint while on USB.
+status() {
+    local st=? i=0
+    if watch_running >/dev/null && [ -s "$tsv" ]; then
+        tac "$tsv" | gawk -F'\t' -v lo="$LOW_MA" -v hi="$HIGH_MA" -v mah="$mah" '
+            function col(ma) { return ma < lo ? "\033[32m" : ma > hi ? "\033[38;5;208m" : "" }
+            function show(ma) { c = col(ma); return c sprintf("%d mA", ma) (c ? "\033[0m" : "") }
+            $1 == "time" || NF < 5 || NR > 40000 { exit }
+            NR == 1 { t1 = $1; st1 = $2 }
+            # The last 10 minutes, at the same state as the last line.
+            $1 >= t1 - 600 && $2 == st1 { s10 += $4; n10++; next }
+            st1 != "D" { exit }
+            $2 == "D" { sd += $4; nd++; t0 = $1; next }
+            { found = 1; exit }
+            END {
+                if (!n10) { print "logging"; exit }
+                a = s10 / n10
+                if (st1 == "C") printf "\033[2mcharging +%d mA, %+.0f %%/h\033[0m\n", a, a / mah * 100
+                else if (st1 == "N") print "\033[2mon USB, not charging\033[0m"
+                else if (st1 == "F") print "\033[2mon USB, full\033[0m"
+                else if (st1 == "D") {
+                    printf "discharging · %s (10 min)", show(-a)
+                    if (nd) printf " · %s since %s", show(-(sd + s10) / (nd + n10)),
+                                   found ? "charge" : strftime("%H:%M", t0)
+                    print ""
+                } else print "logging" }'
+    else
+        read -r st 2>/dev/null < $bat/status; read -r i 2>/dev/null < $bat/current_now
+        i=$(( i / 1000 ))
+        case "$st" in
+            Discharging)
+                local ma=$(( -i )) c=
+                [ "$ma" -lt "$LOW_MA" ] && c=$'\033[32m'
+                [ "$ma" -gt "$HIGH_MA" ] && c=$'\033[38;5;208m'
+                printf 'discharging · %s%d mA%s now\n' "$c" "$ma" "${c:+$'\033[0m'}" ;;
+            Charging) printf '\033[2mcharging +%d mA\033[0m\n' "$i" ;;
+            Full) printf '\033[2mon USB, full\033[0m\n' ;;
+            *) printf '\033[2mon USB, not charging\033[0m\n' ;;
+        esac
+    fi
+}
+
+# ── Periods ───────────────────────────────────────────────────────────────
+# period_range KEY: "T0 T1 LABEL" (T1 0: up to now).  KEY: charge (the
+# last stretch on battery: since the unplug, or the one before the plug
+# while on USB), hours, all, or run:START:END.
+period_range() {
+    local now=$EPOCHSECONDS
+    case "$1" in
+        charge)
+            [ -s "$tsv" ] || { echo "0 0 since the last charge"; return; }
+            tac "$tsv" | gawk -F'\t' -v now="$now" '
+                $1 == "time" || NF < 5 { exit }
+                NR == 1 && $2 == "D" { t1 = 0; ind = 1 }
+                NR == 1 && $2 != "D" { skip = 1 }
+                skip && $2 != "D" { next }
+                skip && $2 == "D" { skip = 0; ind = 1; t1 = $1 }
+                ind && $2 == "D" { t0 = $1; next }
+                ind { found = 1; exit }
+                END {
+                    if (!t0) { print "0 0 since the last charge"; exit }
+                    printf "%d %s since the %s (%s)\n", t0, t1, found ? "last charge" : "log began",
+                           strftime(t0 < now - 86400 ? "%a %H:%M" : "%H:%M", t0) }' ;;
+        all) echo "0 0 everything" ;;
+        run:*)
+            local s e
+            IFS=: read -r _ s e <<< "$1"
+            [ "$e" -gt "$now" ] && e=0
+            printf '%s %s run of %s, %s\n' "$s" "$e" "$(date -d "@$s" '+%a %H:%M')" \
+                "$(dur $(( ${e/#0/$now} - s )))" ;;
+        *)
+            case "$1" in
+                1) echo "$(( now - 3600 )) 0 the last hour" ;;
+                *) echo "$(( now - $1 * 3600 )) 0 the last $(hours_label "$1")" ;;
+            esac ;;
+    esac
+}
+
+hours_label() { case "$1" in 72) echo "3 days" ;; *) echo "$1 hours" ;; esac; }
+
+dur() {                         # dur SECONDS: "2 h 05" or "35 min"
+    local s=$1
+    if [ "$s" -ge 3600 ]; then printf '%d h %02d' $(( s / 3600 )) $(( s % 3600 / 60 ))
+    else printf '%d min' $(( (s + 30) / 60 )); fi
+}
+
+# The log's lines from T0 on: its end only (tail seeks) for a recent T0, at
+# the shortest interval and with room for the header.
+log_since() {                   # log_since T0
+    if [ "${1:-0}" -gt 0 ]; then
+        tail -n $(( (EPOCHSECONDS - $1) / 10 + 50 )) "$tsv"
+    else
+        cat "$tsv"
+    fi
+}
+
+# ── The engine: plots and figures ─────────────────────────────────────────
+# One gawk program for the plot and the report.  Variables: mode (plot,
+# report), t0, t1 (0: no end), cols, rows, curves (comma list), mah, ncpu;
+# for the report, the snapshots as the 2nd and 3rd files and sa, sb their
+# epochs.  The fit (draw = base + k * busy + screen) is over every
+# discharging line the program reads.
+engine='
+function utf8(cp) {     # the UTF-8 bytes of a code point under 0x10000
+    if (cp < 128) return sprintf("%c", cp)
+    if (cp < 2048) return sprintf("%c%c", 192 + int(cp / 64), 128 + cp % 64)
+    return sprintf("%c%c%c", 224 + int(cp / 4096), 128 + int(cp / 64) % 64, 128 + cp % 64) }
+function hhmm(t) { return strftime("%H:%M", t) }
+function dur(s,   h) { h = int(s / 3600); return h ? sprintf("%d h %02d", h, int(s % 3600 / 60)) : sprintf("%d min", int((s + 30) / 60)) }
+function sq(x) { return x > 0 ? sqrt(x) : 0 }
+function flo(x) { return x >= 0 ? int(x) : -int(-x + 0.999999) }
+# A step of 1, 2 or 5 times a power of ten that cuts span into 5 parts or fewer.
+function nice(span,   p, m, k) {
+    if (span <= 0) span = 1
+    p = 10 ^ flo(log(span / 5) / log(10))
+    split("1 2 5 10", m, " ")
+    for (k = 1; k <= 4; k++) if (span / (m[k] * p) <= 5) return m[k] * p
+    return 10 * p }
+function wid(s,   t) { t = s; return length(t) - gsub(/[\200-\277]/, "", t) }
+function num(x) { return (x == int(x)) ? sprintf("%d", x) : sprintf("%.1f", x) }
+# fill(series): its dots, each column joined to the one before.
+function fill(s,   c, y, py, yy, lo, hi) {
+    lo = LO[s]; hi = HI[s]; py = -1
+    for (c = 0; c < px; c++) {
+        if (!((s, c) in V)) { py = -1; continue }
+        y = int((hi - V[s, c]) / (hi - lo) * (dots - 1) + 0.5)
+        if (y < 0) y = 0; if (y >= dots) y = dots - 1
+        if (py < 0) py = y
+        if (py <= y) for (yy = py; yy <= y; yy++) G[s, c, yy] = 1
+        else for (yy = y; yy <= py; yy++) G[s, c, yy] = 1
+        py = y } }
+function bits(s, cc, r,   x, y, b) {    # the braille bits of one cell
+    x = 2 * cc; y = 4 * r; b = 0
+    if (G[s, x, y]) b += 1;      if (G[s, x, y + 1]) b += 2;      if (G[s, x, y + 2]) b += 4;      if (G[s, x, y + 3]) b += 64
+    if (G[s, x + 1, y]) b += 8;  if (G[s, x + 1, y + 1]) b += 16; if (G[s, x + 1, y + 2]) b += 32; if (G[s, x + 1, y + 3]) b += 128
+    return b }
+# summary(): the figures of the period, for the plot and the report.
+function summary(   ma, mw, sma, smw, ph, s, t, line) {
+    if (nd) {
+        mw = dmw / nd; ma = dma / nd
+        smw = sq(dmw2 / nd - mw * mw); sma = sq(dma2 / nd - ma * ma)
+        ph = ma / mah * 100
+        printf "Draw    %d ± %d mW, %d ± %d mA\n", mw, smw, ma, sma
+        if (ph > 0) printf "        %.1f %%/h · full %.1f h%s\n", ph, 100 / ph,
+                           (lastst == "D" ? sprintf(" · left %.1f h", pc[n] / ph) : "")
+        for (s = 1; s >= 0; s--) if (ns[s] && ns[1 - s])
+            printf "        screen %s %d ± %d mW\n", s ? "on: " : "off:", sw[s] / ns[s], sq(sw2[s] / ns[s] - (sw[s] / ns[s]) ^ 2)
+    } else print "Draw    no line on battery in this period"
+    # Android: the share of the lines with a state, and the draw on battery.
+    if (nan) for (s = 2; s >= 0; s--) if (acnt[s]) {
+        printf "%-8s%-8s %3d %%", (line++ ? "" : "Android"), ANAME[s], acnt[s] * 100 / nan
+        if (adn[s]) printf "  %4d mW  %3d mA", amw[s] / adn[s], ama[s] / adn[s]
+        else printf "  on USB"
+        print "" }
+    if (nc) printf "Charge  +%d ± %d mA, %+.1f %%/h, %s\n", cma / nc, sq(cma2 / nc - (cma / nc) ^ 2), cma / nc / mah * 100, dur(nc * iv)
+    printf "Battery %d %% to %d %% in %s", pc[1], pc[n], dur(T[n] - T[1])
+    if (pc[1] != pc[n] && T[n] > T[1]) printf ", %+.1f %%/h", (pc[n] - pc[1]) / (T[n] - T[1]) * 3600
+    print "" }
+BEGIN {
+    # The curves: key, label, unit, colour (16 ANSI colours, and orange).
+    split("mw pct ma busy temp mv bri forks wlan", K, " ")
+    LAB["mw"] = "draw";      UN["mw"] = "mW";     COL["mw"] = "\033[33m"
+    LAB["pct"] = "battery";  UN["pct"] = "%";     COL["pct"] = "\033[36m"
+    LAB["ma"] = "current";   UN["ma"] = "mA";     COL["ma"] = "\033[93m"
+    LAB["busy"] = "CPU busy"; UN["busy"] = "%";   COL["busy"] = "\033[35m"
+    LAB["temp"] = "CPU temp"; UN["temp"] = "°C";  COL["temp"] = "\033[31m"
+    LAB["mv"] = "voltage";   UN["mv"] = "mV";     COL["mv"] = "\033[32m"
+    LAB["bri"] = "brightness"; UN["bri"] = "";    COL["bri"] = "\033[94m"
+    LAB["forks"] = "new processes"; UN["forks"] = "/s"; COL["forks"] = "\033[97m"
+    LAB["wlan"] = "Wi-Fi";   UN["wlan"] = "kB/s"; COL["wlan"] = "\033[38;5;208m"
+    # The Android strip: its colour and a shade a state.
+    COL["andr"] = "\033[92m"
+    ANAME[0] = "stopped"; ANAME[1] = "frozen"; ANAME[2] = "running"
+    AGLY[0] = utf8(9617); AGLY[1] = utf8(9618); AGLY[2] = utf8(9608)
+    nsel = split(curves, SEL, ",")
+    for (k = 1; k <= nsel; k++) want[SEL[k]] = 1
+    C0 = "\033[0m"; CB = "\033[2m"
+}
+ARGIND == 1 && ($1 == "time" || NF < 13) { next }
+ARGIND == 1 {
+    t = $1 + 0; dt = t - pt
+    rate = (pt && dt > 0 && dt <= 900)
+    if (rate && dt < 1e9) { if (!(dt in dtn)) dtn[dt] = 0; dtn[dt]++ }
+    w = -$3 * $4 / 1000
+    # The fit, over every discharging line read.
+    if (mode == "report" && $2 == "D") {
+        fn++; f1 += $10; f2 += $8; fy += w; f11 += $10 * $10; f22 += $8 * $8
+        f12 += $10 * $8; f1y += $10 * w; f2y += $8 * w }
+    if (t >= t0 && (!t1 || t <= t1)) {
+        n++; T[n] = t; ST[n] = $2; pc[n] = $5; lastst = $2
+        val["mw", n] = w; val["pct", n] = $5; val["ma", n] = -$4; val["busy", n] = $10
+        val["temp", n] = $7 / 10; val["mv", n] = $3; val["bri", n] = $9; scr[n] = $8
+        if (rate && $12 >= pforks) val["forks", n] = ($12 - pforks) / dt
+        if (rate && $13 >= pwlan) { val["wlan", n] = ($13 - pwlan) / dt / 1000; wl += $13 - pwlan }
+        if (rate && $11 > psusp) { sus[n] = 1; nsusp += $11 - psusp }
+        if (rate) covered += dt
+        busy += $10; if ($10 > bmax) bmax = $10
+        if ($7) { tc += $7 / 10; ntc++; if ($7 / 10 > tmax) tmax = $7 / 10 }
+        if ($2 == "D") {
+            nd++; dmw += w; dmw2 += w * w; dma += -$4; dma2 += $4 * $4; dbusy += $10; dscr += $8
+            ns[$8]++; sw[$8] += w; sw2[$8] += w * w }
+        if ($2 == "C") { nc++; cma += $4; cma2 += $4 * $4 }
+        if ($8) on++
+        # Android, where the line has it (from 2026-12-05 on).
+        if (NF >= 14 && $14 ~ /^[012]$/) {
+            av = $14 + 0; AN[n] = av; acnt[av]++; nan++
+            anbusy[av] += $10; anscr[av] += $8
+            if ($2 == "D") { adn[av]++; amw[av] += w; ama[av] += -$4 } } }
+    pt = t; pforks = $12; pwlan = $13; psusp = $11
+    next }
+# The snapshots: the CPU line first, then pid start ticks children comm.
+BEGINFILE { if (ARGIND >= 2) FS = " " }
+ARGIND == 2 && FNR == 1 { for (k = 2; k <= 9; k++) { atot += $k; if (k != 5 && k != 6) abusy += $k }; next }
+ARGIND == 2 { key = $1 ":" $2; at[key] = $3; ak[key] = $4; next }
+ARGIND == 3 && FNR == 1 { for (k = 2; k <= 9; k++) { btot += $k; if (k != 5 && k != 6) bbusy += $k }; next }
+ARGIND == 3 {
+    key = $1 ":" $2; nm = $5; for (k = 6; k <= NF; k++) nm = nm " " $k
+    if ($1 == self) next
+    d = $3 - at[key]; dk = $4 - ak[key]
+    if (d < 0) d = 0; if (dk < 0) dk = 0
+    P[nm] += d; KD[nm] += dk; next }
+END {
+    if (n < 2) { print "Not enough lines in this period yet: is the logger on?"; exit }
+    # The interval: the commonest step between lines.
+    iv = 30; best = 0; for (d in dtn) if (dtn[d] > best) { best = dtn[d]; iv = d + 0 }
+    if (mode == "plot") plot()
+    else if (mode == "summary") summary()
+    else report() }
+# legadd(text, colour): one item of the legend, on a new line when full.
+function legadd(w, c) {
+    if (lline && lline + wid(w) + 3 > LW) { leg = leg "\n"; lline = 0; nl++ }
+    leg = leg (lline ? "   " : "") c w (c ? C0 : ""); lline += (lline ? 3 : 0) + wid(w) }
+function plot(   k, s, c, cc, r, line, cur, b, any, col, lw, l1, l2, s1, s2, h, mid, i, span) {
+    lw = 5; if (cols < 30) cols = 30
+    cols -= 2 * lw + 3; px = cols * 2
+    span = T[n] - T[1]; if (span < 60) span = 60
+    # Each curve averaged by dot column.
+    for (k = 1; k <= n; k++) {
+        c = int((T[k] - T[1]) / span * (px - 1))
+        for (i = 1; i <= nsel; i++) { s = SEL[i]; if ((s, k) in val) { SUM[s, c] += val[s, k]; CNT[s, c]++ } }
+        on_[c] += scr[k]; cn[c]++; if (sus[k]) su[c] = 1
+        if (k in AN) AC[c, AN[k]]++ }
+    ncur = 0
+    for (i = 1; i <= nsel; i++) {
+        s = SEL[i]; if (!(s in LAB)) continue
+        def = 0
+        for (c = 0; c < px; c++) if ((s, c) in CNT) {
+            V[s, c] = SUM[s, c] / CNT[s, c]
+            if (!def) { lo = hi = V[s, c]; def = 1 }
+            if (V[s, c] < lo) lo = V[s, c]; if (V[s, c] > hi) hi = V[s, c] }
+        if (!def) continue
+        st = nice(hi - lo)
+        LO[s] = flo(lo / st) * st; HI[s] = -flo(-hi / st) * st
+        if (HI[s] <= LO[s]) HI[s] = LO[s] + st
+        if (s == "pct") { if (LO[s] < 0) LO[s] = 0; if (HI[s] > 100) HI[s] = 100 }
+        CUR[++ncur] = s }
+    # The plot, its axis, strips and times fill the rows; the legend and the
+    # figures come below, shown by scrolling down.
+    nl = 2 + want["scr"] + want["susp"] + want["andr"]
+    leg = ""; lline = 0; LW = cols + 2 * lw + 3
+    for (i = 1; i <= ncur; i++) {
+        s = CUR[i]
+        legadd(sprintf("%s %s %s–%s%s%s", utf8(9644), LAB[s], num(LO[s]), num(HI[s]), UN[s] ~ /^[%\/]/ ? "" : " ", UN[s]), COL[s]) }
+    # The strips, in the legend too.
+    if (want["scr"]) legadd(utf8(9608) " scrn: screen on", "")
+    if (want["susp"]) legadd(utf8(9660) " susp: suspended", "")
+    if (want["andr"]) legadd(AGLY[2] AGLY[1] AGLY[0] " andr: Android running, frozen, stopped", COL["andr"])
+    h = rows - nl; if (h < 4) h = 4
+    dots = h * 4
+    for (i = 1; i <= ncur; i++) fill(CUR[i])
+    s1 = CUR[1]; s2 = CUR[2]
+    for (r = 0; r < h; r++) {
+        line = ""; cur = ""
+        for (cc = 0; cc < cols; cc++) {
+            any = 0; col = CB
+            # The colour of the last curve drawn in the cell.
+            for (i = 1; i <= ncur; i++) { b = bits(CUR[i], cc, r); if (b) { any = or(any, b); col = COL[CUR[i]] } }
+            if (col != cur) { line = line col; cur = col }
+            line = line utf8(10240 + any) }
+        l1 = ""; l2 = ""
+        if (r == 0 || r == h - 1) {
+            if (s1 != "") l1 = num(r ? LO[s1] : HI[s1])
+            if (s2 != "") l2 = num(r ? LO[s2] : HI[s2]) }
+        printf "%s%*s%s %s%s%s %s%-*s%s\n", COL[s1], lw, l1, C0, utf8(9474), line, C0, COL[s2], lw, l2, C0 }
+    printf "%*s %s", lw, "", utf8(9492); for (cc = 0; cc < cols; cc++) printf "%s", utf8(9472); print ""
+    # The screen: a block where it was on for most of the cell; a gap: no line.
+    if (want["scr"]) {
+        line = ""
+        for (cc = 0; cc < cols; cc++) {
+            c = 2 * cc; k = cn[c] + cn[c + 1]
+            line = line (k && (on_[c] + on_[c + 1]) * 2 > k ? utf8(9608) : (k ? utf8(183) : " ")) }
+        printf "%*s  %s\n", lw, "scrn", line }
+    if (want["susp"]) {
+        line = ""
+        for (cc = 0; cc < cols; cc++) { c = 2 * cc; line = line (su[c] || su[c + 1] ? utf8(9660) : " ") }
+        printf "%*s  %s\n", lw, "susp", line }
+    # Android: the shade of its commonest state in the cell; a gap: unknown.
+    if (want["andr"]) {
+        line = ""
+        for (cc = 0; cc < cols; cc++) {
+            c = 2 * cc; b = -1; k = 0
+            for (i = 0; i <= 2; i++) if (AC[c, i] + AC[c + 1, i] > k) { k = AC[c, i] + AC[c + 1, i]; b = i }
+            line = line (b < 0 ? " " : AGLY[b]) }
+        printf "%*s  %s%s%s\n", lw, "andr", COL["andr"], line, C0 }
+    mid = hhmm(T[1] + span / 2)
+    printf "%*s  %-*s%s%*s\n", lw, "", int(cols / 2) - int(length(mid) / 2), hhmm(T[1]), mid,
+           cols - int(cols / 2) + int(length(mid) / 2) - length(mid), hhmm(T[n])
+    if (leg != "") print leg
+    print ""
+    summary() }
+function report(   mw, cpuw, scrw, basew, a, b, c, m1, m2, my, c11, c22, c12, c1y, c2y, det, span, tot, nm, i, k, x, top, rest, cnt, row) {
+    printf "%s to %s, %s\n\n", strftime("%a %d %b %H:%M", T[1]), hhmm(T[n]), dur(T[n] - T[1])
+    summary()
+    printf "Logged  %s in %d lines%s\n", dur(covered), n,
+           covered < (T[n] - T[1]) * 0.9 ? ", the rest asleep" : ""
+    printf "Screen  on %d %% of the logged time\n", on * 100 / n
+    printf "CPU     %.0f %% busy on average, %d %% max\n", busy / n, bmax
+    if (ntc) printf "        %.0f °C on average, %.0f °C max\n", tc / ntc, tmax
+    printf "Sleep   %d suspend%s\n", nsusp, nsusp == 1 ? "" : "s"
+    if (wl) printf "Wi-Fi   %.0f MB moved\n", wl / 1e6
+    if (nan) {
+        printf "\nAndroid   time  draw on battery    CPU  screen\n"
+        for (s = 2; s >= 0; s--) if (acnt[s]) {
+            printf "%-8s %3d %%", ANAME[s], acnt[s] * 100 / nan
+            if (adn[s]) printf "  %4d mW %4d mA", amw[s] / adn[s], ama[s] / adn[s]
+            else printf "  %-15s", "on USB"
+            printf "  %3.0f %%  %4d %%\n", anbusy[s] / acnt[s], anscr[s] * 100 / acnt[s] }
+        if ((n - nan) * 100 >= n) printf "  (%d %% of the lines have no Android state)\n", (n - nan) * 100 / n }
+    # The fit, centred: draw = a + b * busy + c * screen.
+    if (fn >= 20) {
+        m1 = f1 / fn; m2 = f2 / fn; my = fy / fn
+        c11 = f11 / fn - m1 * m1; c22 = f22 / fn - m2 * m2; c12 = f12 / fn - m1 * m2
+        c1y = f1y / fn - m1 * my; c2y = f2y / fn - m2 * my
+        det = c11 * c22 - c12 * c12
+        if (c22 > 0.01 && det > 0) { b = (c1y * c22 - c2y * c12) / det; c = (c2y * c11 - c1y * c12) / det }
+        else if (c11 > 0) { b = c1y / c11; c = 0 }
+        if (b < 0) b = 0; if (c < 0) c = 0
+        a = my - b * m1 - c * m2; fitted = (b > 0) }
+    # The processes, between the two snapshots.
+    span = sb - sa; tot = bbusy - abusy
+    if (sb && span > 0 && tot > 0) {
+        printf "\nTop CPU, %s to %s\n", strftime(sa < T[1] - 86400 ? "%a %H:%M" : "%H:%M", sa), hhmm(sb)
+        if (nosnap) print "  (since boot: no snapshot before)"
+        printf "   CPU %%  children  process\n"
+        for (nm in P) if (P[nm] + KD[nm] > 0) row[nm] = P[nm] + KD[nm]
+        cnt = 0
+        PROCINFO["sorted_in"] = "@val_num_desc"
+        for (nm in row) {
+            if (++cnt > 8) break
+            printf "  %5.1f  %8s  %s\n", row[nm] / span, KD[nm] / span >= 0.1 ? sprintf("%.1f", KD[nm] / span) : "", substr(nm, 1, 20) }
+        delete PROCINFO["sorted_in"] }
+    # The battery hogs: the screen, the CPU by process, and the rest.
+    if (nd) {
+        mw = dmw / nd
+        printf "\nTop battery, est. share of the %d mW\n", mw
+        if (fitted) {
+            cpuw = b * dbusy / nd; scrw = c * dscr / nd; basew = mw - cpuw - scrw
+            if (basew < 0) basew = 0
+            HOG["screen"] = scrw; HOG["base (radios, DSPs, RAM)"] = basew
+            if (sb && tot > 0) {
+                for (nm in row) HOG[nm] = cpuw * row[nm] / tot
+                rest = cpuw; for (nm in row) rest -= HOG[nm]
+                if (rest > 1) HOG["CPU, kernel and others"] = rest
+            } else HOG["CPU"] = cpuw
+        } else if (sb && tot > 0) {
+            # No fit: the whole draw shared by CPU time, as a measure does.
+            for (nm in row) HOG[nm] = mw * row[nm] / tot
+        }
+        cnt = 0
+        PROCINFO["sorted_in"] = "@val_num_desc"
+        for (nm in HOG) {
+            if (++cnt > 8) break
+            printf "  %3d %%  %5d mW  %s\n", HOG[nm] * 100 / mw, HOG[nm], substr(nm, 1, 26) }
+        delete PROCINFO["sorted_in"]
+        if (fitted) printf "  fit: %d + %.1f × busy %% + %d × screen\n", a, b, c
+        else print "  too few lines on battery to fit" }
+    print ""
+    print "±       standard deviation of the lines"
+    printf "%%/h     battery percent an hour, from the current and the %d mAh design capacity\n", mah
+    print "full    hours a full charge lasts at this rate"
+    print "left    hours to empty from the last percentage"
+    print "Logged  time with lines: the logger pauses while the phone sleeps"
+    printf "busy    share of all %d cores not idle\n", ncpu
+    print "CPU %   share of one core"
+    print "children  CPU time of the commands a process ran that ended"
+    print "est.    from a fit over every line on battery: draw = base + k × busy + screen"
+    print "base    the draw with the screen off and the CPU idle: radios, DSPs, RAM"
+    print "Android the Waydroid container: running, frozen or stopped; time is its share of the lines that say"
+    print "Top CPU misses processes that ended, unless a parent still runs" }
+'
+
+plot() {                        # plot T0 T1 COLS ROWS [CURVES]
+    [ -s "$tsv" ] || { echo "No log yet: start the logger."; return; }
+    log_since "$1" | gawk -b -F'\t' -v mode=plot -v t0="${1:-0}" -v t1="${2:-0}" \
+        -v cols="${3:-60}" -v rows="${4:-30}" -v curves="${5:-$(curves)}" -v mah="$mah" "$engine" -
+}
+
+curves() { cat "$curvesf" 2>/dev/null || echo mw,pct,scr; }
+curve_names() {                 # the curves picked, by name
+    curves | sed 's/\bmw\b/draw/; s/\bpct\b/battery/; s/\bma\b/current/; s/\bbusy\b/CPU busy/
+                  s/\btemp\b/CPU temperature/; s/\bmv\b/voltage/; s/\bbri\b/brightness/
+                  s/\bforks\b/new processes/; s/\bwlan\b/Wi-Fi/; s/\bscr\b/screen/
+                  s/\bsusp\b/suspends/; s/\bandr\b/Android/; s/,/, /g'
+}
+
+# report PERIOD: the figures of a period, its top CPU and battery users.
+# The processes come from the snapshots: the first at or after the period's
+# start (else the last before it, else none: since boot), and the last at
+# or before its end, or the processes now for a period up to now.
+report_period() {
+    local t0 t1 label a= b= sa= sb= nosnap= f now=$EPOCHSECONDS end
+    read -r t0 t1 label <<< "$(period_range "$1")"
+    [ -s "$tsv" ] || { echo "No log yet: start the logger."; return; }
+    printf 'Power use, %s\n' "$label"
+    end=$t1; [ "$end" = 0 ] && end=$now
+    # A: the last snapshot up to a minute after the start, if it is at most
+    # 5 min older than the start; else the first one inside the period; else
+    # the last one before it.  B: the last one before the end.
+    read -r a b < <(ls -1 "$snapdir" 2>/dev/null | grep -x '[0-9]*' | sort -n |
+        awk -v t0="$t0" -v end="$end" '
+            $1 <= t0 + 60 { before = $1 }
+            $1 > t0 + 60 && $1 < end - 60 && !inside { inside = $1 }
+            $1 <= end + 60 { last = $1 }
+            END { a = (before && before >= t0 - 300) ? before : inside ? inside : before
+                  print (a ? a : "-"), (last > a ? last : "-") }')
+    [ "$a" = - ] && a=; [ "$b" = - ] && b=
+    if [ "$t1" = 0 ] || [ "$t1" -ge $(( now - 120 )) ]; then
+        snap "$rt/pro1x-power.now"; f=$rt/pro1x-power.now; sb=$now
+    elif [ -n "$b" ]; then f=$snapdir/$b; sb=$b
+    else f=/dev/null
+    fi
+    if [ -n "$a" ]; then sa=$a
+    else nosnap=1; sa=$(awk '/^btime/ { print $2 }' /proc/stat); fi
+    # The whole log: the fit wants every line on battery.
+    gawk -b -F'\t' -v mode=report -v t0="$t0" -v t1="$t1" \
+        -v mah="$mah" -v ncpu="$(nproc)" -v sa="$sa" -v sb="$sb" -v nosnap="$nosnap" \
+        -v self="$$" "$engine" "$tsv" "$([ -n "$a" ] && echo "$snapdir/$a" || echo /dev/null)" "$f"
+}
+
+# ── The menu ──────────────────────────────────────────────────────────────
+# A list: KEY<TAB>label lines on stdin; prints the key picked.  Left goes
+# back, Right opens.  A line with a hint shows it in a pane: on the right
+# in landscape, below in portrait, where the right would be too narrow.
+list() {                        # list PROMPT HEADER POSITION [FZF OPTION...]
+    local prompt=$1 header=$2 pos=$3; shift 3
+    fzf --listen="$sock" --delimiter='\t' --with-nth=2 --prompt="$prompt > " --ansi \
+        --layout=reverse-list --no-info --cycle --margin=1,2 --color=16,gutter:-1 \
+        --bind="load:pos($pos)" --bind='left:abort' --bind='right:accept' \
+        --header="$header" \
+        --preview="$0 --hint {1}" --preview-window=hidden,right,45%,wrap,border-left \
+        --bind="focus:transform:[ -n \"\$($0 --hint {1})\" ] || { echo hide-preview; exit; }
+                if [ \"\$FZF_COLUMNS\" -gt \$((FZF_LINES * 2)) ]; then
+                    echo \"change-preview-window(right,\$((FZF_COLUMNS * 45 / 100 + 3)),wrap,border-left)+show-preview\"
+                else echo 'change-preview-window(down,4,wrap,border-top)+show-preview'; fi" \
+        "$@" | cut -f1
+}
+
+# A text in the window, as fzf's header with no list: nothing to select,
+# and any key goes back.  While the logger runs, COMMAND runs again at its
+# interval (no faster than every 5 s), from a loop that posts to this fzf's
+# socket.
+anykey=$(printf '%s:abort,' left right up down enter space tab btab bspace del \
+             a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9)
+show() {                        # show COMMAND...
+    local run iv refresher= cmd
+    printf -v cmd '%q ' "$@"
+    # The window's size, for the command run by fzf (no terminal there).
+    PRO1X_POWER_SIZE=$(size); export PRO1X_POWER_SIZE
+    if run=$(watch_running); then
+        read -r _ iv _ _ <<< "$run"; [ "$iv" -lt 5 ] && iv=5
+        ( while sleep "$iv"; do
+              curl -s -m 2 --unix-socket "$sock" -X POST http://localhost \
+                   -d "transform-header($cmd)" >/dev/null 2>&1 || break
+          done ) &
+        refresher=$!
+    fi
+    : | fzf --listen="$sock" --no-input --ansi --info=hidden --layout=reverse \
+            --margin=1,2 --color=16,gutter:-1,header:-1 --header="$("$@")" --bind="${anykey%,}" >/dev/null
+    [ -n "$refresher" ] && kill "$refresher" 2>/dev/null
+    unset PRO1X_POWER_SIZE
+}
+
+# A plot: the window's height for the plot, and the legend and figures
+# below it.  Down scrolls to them, Up back; any other key goes back.  The
+# text is fzf's list with no pointer, so that it can scroll; while the
+# logger runs, it is reloaded at its interval.
+page() {                        # page COMMAND...
+    local run iv refresher= cmd
+    printf -v cmd '%q ' "$@"
+    PRO1X_POWER_SIZE=$(size); export PRO1X_POWER_SIZE
+    if run=$(watch_running); then
+        read -r _ iv _ _ <<< "$run"; [ "$iv" -lt 5 ] && iv=5
+        ( while sleep "$iv"; do
+              curl -s -m 2 --unix-socket "$sock" -X POST http://localhost \
+                   -d "reload-sync($cmd)" >/dev/null 2>&1 || break
+          done ) &
+        refresher=$!
+    fi
+    "$@" | fzf --listen="$sock" --no-input --ansi --info=hidden --layout=reverse --no-sort \
+        --margin=1,2 --pointer= --marker= --no-scrollbar --scroll-off=0 \
+        --color=16,gutter:-1,fg+:-1:regular,bg+:-1 \
+        --bind='down:last,up:first' --bind="$(printf '%s' "$anykey" | sed 's/up:abort,//; s/down:abort,//; s/,$//')" >/dev/null
+    [ -n "$refresher" ] && kill "$refresher" 2>/dev/null
+    unset PRO1X_POWER_SIZE
+}
+
+view() {                        # view FILE: a long text, scrolled; Left goes back
+    fzf --listen="$sock" --disabled --no-sort --layout=reverse-list --no-info --ansi \
+        --wrap --pointer=' ' --margin=1,2 --color=16,gutter:-1,fg+:-1,bg+:-1 \
+        --prompt='power use > ' --header='← back' \
+        --bind='left:abort' --bind='enter:abort' --bind='right:ignore' < "$1" >/dev/null
+}
+
+# "COLS ROWS" for a plot in this window: page's fzf takes 2 rows of margin,
+# 4 columns of margin and 1 of gutter, and cuts a longer line.
+size() {
+    local rows cols
+    [ -n "${PRO1X_POWER_SIZE:-}" ] && { echo "$PRO1X_POWER_SIZE"; return; }
+    read -r rows cols < <(stty size 2>/dev/null || echo 40 60)
+    echo "$(( cols - 5 )) $(( rows - 2 ))"
+}
+
+# hint KEY: the pane's text, one to three short lines; nothing for a line
+# that says enough.  A line too long for the pane is split at a space.
+hint() {
+    local w=$(( ${FZF_PREVIEW_COLUMNS:-40} - 2 ))
+    [ "$w" -gt 60 ] && w=60; [ "$w" -lt 20 ] && w=20
+    case "$1" in
+        logger) echo "Every $(interval) s: battery, screen and CPU."
+                echo "Pauses while the phone sleeps."
+                watch_cost | sed 's/^[0-9]* lines, //; s/, .*//; s/^/Costs /' ;;
+        data) echo "Reports, plots, a live view, a measure now." ;;
+        L-cont) echo "Starts again after a reboot." ;;
+        L-[0-9]*) echo "Then stops; listed in the reports' periods." ;;
+        L-iv) echo "At 30 s, 3 MB a year." ;;
+        R-read) echo "The draw, hours left and top users." ;;
+        R-plot) echo "Now: $(curve_names)." ;;
+        measure) echo "What draws now, by process and part."; echo "Unplug first." ;;
+        log) [ -s "$tsv" ] && printf '%s lines, %s.  Del clears it.\n' "$(( $(wc -l < "$tsv") - 1 ))" "$(du -h "$tsv" | cut -f1)"
+             printf '%s\n' "" "st     C charging, D discharging" \
+                 "mV     battery voltage" \
+                 "mA     current, negative on battery" \
+                 "pct    charge, %" \
+                 "ocv    voltage without load, mV" \
+                 "soc    CPU temperature, 0.1 °C" \
+                 "scr    panel on (1) or off (0)" \
+                 "bri    brightness level" \
+                 "busy   CPU busy since the last line, %" \
+                 "susp   suspends since boot" \
+                 "forks  processes started since boot" \
+                 "wlan   Wi-Fi bytes since boot" \
+                 "android  0 stopped, 1 frozen, 2 running" ;;
+        M-*) echo "Unplug first: on USB it reads zero." ;;
+        *) return ;;
+    esac | fmt -s -w "$w"
+}
+
+root_lines() {
+    local run iv end state=off
+    if run=$(watch_running); then
+        read -r _ iv _ end <<< "$run"
+        state=on
+        [ "$end" -gt 0 ] && state="on, $(( (end - EPOCHSECONDS + 59) / 60 )) min"
+    fi
+    printf '%s\t%s\n' back "← back" logger "Logger: $state…" data "Data…"
+}
+
+logger_lines() {
+    local run iv= start end= cur=off
+    if run=$(watch_running); then
+        read -r _ iv start end <<< "$run"
+        if [ "$end" -gt 0 ]; then cur=L-$(( (end - start + 30) / 60 )); else cur=L-cont; fi
+    fi
+    printf '%s\t%s\n' L-off "Off" L-cont "Continuous" \
+        L-10 "For 10 min" L-60 "For 1 hour" L-360 "For 6 hours" L-1440 "For 24 hours" |
+        awk -F'\t' -v cur="${cur/#off/L-off}" -v left="$([ -n "$end" ] && [ "$end" -gt 0 ] &&
+                echo "$(( (end - EPOCHSECONDS + 59) / 60 )) min left")" '
+            BEGIN { print "back\t← back" }
+            { print $1 "\t" ($1 == cur ? "● " : "  ") $2 ($1 == cur && left != "" ? ", " left : "") }'
+    printf '%s\t%s\n' L-iv "Every $(interval) s…"
+}
+
+interval_menu() {
+    local pick run end=0
+    pick=$(printf '%s\t%s\n' I-10 "Every 10 s" I-30 "Every 30 s" \
+                  I-60 "Every minute" I-300 "Every 5 minutes" |
+        awk -F'\t' -v cur="I-$(interval)" 'BEGIN { print "back\t← back" }
+            { print $1 "\t" ($1 == cur ? "● " : "  ") $2 }' |
+        list interval "How often a line is written" 3)
+    case "$pick" in
+        I-*)
+            mkdir -p "$statedir"; echo "${pick#I-}" > "$intervalf"
+            # Running: again at the new interval, to the same end.
+            if run=$(watch_running); then
+                read -r _ _ _ end <<< "$run"
+                if [ "$end" -gt 0 ]; then log_start "${pick#I-}" "@$end"
+                else log_start "${pick#I-}"; fi
+            fi ;;
+    esac
+}
+
+logger_menu() {
+    local pick at=3
+    while :; do
+        pick=$(logger_lines | list logger "Enter picks" "$at")
+        case "$pick" in
+            L-off) log_stop; return ;;
+            L-cont) log_start; return ;;
+            L-[0-9]*) log_start "" "${pick#L-}"; return ;;
+            L-iv) interval_menu; at=8 ;;
+            *) return ;;
+        esac
+    done
+}
+
+period_label() { set -- $(period_range "$(cat "$periodf" 2>/dev/null || echo charge)"); shift 2; echo "$*"; }
+
+period_menu() {
+    local pick cur
+    cur=$(cat "$periodf" 2>/dev/null || echo charge)
+    pick=$({ printf '%s\t%s\n' P-charge "Since the last charge" P-1 "Last hour" \
+                 P-6 "Last 6 hours" P-24 "Last 24 hours" P-72 "Last 3 days" P-all "Everything"
+             # The timed runs, newest first.
+             tac "$runs" 2>/dev/null | head -n 20 | while read -r s e iv; do
+                 printf 'P-run:%s:%s\tRun %s, %s\n' "$s" "$e" "$(date -d "@$s" '+%a %d %H:%M')" \
+                     "$(dur $(( e - s )))"
+             done; } |
+        awk -F'\t' -v cur="P-$cur" 'BEGIN { print "back\t← back" }
+            { print $1 "\t" ($1 == cur ? "● " : "  ") $2 }' |
+        list period "Which stretch of the log" 2)
+    case "$pick" in P-*) mkdir -p "$statedir"; echo "${pick#P-}" > "$periodf" ;; esac
+}
+
+curves_menu() {                 # curves_menu T0 T1|now: pick, then plot
+    local pick sel binds="" k=0 c
+    while :; do
+        sel=",$(curves),"; binds=""; k=0
+        for c in mw pct ma busy temp mv bri forks wlan scr susp andr; do
+            k=$(( k + 1 ))
+            case "$sel" in *",$c,"*) binds="$binds+pos($k)+select" ;; esac
+        done
+        pick=$(printf '%s\t%s\n' mw "draw, mW" pct "battery, %" ma "current, mA" \
+                   busy "CPU busy, %" temp "CPU temperature" mv "voltage, mV" \
+                   bri "brightness" forks "processes started /s" wlan "Wi-Fi traffic" \
+                   scr "screen on (strip)" susp "suspends (strip)" andr "Android (strip)" |
+            fzf --listen="$sock" --multi --delimiter='\t' --with-nth=2 --prompt='curves > ' \
+                --layout=reverse-list --no-info --cycle --margin=1,2 --color=16,gutter:-1 \
+                --marker='● ' --header='Space picks, Enter plots, ← back' \
+                --bind="load:${binds#+}${binds:++}first" --bind='left:abort' \
+                --bind='space:toggle+down' --bind='right:toggle+down' | cut -f1 | paste -sd,)
+        [ -n "$pick" ] || return
+        mkdir -p "$statedir"; echo "$pick" > "$curvesf"
+        if [ "$2" = now ]; then
+            page "$0" --plot-recent 3600
+        else
+            page "$0" --plot "$1" "$2" $(size)
+        fi
+    done
+}
+
+reports_lines() {
+    local p n
+    p=$(cat "$periodf" 2>/dev/null || echo charge)
+    case "$p" in
+        charge) p="since charge" ;; all) p=everything ;; 1|6|24) p="last $p h" ;; 72) p="last 3 days" ;;
+        run:*) p=$(IFS=:; set -- $p; date -d "@$2" '+run %a %H:%M') ;;
+    esac
+    n=$(curves | tr ',' '\n' | grep -c .)
+    printf '%s\t%s\n' back "← back" R-period "${p^}…" R-read "Figures" \
+        R-plot "Plot: $n curve$([ "$n" = 1 ] || echo s)…"
+}
+
+reports_menu() {
+    local pick at=3 t0 t1 _
+    while :; do
+        pick=$(reports_lines | list reports "Enter opens" "$at")
+        case "$pick" in
+            R-period) period_menu; at=2 ;;
+            R-read) report_period "$(cat "$periodf" 2>/dev/null || echo charge)" > "$rt/pro1x-power.report"
+                    view "$rt/pro1x-power.report"; at=3 ;;
+            R-plot) read -r t0 t1 _ <<< "$(period_range "$(cat "$periodf" 2>/dev/null || echo charge)")"
+                    curves_menu "$t0" "$t1"; at=4 ;;
+            *) return ;;
+        esac
+    done
+}
+
+live_menu() {
+    local pick at=2
+    while :; do
+        pick=$(printf '%s\t%s\n' back "← back" V-plot "Plot, the last hour…" V-read "Figures, the last 10 min" |
+            list live "$(watch_running >/dev/null && echo "Redrawn every $(interval) s" || echo "The logger is off")" "$at")
+        case "$pick" in
+            V-plot) curves_menu 0 now; at=2 ;;
+            V-read) show "$0" --summary-recent 600; at=3 ;;
+            *) return ;;
+        esac
+    done
+}
+
+measure_menu() {
+    local pick
+    pick=$(printf '%s\t%s\n' back "← back" M-10 "10 s" M-30 "30 s" M-120 "2 min" |
+        list measure "Measure what draws now" 2)
+    case "$pick" in
+        M-*) printf '\033[H\033[2J\033[3J'
+             printf 'Measuring for %s s…\nKeep using the phone as usual, or leave it.\n' "${pick#M-}"
+             printf '\033[?2026l'   # shown now (FZF_SYNC_SCREENS, quick actions)
+             ( measure "${pick#M-}" ) > "$rt/pro1x-power.report"
+             view "$rt/pro1x-power.report" ;;
+    esac
+}
+
+log_view() {
+    { printf '%s\n' "$header"; tail -n 200 "$tsv" 2>/dev/null; } |
+        awk -F'\t' 'NR > 1 && $1 == "time" { next }
+                    $1 == "time" { $1 = "time "; print; next }
+                    { $1 = strftime("%d %H:%M", $1); print }' OFS='\t' |
+        column -t -s$'\t' > "$rt/pro1x-power.tail"
+    view "$rt/pro1x-power.tail"
+}
+
+data_lines() {
+    printf '%s\t%s\n' back "← back" reports "Reports…" live "Live…" measure "Measure now…" \
+        log "Log file"
+}
+
+data_menu() {
+    local pick at=2
+    while :; do
+        pick=$(data_lines | list data "Enter opens" "$at" \
+                   --bind="del:transform:[ {1} = log ] && echo 'execute-silent($0 --clear)+reload($0 --lines data)'")
+        case "$pick" in
+            reports) reports_menu; at=2 ;;
+            live) live_menu; at=3 ;;
+            measure) measure_menu; at=4 ;;
+            log) log_view; at=5 ;;
+            *) return ;;
+        esac
+    done
+}
+
+clear_log() { mkdir -p "$statedir"; printf '%s\n' "$header" > "$tsv"; }
+
+case "${1:-}" in
+    --measure) measure "$2"; exit ;;
+    --log-start) log_start "${2:-}" "${3:-0}"; exit ;;
+    --log-stop) log_stop; exit ;;
+    --autostart) [ -f "$logflag" ] && ! watch_running >/dev/null && log_start; exit ;;
+    --watch) watch "${2:-30}" "${3:-0}"; exit ;;
+    --snap) snap; exit ;;
+    --plot) plot "${2:-0}" "${3:-0}" "${4:-}" "${5:-}" "${6:-}"; exit ;;
+    --plot-recent) secs=${2:-3600}; set -- $(size)
+                   plot $(( EPOCHSECONDS - secs )) 0 "$1" "$2"; exit ;;
+    --summary-recent)
+        secs=${2:-600}
+        printf 'Power use, the last %s\n\n' "$(dur "$secs")"
+        log_since $(( EPOCHSECONDS - secs )) |
+            gawk -b -F'\t' -v mode=summary -v t0=$(( EPOCHSECONDS - secs )) -v mah="$mah" "$engine" -
+        exit ;;
+    --report) report_period "${2:-charge}"; exit ;;
+    --status) status; exit ;;
+    --lines) "${2}_lines"; exit ;;
+    --hint) hint "$2"; exit ;;
+    --clear) clear_log; exit ;;
+    --help|-h) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit ;;
+esac
+
+trap 'rm -f "$rt/pro1x-tool.done"' EXIT
+at=2; watch_running >/dev/null && at=3
+while :; do
+    choice=$(root_lines | list "power use" "Enter opens" "$at")
+    case "$choice" in
+        logger) logger_menu; at=2 ;;
+        data) data_menu; at=3 ;;
+        *) break ;;
+    esac
+done
+: > "$rt/pro1x-tool.done"

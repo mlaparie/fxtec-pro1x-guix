@@ -1,7 +1,8 @@
 #!/bin/sh
 # pro1x-waydroid-props tiled|untiled msaa|nomsaa [PACKAGE]... — Mesa's
 # rendering options in Waydroid's Android (gpu-tiling?, gpu-multisample? and
-# untiled-apps in config.scm), as root at boot, before Android starts.
+# untiled-apps in config.scm), and logd kept off the kernel log, as root at
+# boot and at each profile switch, before Android starts.
 #
 # Mesa on Android reads its environment options from properties too:
 # MESA_EXTENSION_OVERRIDE is mesa.extension.override, FD_MESA_DEBUG is
@@ -34,13 +35,43 @@
 # app starts a little slower (not from Android's preloaded zygote).  With
 # untiled, the packages change nothing.
 #
+# ro.logd.kernel = false, always: Android's logd does not read the kernel
+# log.  Android 11's logd did (logd.klogd), from /proc/kmsg, whose reads
+# take each line away from its other reader, shepherd's system log; that
+# reader then stalled, /dev/log filled and every program logging to syslog
+# blocked, sshd and the network daemons first (2026-12-06).  Android 13's
+# logd has no kernel-log reader.  No bind over the container's /proc/kmsg:
+# one of the host's /dev/null took kmsg's 0440 root:system from Android's
+# init, and every host program failed to open /dev/null (2026-12-06).
+#
 # The settings go into the [properties] of /var/lib/waydroid/waydroid.cfg,
 # which Waydroid copies into Android's properties when it rebuilds them
 # (waydroid upgrade --offline, run here only when the settings changed).
-# Nothing happens before Waydroid is set up (sudo waydroid init).
+# waydroid_base.prop is made again (same command) when it lacks
+# ro.logd.kernel.  Nothing happens before
+# Waydroid is set up (sudo waydroid init).
+#
+# The hardware keyboard's map in Android: Waydroid passes Linux key codes to
+# Android (its input device wayland_keyboard), which applies its own key
+# character map, US without dead keys, not the phone's XKB layout.  With
+# us intl in /etc/pro1x/hardware-keyboard.conf (pro1x-keyboard-configuration)
+# the overlay gets $PRO1X_WAYDROID_KCM as that device's map
+# (vendor/usr/keychars/wayland_keyboard.kcm); with another layout, a map put
+# there before is removed.  Android reads it when it starts.
+# A layout picked in Android's Settings (Physical keyboard) for that device
+# is an overlay over this map, and its keys win: with English (US),
+# International, ' was plain again while ` stayed dead (2026-12-13).  So
+# with the map, the layout Android stored (data/system/
+# input-manager-state.xml in the user's Waydroid data) is removed, only
+# while Android is stopped (a running Android would write it back).
+# Android's dead keys differ from XKB's in one way: a dead key then space,
+# or then a letter it does not combine with, gives the spacing accent
+# (' space is acute U+00B4, ' t is U+00B4 t; KeyCharacterMap's own table),
+# not '; a plain ' is AltGr+' (Fn+Sym+').
 
 set -u
 cfg=/var/lib/waydroid/waydroid.cfg
+base=/var/lib/waydroid/waydroid_base.prop
 [ -f "$cfg" ] || exit 0
 usage() { echo "usage: pro1x-waydroid-props tiled|untiled msaa|nomsaa [PACKAGE]..." >&2; exit 2; }
 case "${1:-}" in
@@ -56,6 +87,43 @@ esac
 shift 2
 wrap="env FD_MESA_DEBUG=sysmem"
 
+# The keyboard layout Android stored, which would cover the map (see above).
+drop_layout() {
+    local user home state
+    [ -d /sys/fs/cgroup/lxc.payload.waydroid ] && return 0
+    user=$(awk -F= '$1 == "USER_NAME" { print $2 }' /etc/pro1x/waydroid.conf 2>/dev/null)
+    [ -n "$user" ] || return 0
+    home=$(awk -F: -v u="$user" '$1 == u { print $6 }' /etc/passwd)
+    state=$home/.local/share/waydroid/data/system/input-manager-state.xml
+    [ -n "$home" ] && [ -f "$state" ] || return 0
+    awk 'index($0, "keyboard_layout_") { found = 1 } END { exit !found }' "$state" ||
+        return 0
+    rm -f "$state" &&
+        logger -t pro1x-waydroid-props "keyboard map: Android's stored layout removed"
+}
+
+# The keyboard map (see above), before the properties, which may exit early.
+keyboard_map() {
+    local kcm=/var/lib/waydroid/overlay/vendor/usr/keychars/wayland_keyboard.kcm
+    local XKB_LAYOUT= XKB_VARIANT= want=
+    [ -f /etc/pro1x/hardware-keyboard.conf ] &&
+        . /etc/pro1x/hardware-keyboard.conf
+    [ "$XKB_LAYOUT" = us ] && [ "$XKB_VARIANT" = intl ] &&
+        want=${PRO1X_WAYDROID_KCM:-}
+    if [ -n "$want" ]; then
+        drop_layout
+        [ -f "$kcm" ] && [ "$(cat "$kcm")" = "$(cat "$want")" ] && return 0
+        mkdir -p "${kcm%/*}" &&
+            cp --no-preserve=mode,ownership "$want" "$kcm" &&
+            chmod 644 "$kcm" &&
+            logger -t pro1x-waydroid-props "keyboard map: us intl"
+    elif [ -f "$kcm" ]; then
+        rm -f "$kcm" &&
+            logger -t pro1x-waydroid-props "keyboard map: Android's own"
+    fi
+}
+keyboard_map
+
 # The lines this script owns in [properties], as they should be.
 want=$(
     {
@@ -69,16 +137,27 @@ want=$(
             echo "mesa.extension.override = $override"
             echo "debug.mesa.extension.override = $override"
         fi
+        echo "ro.logd.kernel = false"
     } | sort)
 
 # Doubled backslashes: awk -v reads escapes.
-owned='^((debug\\.)?mesa\\.(fd\\.mesa\\.debug|extension\\.override)|wrap\\.[^ =]+) *= *'
+owned='^((debug\\.)?mesa\\.(fd\\.mesa\\.debug|extension\\.override)|wrap\\.[^ =]+|ro\\.logd\\.kernel) *= *'
 have=$(awk -v owned="$owned" -v wrap="$wrap" '
     /^\[/ { section = $0; next }
     section == "[properties]" && $0 ~ owned {
         if ($0 !~ /^wrap\./ || index($0, wrap)) print }' "$cfg" |
        sed 's/ *= */ = /' | sort)
-[ "$have" = "$want" ] && exit 0
+# What waydroid upgrade makes from the cfg and the package, still old.
+stale() {
+    ! grep -qx 'ro.logd.kernel=false' "$base" 2>/dev/null
+}
+if [ "$have" = "$want" ]; then
+    stale || exit 0
+    logger -t pro1x-waydroid-props "making waydroid_base.prop again"
+    waydroid upgrade --offline >/dev/null 2>&1 ||
+        logger -t pro1x-waydroid-props "waydroid upgrade --offline failed"
+    exit 0
+fi
 
 tmp=$cfg.pro1x
 awk -v owned="$owned" -v wrap="$wrap" -v want="$want" '

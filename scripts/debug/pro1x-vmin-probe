@@ -1,0 +1,423 @@
+#!/bin/sh
+# pro1x-vmin-probe — on the Pro¹x as root (copy to /root/pro1x-vmin-probe):
+# which vote keeps the SoC out of RPM deep sleep (qcom_stats vlow = XO
+# shutdown, vmin = XO off with CX/MX in retention) while suspended.
+#
+# One change at a time, each reversible, then one RTC-timed s2idle suspend
+# (default 120 s), then the deltas of what the RPM saw: qcom_stats vlow and
+# vmin, and per RPM master (APSS, MPSS, ADSP, CDSP, TZ; rpm_master_stats,
+# moWerk's 0037) the shutdown and XO shutdown counts, the active-cores
+# bitmask and whether the master asked to sleep at all (bringup request).
+# The master whose counts stay at 0 with active cores 0x1 is the one that
+# never sleeps; a master that sleeps while vmin stays 0 points at a vote in
+# the APSS sleep set instead (clock, bus, corner, regulator).
+#
+#   sudo pro1x-vmin-probe                 every step, in order, 120 s each
+#   sudo pro1x-vmin-probe -s "base bt"    these steps only (see list)
+#   sudo pro1x-vmin-probe list            the steps and what each changes
+#   sudo pro1x-vmin-probe -x              dry run: changes and logging, 2 s naps
+#   sudo pro1x-vmin-probe -q              the last log line
+#   sudo pro1x-vmin-probe -S              stop a run at its next wake
+#
+#   -d SECONDS   sleep length per step (default 120; vmin needs tens of
+#                seconds of quiet, so not under 60)
+#   -n N         suspends per step (default 1)
+#   -l FILE      log (default /var/log/pro1x-vmin-probe.log, appended)
+#   -M           include the modem-low step (drops registration for the
+#                sleep: no calls or SMS meanwhile; ask the author first)
+#
+# Steps ("list" prints them), in the order of suspicion found on
+# 2026-12-14 (rag-notes hardware, power: the modem is the RPM master that
+# never sleeps; GNSS tracking on it, and modem data unread by a frozen
+# ModemManager, are the two candidates): base (no change), gnss (the
+# modem's GNSS engine off; the Waydroid GPS watcher that keeps it on for
+# Location "always" is stopped meanwhile), qrtr-any (the phone wakes for
+# every modem message, as downstream and moWerk's port do, so ModemManager
+# reads it and QRTR's flow control answers the modem; the sleep is cut into
+# short pieces, the per-master counts still tell whether the modem then
+# sleeps), bt (Bluetooth rfkilled), wowlan (Wi-Fi stays associated through
+# the sleep, as moWerk's port does, instead of mac80211 stopping the WLAN
+# firmware), wifi (Wi-Fi rfkilled), sensors (iio-sensor-proxy, pro1x-pocket
+# and pro1x-shake-torch stopped: no sensor stream on the ADSP), usb (dwc3
+# runtime PM allowed, PHY rails off when unplugged; only off the cable),
+# venus (its GDSC released: udev keeps it on for streams), fpd (fingerprint
+# daemon stopped: no TA session in TZ), kbdled (keyboard backlight off),
+# modem-low (with -M: the modem in low-power mode, radio off), all (every
+# step above together, modem-low only with -M).
+#
+# Not stepped, on purpose: the modem, ADSP and CDSP remoteprocs (never
+# stopped: AGENTS.md §2, and the ADSP stop froze the phone 2026-11-19),
+# rmtfs/tqftpserv, the UFS and audio drivers, NFC (an unbind hung the
+# driver in D state), mobile data (the author's SIM; IPA wakes are off for
+# the run anyway).
+#
+# Before the first step, once: an awake snapshot into the log, of what can
+# hold a sleep-set vote without any master showing it: devices whose
+# sync_state is pending (rpmpd clamps CX and MX to the top corner in BOTH
+# sets until it is synced, and the interconnect keeps the boot bandwidth;
+# the kernel logs "sync_state() pending due to"), the deferred devices,
+# every clock with a non-zero prepare count (counter reads, not clk_summary,
+# which runtime-resumes providers), the power domains, the enabled
+# regulators, the interconnect votes, the wakeup sources, and, if the
+# kernel has the smd-rpm sleep-set patch, debugfs qcom_smd_rpm/sleep_set.
+# With that patch and qcom_smd_rpm.log_sleep_set=1 the kernel also prints
+# the sleep set at every suspend; the probe copies those lines under the
+# step.
+#
+# Suspend mechanics as pro1x-suspend-stress: panel off (OLED), the
+# Bluetooth UART, IPA and gpio-keys wakeups off, console level 7, modem
+# wakes (qrtr wake_on_data) off, the accelerometer stream stopped; all
+# restored at the end, as is every step's change.  The Clocks alarms are
+# not armed meanwhile.  A power key press ends the run at the next wake.
+#
+# State: written 2026-12-14, not yet run (waits for the main session's go:
+# a resume crash needs the author's passphrase).
+
+PATH=/run/current-system/profile/bin:/run/current-system/profile/sbin:$PATH
+
+dur=120 per_step=1 log=/var/log/pro1x-vmin-probe.log steps= dry= modem_ok=
+pid_file=/run/pro1x-vmin-probe.pid
+all_steps="base gnss qrtr-any bt wowlan wifi sensors usb venus fpd kbdled all"
+running() { p=$(cat "$pid_file" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+while getopts "d:n:l:s:xMSqh" opt; do
+    case "$opt" in
+        d) dur=$OPTARG ;;
+        n) per_step=$OPTARG ;;
+        l) log=$OPTARG ;;
+        s) steps=$OPTARG ;;
+        x) dry=1 ;;
+        M) modem_ok=1 ;;
+        S) running && kill "$p"; exit 0 ;;
+        q) tail -n 1 "$log"; exit 0 ;;
+        *) sed -n '2,45p' "$0"; exit 1 ;;
+    esac
+done
+shift $((OPTIND - 1))
+if [ "${1:-}" = list ]; then
+    sed -n '/^# Steps (/,/^#$/p' "$0"; exit 0
+fi
+[ -n "$steps" ] || { steps=$all_steps; [ -n "$modem_ok" ] && steps="$steps modem-low"; }
+
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+[ -w /sys/power/state ] || { echo "no /sys/power/state" >&2; exit 1; }
+rtcwake=/sys/class/rtc/rtc0/wakealarm
+[ -w "$rtcwake" ] || { echo "no RTC wake alarm" >&2; exit 1; }
+running && { echo "already running (PID $p)" >&2; exit 1; }
+echo $$ > "$pid_file"
+mount | grep -q ' /sys/kernel/debug ' || mount -t debugfs none /sys/kernel/debug 2>/dev/null
+modprobe rpm_master_stats 2>/dev/null       # does not autoload (moWerk)
+modprobe qcom_stats 2>/dev/null
+dbg=/sys/kernel/debug
+masters=$(ls $dbg/qcom_rpm_master_stats/ 2>/dev/null | tr '\n' ' ')
+
+ipa=$(ls -d /sys/devices/platform/*/5840000.ipa/power/wakeup 2>/dev/null | head -n 1)
+uart=$(ls -d /sys/devices/platform/*/4a8c000.serial/power/wakeup \
+             /sys/devices/platform/*/*/4a8c000.serial/power/wakeup 2>/dev/null | head -n 1)
+gpiokeys=/sys/devices/platform/gpio-keys/power/wakeup
+wake_on_data=/sys/module/qrtr/parameters/wake_on_data
+led=/sys/class/leds/rgb:status
+dwc3=$(ls -d /sys/bus/platform/devices/*.usb 2>/dev/null | head -n 1)
+venus=$(ls -d /sys/bus/platform/devices/5a00000.video-codec 2>/dev/null | head -n 1)
+kbdled=$(ls -d /sys/class/leds/*kbd* /sys/class/leds/*keyboard* 2>/dev/null | head -n 1)
+adsp=
+for r in /sys/class/remoteproc/remoteproc*; do
+    [ "$(cat "$r/name" 2>/dev/null)" = adsp ] && adsp=$r
+done
+
+sway() {
+    for s in /run/user/*/sway-ipc.*.sock; do
+        [ -S "$s" ] || continue
+        su -s /bin/sh "$(stat -c %U "$s")" -c "swaymsg -s '$s' '$1'" >/dev/null 2>&1
+    done
+}
+panel() {
+    if [ "$1" = on ]; then
+        sway 'output * power on'
+        sway 'input 1046:9286:Goodix_Capacitive_TouchScreen events enabled'
+    else
+        sway 'input 1046:9286:Goodix_Capacitive_TouchScreen events disabled'
+        sway 'output * power off'
+    fi
+}
+counts() {
+    for w in /sys/class/wakeup/wakeup*; do
+        echo "$(cat "$w/name") $(cat "$w/event_count")"
+    done
+}
+woke_by() { diff "$1" "$2" | sed -n 's/^> \([^ ]*\) .*/\1/p' | tr '\n' ',' | sed 's/,$//'; }
+stat_count() { awk '/^Count:/ { print $2; exit }' "$dbg/qcom_stats/$1" 2>/dev/null || echo -; }
+# master_field MASTER "XO shutdown count"|"Shutdown count"|"Active cores bitmask"|"Last bringup req"
+master_field() {
+    awk -F': *| @ *' -v k="$2" '$1 ~ k { print $2; exit }' "$dbg/qcom_rpm_master_stats/$1" 2>/dev/null || echo -
+}
+battery() {
+    for p in /sys/class/power_supply/*; do
+        [ "$(cat "$p/type" 2>/dev/null)" = Battery ] && { cat "$p/capacity"; return; }
+    done; echo -
+}
+usb_online() { cat /sys/class/power_supply/usb/online 2>/dev/null || echo -; }
+logline() { printf '%s\n' "$*" >> "$log"; sync -f "$log" 2>/dev/null || sync; }
+logblock() { sed 's/^/    /' >> "$log"; sync -f "$log" 2>/dev/null || sync; }   # stdin, indented
+delta() { case "$1$2" in *-*) echo - ;; *) echo $(($1 - $2)) ;; esac; }
+
+# ---- the awake snapshot ------------------------------------------------
+snapshot() {
+    logline "# awake snapshot $(date '+%F %T')"
+    {
+        echo "## kernel $(uname -r), cmdline: $(cat /proc/cmdline)"
+        echo "## system $(readlink /run/current-system), uptime $(cut -d' ' -f1 /proc/uptime) s"
+        echo "## sync_state pending (fw_devlink strict: the supplier never leaves its boot votes)"
+        dmesg | grep -E 'sync_state\(\) pending|deferred probe pending' || echo "(none logged)"
+        echo "## state_synced per device with a sync_state driver"
+        find /sys/devices -name state_synced 2>/dev/null | while read -r f; do
+            d=${f%/power*}; d=${d%/state_synced}
+            echo "$(cat "$f") $(basename "$d") [$(basename "$(readlink "$d/driver" 2>/dev/null)" 2>/dev/null)]"
+        done | sort
+        echo "## devices_deferred"; cat $dbg/devices_deferred 2>/dev/null
+        echo "## clocks with a prepare count (counter reads; clk_summary would runtime-resume providers)"
+        for c in $dbg/clk/*/; do
+            n=$(cat "$c/clk_prepare_count" 2>/dev/null) || continue
+            [ "$n" != 0 ] && echo "$(basename "$c") prepare=$n enable=$(cat "$c/clk_enable_count") rate=$(cat "$c/clk_rate") parent=$(cat "$c/clk_parent" 2>/dev/null)"
+        done
+        echo "## rpmpd and other power domains"; cat $dbg/pm_genpd/pm_genpd_summary 2>/dev/null
+        echo "## regulators enabled"
+        awk 'NR<=2 || ($0 ~ /^ *[a-z0-9_]+ +[0-9]+ +[0-9]+ +[0-9]+ +(enabled|unknown)/) || $0 ~ /^ +[a-z]/' $dbg/regulator/regulator_summary 2>/dev/null | grep -v -E '^ *[a-z0-9_]+ +0 +0 +0 +disabled'
+        echo "## interconnect"; cat $dbg/interconnect/interconnect_summary 2>/dev/null
+        echo "## RPM sleep set as the kernel last wrote it (smd-rpm patch; absent: no patch)"
+        cat $dbg/qcom_smd_rpm/sleep_set 2>/dev/null || echo "(no qcom_smd_rpm debugfs)"
+        echo "## RPM master stats"; for m in $masters; do cat $dbg/qcom_rpm_master_stats/$m; done
+        echo "## qcom_stats"; for f in $dbg/qcom_stats/*; do echo "--- $(basename $f)"; cat $f; done
+        echo "## wakeup sources with events"
+        awk 'NR==1 || $3 > 0' $dbg/wakeup_sources 2>/dev/null | cut -c1-120
+        echo "## radios"; rfkill list 2>/dev/null; iw phy phy0 wowlan show 2>/dev/null
+        echo "## remoteprocs"; for r in /sys/class/remoteproc/remoteproc*; do echo "$(cat $r/name) $(cat $r/state)"; done
+        echo "## modem"; mmcli -m any 2>/dev/null | grep -E 'power state|^ +state|access tech|signal quality'
+        mmcli -m any --location-status 2>/dev/null | grep -E 'enabled'
+        echo "## battery $(battery) %, usb online $(usb_online)"
+    } 2>&1 | logblock
+}
+
+# ---- the steps: prep_<step> and undo_<step>, each idempotent --------
+saved_bt= saved_wifi= saved_wow= saved_dwc3= saved_venus= saved_kbd= saved_loc= saved_power=
+rfkill_state() { rfkill list "$1" 2>/dev/null | awk '/Soft blocked/ { print $3; exit }'; }
+
+prep_base() { :; }; undo_base() { :; }
+
+prep_bt() { saved_bt=$(rfkill_state bluetooth); rfkill block bluetooth; sleep 2; }
+undo_bt() { [ "$saved_bt" = yes ] || rfkill unblock bluetooth; }
+
+prep_wifi() { saved_wifi=$(rfkill_state wlan); rfkill block wlan; sleep 3; }
+undo_wifi() { [ "$saved_wifi" = yes ] || rfkill unblock wlan; }
+
+# moWerk's 70-qx1050-wowlan.rules: the association survives suspend.
+prep_wowlan() {
+    saved_wow=$(iw phy phy0 wowlan show 2>/dev/null | head -n 1)
+    iw phy phy0 wowlan enable disconnect magic-packet 2>&1
+}
+undo_wowlan() {
+    case "$saved_wow" in *disabled*|"") iw phy phy0 wowlan disable 2>/dev/null ;; esac
+}
+
+prep_sensors() { herd stop iio-sensor-proxy pro1x-pocket pro1x-shake-torch >/dev/null 2>&1; sleep 2; }
+undo_sensors() { herd start iio-sensor-proxy pro1x-pocket pro1x-shake-torch >/dev/null 2>&1; }
+
+prep_usb() {
+    [ -n "$dwc3" ] || return 0
+    saved_dwc3=$(cat "$dwc3/power/control")
+    if [ "$(usb_online)" = 1 ]; then
+        echo "usb: cable in, dwc3 left as is ($saved_dwc3)"
+    else
+        echo auto > "$dwc3/power/control"
+        echo 0 > "$dwc3/power/autosuspend_delay_ms" 2>/dev/null
+        sleep 6; echo "usb: dwc3 runtime_status $(cat "$dwc3/power/runtime_status")"
+    fi
+}
+undo_usb() {
+    [ -n "$dwc3" ] && [ -n "$saved_dwc3" ] || return 0
+    echo 5000 > "$dwc3/power/autosuspend_delay_ms" 2>/dev/null
+    echo "$saved_dwc3" > "$dwc3/power/control"
+}
+
+prep_venus() {
+    [ -n "$venus" ] || return 0
+    saved_venus=$(cat "$venus/power/control"); echo auto > "$venus/power/control"
+    sleep 2; echo "venus: runtime_status $(cat "$venus/power/runtime_status")"
+}
+undo_venus() { [ -n "$venus" ] && [ -n "$saved_venus" ] && echo "$saved_venus" > "$venus/power/control"; }
+
+# The GNSS engine runs on the modem; Location "always" (or Android
+# running) keeps it on through pro1x-waydroid-bt's watcher, which would
+# switch it on again within its poll, so the watcher stops for the step.
+# What was enabled is enabled again.  2026-12-14: with GNSS tracking the
+# modem had not slept since 52 s after boot (rpm_master_stats MPSS).
+prep_gnss() {
+    saved_loc=$(mmcli -m any --location-status 2>/dev/null | awk -F': *' '/enabled:/ { print $2 }' | tr -d ' ')
+    herd stop waydroid-bt >/dev/null 2>&1
+    mmcli -m any --location-disable-gps-nmea --location-disable-gps-raw \
+          --location-disable-agps-msa --location-disable-agps-msb >/dev/null 2>&1
+    sleep 3
+    echo "gnss: was [$saved_loc], now [$(mmcli -m any --location-status 2>/dev/null | awk -F': *' '/enabled:/ { print $2 }' | tr -d ' ')]"
+}
+undo_gnss() {
+    for s in $(echo "$saved_loc" | tr ',' ' '); do
+        case "$s" in
+            gps-nmea) mmcli -m any --location-enable-gps-nmea >/dev/null 2>&1 ;;
+            gps-raw) mmcli -m any --location-enable-gps-raw >/dev/null 2>&1 ;;
+            agps-msa) mmcli -m any --location-enable-agps-msa >/dev/null 2>&1 ;;
+            agps-msb) mmcli -m any --location-enable-agps-msb >/dev/null 2>&1 ;;
+        esac
+    done
+    herd start waydroid-bt >/dev/null 2>&1
+}
+
+# Every modem message to user space wakes the phone (our qrtr patch with
+# no port filter), so ModemManager reads it and af_qrtr's recvmsg answers
+# the modem's confirm_rx with RESUME_TX.  Unanswered, the modem's flow
+# control stalls at 10 packets and the modem may stay up waiting (moWerk:
+# 110-170 mA stretches until the next RTC alarm, gone once every modem
+# message woke the host).  The run's wake_on_data=N is lifted for this step.
+saved_ports=
+prep_qrtr_any() {
+    saved_ports=$(cat /sys/module/qrtr/parameters/wake_ports 2>/dev/null)
+    echo "" > /sys/module/qrtr/parameters/wake_ports 2>/dev/null
+    echo Y > "$wake_on_data" 2>/dev/null
+    echo "qrtr: wake on data from any port (was ports [$saved_ports])"
+}
+undo_qrtr_any() {
+    [ -n "$saved_ports" ] && echo "$saved_ports" > /sys/module/qrtr/parameters/wake_ports 2>/dev/null
+    echo N > "$wake_on_data" 2>/dev/null
+}
+
+prep_fpd() { herd stop pro1x-fpd >/dev/null 2>&1; }
+undo_fpd() { herd start pro1x-fpd >/dev/null 2>&1; }
+
+prep_kbdled() { [ -n "$kbdled" ] || return 0; saved_kbd=$(cat "$kbdled/brightness"); echo 0 > "$kbdled/brightness"; }
+undo_kbdled() { [ -n "$kbdled" ] && [ -n "$saved_kbd" ] && echo "$saved_kbd" > "$kbdled/brightness"; }
+
+# Radio off, SIM kept: the modem has nothing to page for.  Registration
+# comes back with the power state (tens of seconds).
+prep_modem_low() {
+    [ -n "$modem_ok" ] || { echo "modem-low needs -M"; return 1; }
+    saved_power=$(mmcli -m any 2>/dev/null | awk -F': *' '/power state/ { print $2 }')
+    mmcli -m any --set-power-state-low >/dev/null 2>&1; sleep 5
+}
+undo_modem_low() { [ "$saved_power" = low ] || mmcli -m any --set-power-state-on >/dev/null 2>&1; }
+
+# qrtr-any stays out of "all": its wakes cut the sleep into pieces.
+all_list="gnss bt wowlan sensors usb venus fpd kbdled"
+prep_all() { for s in $all_list ${modem_ok:+modem-low}; do "prep_$(echo $s | tr - _)"; done; }
+undo_all() { for s in $all_list ${modem_ok:+modem-low}; do "undo_$(echo $s | tr - _)"; done; }
+
+# ---- suspend mechanics ----------------------------------------------
+saved_wake_on_data=$(cat "$wake_on_data" 2>/dev/null)
+current_step=
+restore() {
+    echo 0 > "$rtcwake" 2>/dev/null
+    [ -n "$current_step" ] && "undo_$(echo $current_step | tr - _)" >/dev/null 2>&1
+    rm -f "$pid_file" "$before" "$after"
+    [ -n "$dry" ] && return
+    [ -n "$uart" ] && echo enabled > "$uart"
+    [ -n "$ipa" ] && echo enabled > "$ipa"
+    [ -w "$gpiokeys" ] && echo enabled > "$gpiokeys"
+    [ -n "$saved_wake_on_data" ] && echo "$saved_wake_on_data" > "$wake_on_data" 2>/dev/null
+    [ -w "$led/pattern" ] && echo "0 1000 0 1000" > "$led/pattern"
+    dmesg -n 1 2>/dev/null
+    herd restart iio-sensor-proxy >/dev/null 2>&1
+    herd start pro1x-pocket >/dev/null 2>&1
+    herd restart pro1x-shake-torch >/dev/null 2>&1
+    panel on
+}
+trap restore EXIT
+trap "exit 1" INT TERM
+
+before=$(mktemp) after=$(mktemp)
+if [ -z "$dry" ]; then
+    herd stop pro1x-shake-torch >/dev/null 2>&1
+    [ -n "$uart" ] && echo disabled > "$uart"
+    [ -n "$ipa" ] && echo disabled > "$ipa"
+    [ -w "$gpiokeys" ] && echo disabled > "$gpiokeys"
+    [ -w "$wake_on_data" ] && echo N > "$wake_on_data"
+    if [ -w "$led/pattern" ]; then
+        echo "0 255 255" > "$led/multi_intensity"; echo "1 1000 1 1000" > "$led/pattern"
+    fi
+    dmesg -n 7 2>/dev/null
+    panel off
+fi
+suspend() { if [ -n "$dry" ]; then sleep 2; else echo mem > /sys/power/state 2>/dev/null; fi; }
+
+logline "# $(date '+%F %T') pro1x-vmin-probe: steps [$steps], $dur s x $per_step${dry:+ (dry run)}"
+logline "# kernel $(uname -r), system $(readlink /run/current-system), masters [${masters:-none: rpm_master_stats missing}], battery $(battery) %, usb $(usb_online)"
+snapshot
+logline "# date	step	planned_s	slept_s	woke_by	vmin+	vlow+	xo+(${masters% })	shutdown+(${masters% })	active_cores	batt%	usb"
+
+m_fields() {                    # "xo:a,b,c sd:a,b,c ac:a,b,c"
+    xo= sd= ac=
+    for m in $masters; do
+        xo="$xo,$(master_field $m 'XO shutdown count')"
+        sd="$sd,$(master_field $m 'Shutdown count')"
+        ac="$ac,$(master_field $m 'Active cores bitmask')"
+    done
+    echo "${xo#,} ${sd#,} ${ac#,}"
+}
+list_delta() {                  # two comma lists -> comma list of deltas
+    echo "$1" | tr ',' '\n' > "$before.a"; echo "$2" | tr ',' '\n' > "$before.b"
+    paste -d' ' "$before.b" "$before.a" | while read -r b a; do delta "$b" "$a"; done | tr '\n' ',' | sed 's/,$//'
+    rm -f "$before.a" "$before.b"
+}
+
+stop=
+for step in $steps; do
+    [ -n "$stop" ] && break
+    fn=$(echo "$step" | tr - _)
+    command -v "prep_$fn" >/dev/null 2>&1 || { logline "# unknown step $step"; continue; }
+    current_step=$step
+    logline "# step $step: $(date '+%F %T')"
+    "prep_$fn" 2>&1 | logblock
+    [ "$step" = modem-low ] && [ -z "$modem_ok" ] && { current_step=; continue; }
+    i=0
+    while [ $i -lt "$per_step" ]; do
+        i=$((i + 1))
+        mark="pro1x-vmin-probe: step $step, run $i, $dur s"
+        echo "$mark" > /dev/kmsg
+        vmin0=$(stat_count vmin) vlow0=$(stat_count vlow)
+        set -- $(m_fields); xo0=$1 sd0=$2
+        tries=0 slept=- why=aborted
+        while [ $tries -lt 3 ]; do
+            tries=$((tries + 1))
+            counts > "$before"
+            echo 0 > "$rtcwake"; echo "+$dur" > "$rtcwake"
+            t0=$(date +%s)
+            if suspend; then
+                slept=$(( $(date +%s) - t0 ))
+                counts > "$after"; why=$(woke_by "$before" "$after"); why=${why:-unknown}
+                break
+            fi
+            counts > "$after"
+            logline "$(date '+%F %T')	$step	$dur	-	aborted:$(woke_by "$before" "$after")	-	-	-	-	-	-	-"
+            sleep 2
+        done
+        echo 0 > "$rtcwake"
+        sleep 1
+        vmin1=$(stat_count vmin) vlow1=$(stat_count vlow)
+        set -- $(m_fields); xo1=$1 sd1=$2 ac1=$3
+        logline "$(date '+%F %T')	$step	$dur	$slept	$why	$(delta "$vmin1" "$vmin0")	$(delta "$vlow1" "$vlow0")	$(list_delta "$xo0" "$xo1")	$(list_delta "$sd0" "$sd1")	$ac1	$(battery)	$(usb_online)"
+        # The kernel's lines for this sleep: the smd-rpm sleep set, RPM and
+        # PM messages, a UFS resume problem.
+        dmesg | sed -n "/$mark/,\$p" | grep -E -i 'qcom_smd_rpm|sleep set|rpm|PM: suspend|Triggering wakeup|qmp-ufs|ufshc|SERDES|PCS ready|hibern8|I/O error|Freezing.*abort' |
+            grep -v -E 'PM: suspend (entry|exit)' | logblock
+        for m in $masters; do
+            echo "$m: bringup req @ $(master_field $m 'Last bringup req'), shutdown @ $(master_field $m 'Last shutdown')"
+        done | logblock
+        if [ -n "$adsp" ] && [ "$(cat "$adsp/state")" = crashed ]; then
+            logline "    ADSP crashed on resume, recovering"
+            echo recover > "$dbg/remoteproc/${adsp##*/}/recovery" 2>/dev/null; sleep 5
+        fi
+        case "$why" in *pwrkey*) logline "# STOP: power key at step $step"; stop=1; break ;; esac
+        sleep 3
+    done
+    "undo_$fn" 2>&1 | logblock
+    current_step=
+    sleep 5                     # the undo settles before the next step
+done
+logline "# $(date '+%F %T') done"
+tail -n 1 "$log"

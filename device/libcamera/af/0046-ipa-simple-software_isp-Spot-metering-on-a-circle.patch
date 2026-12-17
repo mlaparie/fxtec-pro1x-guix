@@ -1,0 +1,405 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mlaparie <mlaparie@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 00:18:08 +0100
+Subject: [PATCH] ipa: simple: software_isp: Spot metering on a circle
+
+The camera app draws its metering spot as a circle, but spot metering
+summed the whole AfWindows rectangle, corners included (author: "can the
+measure in the spot be a circle instead of a square, same as what is
+shown?").  A new control, draft::AeMeteringCircle (libcamerasrc
+property draft-ae-metering-circle), makes the statistics sum only the
+packed groups inside the circle (an ellipse for a non-square window)
+inscribed in the requested AfWindows rectangle.  The span of each line
+is computed once when the window or the flag changes (one square root
+per line), so the per-pixel loop only has different bounds.
+
+The autofocus sharpness keeps the whole rectangle: more edges to
+measure, and a corner of the subject is still the subject.  Without the
+flag, and without spot metering, nothing changes.
+
+Pro1X port (fxtec-pro1x-guix), LGPL-2.1-or-later like libcamera.
+---
+ .../internal/software_isp/swstats_cpu.h       |  21 +++-
+ src/ipa/simple/algorithms/agc.cpp             |   7 +-
+ src/libcamera/control_ids_draft.yaml          |  11 ++
+ src/libcamera/software_isp/debayer.h          |   2 +
+ src/libcamera/software_isp/debayer_cpu.h      |   1 +
+ src/libcamera/software_isp/debayer_egl.h      |   1 +
+ src/libcamera/software_isp/software_isp.cpp   |   5 +
+ src/libcamera/software_isp/swstats_cpu.cpp    | 110 +++++++++++++++++-
+ utils/codegen/gen-gst-controls.py             |   2 +-
+ 9 files changed, 150 insertions(+), 10 deletions(-)
+
+diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
+index 3ceaafa..b360b62 100644
+--- a/include/libcamera/internal/software_isp/swstats_cpu.h
++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
+@@ -13,6 +13,7 @@
+ 
+ #include <mutex>
+ #include <optional>
++#include <utility>
+ 
+ #include <stdint.h>
+ #include <vector>
+@@ -50,6 +51,7 @@ public:
+ 	int configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount = 1);
+ 	void setWindow(const Rectangle &window);
+ 	void setSharpnessArea(const Rectangle &area);
++	void setSpotCircle(bool circle);
+ 	bool updating(uint32_t frame);
+ 	void startFrame(uint32_t frame);
+ 	void finishFrame(uint32_t frame, uint32_t bufferId);
+@@ -66,7 +68,7 @@ public:
+ 
+ 		(this->*stats0_)(src, stats_[statsBufferIndex]);
+ 		if (sharpness_ && inSharpnessWindow(y))
+-			(this->*sharpness_)(src, stats_[statsBufferIndex]);
++			(this->*sharpness_)(src, y, stats_[statsBufferIndex]);
+ 	}
+ 
+ 	void processLine2(uint32_t frame, unsigned int y, const uint8_t *src[], unsigned int statsBufferIndex = 0)
+@@ -86,6 +88,8 @@ public:
+ private:
+ 	using statsProcessFn = void (SwStatsCpu::*)(const uint8_t *src[], SwIspStats &stats);
+ 	using processFrameFn = void (SwStatsCpu::*)(MappedFrameBuffer &in);
++	using sharpnessFn = void (SwStatsCpu::*)(const uint8_t *src[], unsigned int y,
++						 SwIspStats &stats);
+ 
+ 	/*
+ 	 * The combination of pipeline + sensor delays means that
+@@ -116,7 +120,7 @@ private:
+ 	void statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats);
+ 
+ 	/* Autofocus sharpness, Bayer 10 bpp packed */
+-	void sharpness10PLine0(const uint8_t *src[], SwIspStats &stats);
++	void sharpness10PLine0(const uint8_t *src[], unsigned int y, SwIspStats &stats);
+ 	bool inSharpnessWindow(unsigned int y) const
+ 	{
+ 		const unsigned int top = static_cast<unsigned int>(sharpnessWindow_.y);
+@@ -126,6 +130,7 @@ private:
+ 
+ 	void processBayerFrame2(MappedFrameBuffer &in);
+ 	void applySharpnessArea(const Rectangle &area);
++	void computeSpotCircle();
+ 
+ 	processFrameFn processFrame_;
+ 
+@@ -143,7 +148,17 @@ private:
+ 	/* Requested by setSharpnessArea(), taken over at the next startFrame() */
+ 	std::mutex areaLock_;
+ 	std::optional<Rectangle> pendingArea_;
+-	statsProcessFn sharpness_ = nullptr;
++	std::optional<bool> pendingCircle_;
++	/*
++	 * Spot metering on the circle inscribed in the requested area: the
++	 * area as asked (before it was grown and clipped), whether the circle
++	 * is used, and per line of sharpnessWindow_ the byte range of packed
++	 * groups inside the circle (empty outside it).
++	 */
++	Rectangle spotArea_;
++	bool spotCircle_ = false;
++	std::vector<std::pair<unsigned int, unsigned int>> spotSpans_;
++	sharpnessFn sharpness_ = nullptr;
+ 
+ 	Size patternSize_;
+ 
+diff --git a/src/ipa/simple/algorithms/agc.cpp b/src/ipa/simple/algorithms/agc.cpp
+index b975917..f517487 100644
+--- a/src/ipa/simple/algorithms/agc.cpp
++++ b/src/ipa/simple/algorithms/agc.cpp
+@@ -105,6 +105,9 @@ int Agc::init(IPAContext &context, [[maybe_unused]] const ValueNode &tuningData)
+ 	};
+ 	context.ctrlMap[&controls::AeMeteringMode] =
+ 		ControlInfo(metering, metering[0]);
++	/* The spot measured on the circle inscribed in AfWindows (software ISP) */
++	context.ctrlMap[&controls::draft::AeMeteringCircle] =
++		ControlInfo(false, true, false);
+ 
+ 	context.activeState.agc.manualGain = false;
+ 	context.activeState.agc.manualExposure = false;
+@@ -329,7 +332,9 @@ void Agc::process(IPAContext &context,
+ 		const double mean = static_cast<double>(stats->spotSum) / stats->spotSamples;
+ 		const double x = std::clamp((mean - black) / (256.0 - black), 0.0, 0.999);
+ 		exposureMSV = static_cast<float>(x * kExposureBinsCount + 0.5);
+-		LOG(IPASoftExposure, Debug) << "Spot mean " << mean << ", MSV " << exposureMSV;
++		LOG(IPASoftExposure, Debug)
++			<< "Spot mean " << mean << " over " << stats->spotSamples
++			<< " samples, MSV " << exposureMSV;
+ 	}
+ 
+ 	/* The target of the mean sample value (bins 1..5). */
+diff --git a/src/libcamera/control_ids_draft.yaml b/src/libcamera/control_ids_draft.yaml
+index 03309ee..bc8379c 100644
+--- a/src/libcamera/control_ids_draft.yaml
++++ b/src/libcamera/control_ids_draft.yaml
+@@ -294,4 +294,15 @@ controls:
+         Currently identical to ANDROID_STATISTICS_FACE_IDS.
+       size: [n]
+ 
++  - AeMeteringCircle:
++      type: bool
++      direction: in
++      description: |
++        With AeMeteringMode MeteringSpot, measure only the circle (an
++        ellipse for a non-square window) inscribed in the first AfWindows
++        rectangle instead of the whole rectangle. The autofocus still uses
++        the rectangle.
++
++        Defaults to false.
++
+ ...
+diff --git a/src/libcamera/software_isp/debayer.h b/src/libcamera/software_isp/debayer.h
+index f1c232c..f495135 100644
+--- a/src/libcamera/software_isp/debayer.h
++++ b/src/libcamera/software_isp/debayer.h
+@@ -58,6 +58,8 @@ public:
+ 
+ 	/* Autofocus sharpness area in input frame coordinates, empty for the default */
+ 	virtual void setSharpnessArea(const Rectangle &area) = 0;
++	/* Spot metering on the circle inscribed in that area, or the whole area */
++	virtual void setSpotCircle(bool circle) = 0;
+ 
+ 	unsigned int frameSize() { return outputConfig_.frameSize; }
+ 
+diff --git a/src/libcamera/software_isp/debayer_cpu.h b/src/libcamera/software_isp/debayer_cpu.h
+index b99c937..168ae42 100644
+--- a/src/libcamera/software_isp/debayer_cpu.h
++++ b/src/libcamera/software_isp/debayer_cpu.h
+@@ -48,6 +48,7 @@ public:
+ 	SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) override;
+ 	const SharedFD &getStatsFD() override { return stats_->getStatsFD(); }
+ 	void setSharpnessArea(const Rectangle &area) override { stats_->setSharpnessArea(area); }
++	void setSpotCircle(bool circle) override { stats_->setSpotCircle(circle); }
+ 
+ private:
+ 	friend class DebayerCpuThread;
+diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
+index 4a2686e..d6a3c04 100644
+--- a/src/libcamera/software_isp/debayer_egl.h
++++ b/src/libcamera/software_isp/debayer_egl.h
+@@ -60,6 +60,7 @@ public:
+ 
+ 	const SharedFD &getStatsFD() override { return stats_->getStatsFD(); }
+ 	void setSharpnessArea(const Rectangle &area) override { stats_->setSharpnessArea(area); }
++	void setSpotCircle(bool circle) override { stats_->setSpotCircle(circle); }
+ 
+ 	SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) override;
+ 
+diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
+index c103beb..2dcb367 100644
+--- a/src/libcamera/software_isp/software_isp.cpp
++++ b/src/libcamera/software_isp/software_isp.cpp
+@@ -380,6 +380,11 @@ void SoftwareIsp::queueRequest(const uint32_t frame, const ControlList &controls
+ 		applyAfWindow();
+ 	}
+ 
++	/* Spot metering on the circle inscribed in the AfWindows rectangle */
++	const auto &circle = controls.get(controls::draft::AeMeteringCircle);
++	if (circle && debayer_)
++		debayer_->setSpotCircle(*circle);
++
+ 	ipa_->queueRequest(frame, controls);
+ }
+ 
+diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
+index ec5c170..f72a433 100644
+--- a/src/libcamera/software_isp/swstats_cpu.cpp
++++ b/src/libcamera/software_isp/swstats_cpu.cpp
+@@ -11,6 +11,9 @@
+ 
+ #include "libcamera/internal/software_isp/swstats_cpu.h"
+ 
++#include <algorithm>
++#include <cmath>
++
+ #include <libcamera/base/log.h>
+ 
+ #include <libcamera/stream.h>
+@@ -349,13 +352,31 @@ void SwStatsCpu::statsGBRG10PLine0(const uint8_t *src[], SwIspStats &stats)
+  * independent of the Bayer order. A high frequency measure that peaks when the
+  * image is in focus.
+  */
+-void SwStatsCpu::sharpness10PLine0(const uint8_t *src[], SwIspStats &stats)
++void SwStatsCpu::sharpness10PLine0(const uint8_t *src[], unsigned int y,
++				   SwIspStats &stats)
+ {
+ 	const unsigned int start = sharpnessWindow_.x * 5 / 4;
+ 	const unsigned int end = start + sharpnessWindow_.width * 5 / 4;
+ 	uint64_t sum = 0;
+ 	uint64_t level = 0;
+ 	unsigned int n = 0;
++	unsigned int m = 0;
++
++	/*
++	 * The same area's brightness, for spot metering: the whole area, or
++	 * the packed groups inside its inscribed circle on this line.
++	 */
++	unsigned int spotStart = start;
++	unsigned int spotEnd = end;
++	if (spotCircle_) {
++		const unsigned int i = y - sharpnessWindow_.y;
++		if (i < spotSpans_.size()) {
++			spotStart = spotSpans_[i].first;
++			spotEnd = spotSpans_[i].second;
++		} else {
++			spotStart = spotEnd = 0;
++		}
++	}
+ 
+ 	for (unsigned int l = 1; l <= 2; l++) {
+ 		const uint8_t *line = src[l];
+@@ -364,16 +385,19 @@ void SwStatsCpu::sharpness10PLine0(const uint8_t *src[], SwIspStats &stats)
+ 			const int d0 = line[x] - line[x + 2];
+ 			const int d1 = line[x + 1] - line[x + 3];
+ 			sum += d0 * d0 + d1 * d1;
+-			level += line[x] + line[x + 1] + line[x + 2] + line[x + 3];
+ 			n += 2;
+ 		}
++
++		for (unsigned int x = spotStart; x + 5 <= spotEnd; x += 5) {
++			level += line[x] + line[x + 1] + line[x + 2] + line[x + 3];
++			m += 4;
++		}
+ 	}
+ 
+ 	stats.variance += sum;
+ 	stats.varianceSamples += n;
+-	/* The same area's brightness, for spot metering */
+ 	stats.spotSum += level;
+-	stats.spotSamples += 2 * n;
++	stats.spotSamples += m;
+ }
+ 
+ void SwStatsCpu::statsBGGR12PLine0(const uint8_t *src[], SwIspStats &stats)
+@@ -444,10 +468,19 @@ void SwStatsCpu::startFrame(uint32_t frame)
+ 
+ 	{
+ 		std::lock_guard<std::mutex> lock(areaLock_);
++		bool changed = false;
+ 		if (pendingArea_) {
+ 			applySharpnessArea(*pendingArea_);
+ 			pendingArea_.reset();
++			changed = true;
+ 		}
++		if (pendingCircle_) {
++			changed |= *pendingCircle_ != spotCircle_;
++			spotCircle_ = *pendingCircle_;
++			pendingCircle_.reset();
++		}
++		if (changed)
++			computeSpotCircle();
+ 	}
+ 
+ 	for (auto &s : stats_) {
+@@ -674,6 +707,8 @@ void SwStatsCpu::setWindow(const Rectangle &window)
+ 	sharpnessWindow_.width = (window_.width / 3) & ~3;
+ 	sharpnessWindow_.height = (window_.height / 3) & ~1;
+ 	defaultSharpnessWindow_ = sharpnessWindow_;
++	spotArea_ = Rectangle();
++	computeSpotCircle();
+ }
+ 
+ /**
+@@ -691,11 +726,76 @@ void SwStatsCpu::setSharpnessArea(const Rectangle &area)
+ 	pendingArea_ = area;
+ }
+ 
++/**
++ * \brief Measure the spot on the circle inscribed in the sharpness area
++ * \param[in] circle Whether the spot metering sums (SwIspStats::spotSum) cover
++ * only the circle (an ellipse for a non-square area) inscribed in the area set
++ * by setSharpnessArea(), or the whole area
++ *
++ * The autofocus sharpness always covers the whole area. May be called from any
++ * thread; taken over at the start of the next frame with statistics.
++ */
++void SwStatsCpu::setSpotCircle(bool circle)
++{
++	std::lock_guard<std::mutex> lock(areaLock_);
++	pendingCircle_ = circle;
++}
++
++/*
++ * Per line of the sharpness window, the byte range of the packed groups (4
++ * pixels, 5 bytes) whose centre lies inside the ellipse inscribed in the area
++ * as requested, clipped to the sharpness window. Computed when the area or the
++ * circle setting changes, one square root per line.
++ */
++void SwStatsCpu::computeSpotCircle()
++{
++	spotSpans_.clear();
++	if (!spotCircle_ || !sharpness_ || sharpnessWindow_.height == 0)
++		return;
++
++	/* The default window (no area) is measured on its own inscribed circle */
++	const Rectangle &a = spotArea_.isNull() ? sharpnessWindow_ : spotArea_;
++	const double cx = a.x + a.width / 2.0;
++	const double cy = a.y + a.height / 2.0;
++	const double rx = a.width / 2.0;
++	const double ry = a.height / 2.0;
++	const int left = sharpnessWindow_.x;
++	const int right = sharpnessWindow_.x + static_cast<int>(sharpnessWindow_.width);
++	uint64_t pixels = 0;
++
++	spotSpans_.resize(sharpnessWindow_.height, { 0, 0 });
++	for (unsigned int i = 0; i < sharpnessWindow_.height; i++) {
++		/* The line pair's centre */
++		const double dy = (sharpnessWindow_.y + (i & ~1u) + 1.0 - cy) / ry;
++		if (dy <= -1.0 || dy >= 1.0)
++			continue;
++
++		const double half = rx * std::sqrt(1.0 - dy * dy);
++		/* Groups whose centre (x + 2) lies within [cx - half, cx + half] */
++		int x0 = static_cast<int>(std::ceil(cx - half - 2.0));
++		int x1 = static_cast<int>(std::floor(cx + half - 2.0));
++		x0 = std::max(left, (x0 + 3) & ~3);
++		x1 = std::min(right - 4, x1 & ~3);
++		if (x1 < x0)
++			continue;
++
++		spotSpans_[i] = { static_cast<unsigned int>(x0) * 5 / 4,
++				  static_cast<unsigned int>(x1 + 4) * 5 / 4 };
++		pixels += x1 + 4 - x0;
++	}
++
++	LOG(SwStatsCpu, Debug)
++		<< "Spot circle in " << a << ": " << pixels << " of "
++		<< static_cast<uint64_t>(sharpnessWindow_.width) * sharpnessWindow_.height
++		<< " pixels of the area " << sharpnessWindow_;
++}
++
+ void SwStatsCpu::applySharpnessArea(const Rectangle &area)
+ {
+ 	static constexpr unsigned int kMinWidth = 64;
+ 	static constexpr unsigned int kMinHeight = 32;
+ 
++	spotArea_ = area;
+ 	if (area.isNull() || window_.width == 0) {
+ 		sharpnessWindow_ = defaultSharpnessWindow_;
+ 		return;
+@@ -742,7 +842,7 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
+ 		linePointers[2] = src + stride_;
+ 		(this->*stats0_)(linePointers, stats_[0]);
+ 		if (sharpness_ && inSharpnessWindow(window_.y + y))
+-			(this->*sharpness_)(linePointers, stats_[0]);
++			(this->*sharpness_)(linePointers, window_.y + y, stats_[0]);
+ 		src += stride_ * 2;
+ 	}
+ }
+diff --git a/utils/codegen/gen-gst-controls.py b/utils/codegen/gen-gst-controls.py
+index 8d297f6..8cd234b 100755
+--- a/utils/codegen/gen-gst-controls.py
++++ b/utils/codegen/gen-gst-controls.py
+@@ -25,7 +25,7 @@ exposed_controls = [
+     'Brightness', 'Contrast', 'AwbEnable', 'AwbMode', 'ColourGains',
+     'Saturation', 'Sharpness', 'ColourCorrectionMatrix', 'ScalerCrop',
+     'DigitalGain', 'AfMode', 'AfRange', 'AfSpeed', 'AfMetering', 'AfWindows',
+-    'LensPosition', 'Gamma', 'AfState',
++    'LensPosition', 'Gamma', 'AfState', 'AeMeteringCircle',
+ ]
+ 
+ 
+-- 
+2.54.0
+

@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased (dev-next, since 0.5.0)
+## Unreleased (main, since 0.5.0)
 
 Being tested on the phone; the next release will sum it up.
 
@@ -35,12 +35,51 @@ Being tested on the phone; the next release will sum it up.
   branch until the session survives it.
 - Kernel: GUD and UDL USB display drivers (for USB display adapters).
 - `backup-phone.sh` asks whether to save `~/.mail`.
+- NFC: the controller's node and init in the kernel, neard; quick actions'
+  NFC wallet reads and saves badges; replay of a badge's UID
+  (experimental).
+- Waydroid: Android profiles (several Androids side by side, "Add an
+  Android image…"); auto-wake triggers (a Wi-Fi network or Bluetooth
+  device seen or connected, a charger); files added to the shared folders
+  seen by Android at once; Wi-Fi positioning (GeoClue, BeaconDB, off by
+  default).
+- Quick actions: Power use (battery draw, a logger, reports and plots,
+  a per-process sample); Keymap and keybinds help; a list editor;
+  Automations; the Wi-Fi picker's AUTO column (C-a), connecting in the
+  background.
+- A vibration when a charger is plugged (two when the charge limit holds
+  it off).
+- Recovery: the minimal system pinned in U-Boot's menu, from the first
+  flash and at each deploy; a RAM rescue image for `fastboot boot`
+  (neither booted on the phone yet).
+- Crash logs: pstore mounted at boot, records kept in `/var/log/pstore`;
+  a panic reboots after 10 s.
+- Keyboard: the hardware layout from config.scm (`xkb-layout`,
+  `xkb-variant`, `xkb-options`); `cedilla?` makes ' then c type ç.
+- Steam (experimental, no game run yet): `pro1x-steam` (x86, under FEX)
+  and `steam-arm`, Valve's ARM64 client with LSE-Emu.
+- Camera app: long press for a metering spot (metered on its circle),
+  lens shading and the focus range from the module's calibration, round
+  focus marks.
+- rsync on the system; tmux in mouse mode, for touch.
 
 ### Changed
 
 - Licence: AGPL-3.0-or-later (GPL-3.0-or-later until 2026-11-22).
 - The root is btrfs only.
+- The root is always encrypted (LUKS2): `scripts/flash.sh` is the encrypted
+  flash (flash-encrypted.sh merged into it); the unencrypted install is gone.
 - Opacity down is Shift+Super+o (Ctrl+Super+o names a workspace).
+- Outgoing calls on 4G ring over VoLTE within a second (no more 20-40 s
+  and a 3G fallback).
+- Vibration level 105 by default (was 80); sleep LED level 1.
+- SwayFX 0.6.1.
+- mpv decodes VP9 in software: Venus fails on it.
+- The kernel console stays quiet over tuigreet (level 7 only around a
+  suspend).
+- Boot menu: the second entry reads "ignore hibernation".
+- Android 11: its logd kept off the host's kernel log, which froze the
+  phone (not yet retested).
 
 ## 0.5.0 — 2026-11-12
 

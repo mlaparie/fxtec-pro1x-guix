@@ -1,6 +1,7 @@
-> **Developer preview.**  Calls, SMS, MMS, mobile data, Wi-Fi, audio,
-> cameras, sensors, GPS and suspend work; mute in calls and outgoing
-> VoLTE calls do not yet.  Do not flash this on a device you depend on.
+> **Developer preview.**  Calls (VoLTE too), SMS, MMS, mobile data, Wi-Fi,
+> audio, cameras, sensors, GPS, NFC and suspend work; mute in calls is not
+> confirmed yet.
+> Do not flash this on a device you depend on.
 
 # Guix System on the F(x)tec Pro¹x (QX1050)
 
@@ -12,7 +13,7 @@ where the kernel patches, firmware and flash approach come from.
 
 ## What works
 
-As observed on the phone (2026-11-22, Linux 7.3).  The sessions, menus and
+As observed on the phone (2026-12-12, Linux 7.3).  The sessions, menus and
 phone comforts: [features.md](docs/features.md).
 
 ```
@@ -28,8 +29,8 @@ USB networking                   Working    SSH to 172.16.42.1
 Speaker, earpiece, microphones   Working
 Headphones                       Untested
 Vibration motor                  Working
-Calls                            Partial    both directions, earpiece and speaker; mute has no effect yet
-VoLTE                            Partial    incoming calls on 4G; outgoing ones fall back to 3G after 22-26 s
+Calls                            Partial    both directions, earpiece and speaker; mute not confirmed yet
+VoLTE                            Working    both directions on 4G (2026-12-04); one silent call seen once
 SMS, MMS                         Working    Chatty
 Mobile data                      Working    3G and 4G
 Rear and front cameras           Partial    photos; focus, colours and the camera app are early
@@ -41,13 +42,15 @@ Double tap to wake               Working
 Fingerprint reader               Working    unlocks the lock screen
 Android apps (Waydroid)          Working    with or without Google Play
 x86 programs (FEX, Hangover)     Partial    x86 Linux apps with an x86 root; Windows games via Hangover
-Suspend                          Working    calls and SMS wake it
-GPS                              Working    Satellite app; not yet passed to Android apps
+Steam                            Untested   x86 Steam under FEX and Valve's ARM64 client packaged, experimental
+Suspend                          Working    calls and SMS wake it; a rare freeze on wake (UFS), being fixed
+Hibernation                      Not yet    the image is restored, the session is not
+GPS                              Working    Satellite app and Android apps; Wi-Fi positioning optional
 Video encoding (Venus)           Working    hardware H.264 for screen streaming
-Video decoding (Venus)           Working    H.264, HEVC, VP9 in mpv and Showtime
+Video decoding (Venus)           Working    H.264, HEVC in mpv and Showtime; not VP9 (software in mpv)
 Screen streaming, casting        Working    browser (with touch and keys), Miracast, Chromecast, VLC
-NFC                              Untested
-Full-disk encryption             Working    LUKS2, passphrase at boot
+NFC                              Working    reads badges into a wallet; replay experimental
+Full-disk encryption             Working    LUKS2, always on, passphrase at boot
 ```
 
 ## Install
@@ -60,8 +63,9 @@ cable.
    `bash scripts/backup-stock.sh`.
 2. Unlock the bootloader: `fastboot flashing unlock`.
 3. Flash, in fastboot mode:
-   `guix shell -m manifest.scm -- bash scripts/flash.sh` (add `--encrypt`
-   for an encrypted root).
+   `guix shell -m manifest.scm -- bash scripts/flash.sh`.  The root is
+   always encrypted (LUKS2): the script asks for a passphrase, and the
+   phone asks for it at each boot, typed at the keyboard.
 4. Log in as `user`, password `123456` (change it), on the phone or with
    `ssh user@172.16.42.1`.
 

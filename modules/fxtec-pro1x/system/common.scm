@@ -19,16 +19,66 @@
 
 (define-module (fxtec-pro1x system common)
   #:use-module (fxtec-pro1x services channels)
-  #:use-module (gnu packages linux)        ; procps
+  #:use-module (fxtec-pro1x services fde)
+  #:use-module (gnu packages linux)        ; procps, util-linux
   #:use-module (gnu packages glib)         ; dbus
+  #:use-module (gnu packages compression)  ; gzip
   #:use-module (gnu services)
+  #:use-module (gnu services shepherd)
   #:use-module (gnu system file-systems)
   #:use-module (guix gexp)
-  #:export (pro1x-root-file-system
+  #:export (%pro1x-kernel-arguments
+            %pro1x-initrd-modules
+            %pro1x-initrd
+            pro1x-root-file-system
             pro1x-root-authorized-keys
             pro1x-root-key-skeletons
             pro1x-user-config-service
-            pro1x-reload-bus-service))
+            pro1x-reload-bus-service
+            pro1x-pstore-service))
+
+;; The kernel command line and initrd of every Pro¹x system: the mobile
+;; system and the recovery (system minimal) boot the same way, so the
+;; recovery unlocks the encrypted root with the same passphrase prompt.
+(define %pro1x-kernel-arguments
+  (list
+   ;; No console=ttyMSM0: this phone has no UART device (/dev/ttyMSM0 is
+   ;; absent), and Guix's serial getty (term-console) on that console
+   ;; failed and was respawned every 10 s (2026-10-30).
+   "console=tty1"
+   ;; Text console (tuigreet) in landscape, like sway (keyboard out).
+   "fbcon=rotate:1"
+   ;; 16x32 console font from the start (kernel CONFIG_FONT_TER16x32);
+   ;; before, early boot used 8x16 until setfont ran.
+   "fbcon=font:TER16x32"
+   "loglevel=4"
+   ;; Crash logs (pstore, below).  After a panic, reboot after 10 s rather
+   ;; than hang until a long press: the long press leaves the RAM unrefreshed
+   ;; long enough that most of the saved log decays (2026-12-07).
+   "panic=10"
+   ;; Store the panic log uncompressed: a few flipped bits then spoil a few
+   ;; characters, where they made the whole compressed record unreadable.
+   "pstore.compress=none"
+   ;; Keep writing kernel messages to the pstore console during suspend and
+   ;; resume, where the UFS failures happen.  The text console is not drawn
+   ;; then (Sway owns the screen).
+   "no_console_suspend"
+   ;; Room for 512 messages in /dev/log instead of 10, so that a system log
+   ;; that stops reading for a while does not block every program logging to
+   ;; it at once.  A socket takes the length when it is made, so it is set
+   ;; here, before shepherd makes /dev/log; the queue costs memory only
+   ;; while it holds messages.
+   "sysctl.net.unix.max_dgram_qlen=512"
+   "g_cdc.host_addr=02:50:31:e8:00:01"
+   "g_cdc.dev_addr=02:50:31:e8:00:02"))
+
+(define %pro1x-initrd-modules
+  '("goodix_ts" "hid-multitouch"))
+
+;; Opens the encrypted root of the layout scripts/flash.sh writes, and
+;; boots a plain one as well (services/fde.scm).
+(define %pro1x-initrd
+  (pro1x-fde-initrd %pro1x-fde-mapped-devices))
 
 (define (pro1x-root-authorized-keys keys)
   "Return openssh authorized-keys entries letting root in with KEYS, a list
@@ -135,7 +185,7 @@ symbol exported by MODULE, a list of symbols, returns."
   ;;                (keyboard-haptics? #t)
   ;;                Vibration strength, 1-127 (stock 59): every vibration; higher warms
   ;;                the motor more.
-  ;;                (vibration-level 80)
+  ;;                (vibration-level 105)
   ;;                At each Sway login: Firefox-family browsers fitted to portrait, with a
   ;;                mobile user agent there; #f stops it, what it added stays.
   ;;                (browser-fit? #t)
@@ -222,8 +272,14 @@ symbol exported by MODULE, a list of symbols, returns."
   ;;    (pro1x-keyboard-service-type
   ;;     config => (pro1x-keyboard-configuration
   ;;                (inherit config)
-  ;;                (xkb-layout \"us\")            ; session keyboard layout
+  ;;                The hardware keyboard's layout in Sway and Phosh; quick actions'
+  ;;                Keymap shows it.  The figure there is drawn for us and us intl.
+  ;;                (xkb-layout \"us\")
   ;;                (xkb-variant \"intl\")
+  ;;                (xkb-options \"compose:caps\")
+  ;;                ' then c types ç instead of ć (the dead ' of us intl, and Compose ' c).
+  ;;                Takes effect at the next login.
+  ;;                (cedilla? #f)
   ;;                (backlight-timeout 60)))     ; seconds, #f: never
   ;;    (pro1x-usb-network-service-type
   ;;     config => (pro1x-usb-network-configuration
@@ -263,6 +319,12 @@ symbol exported by MODULE, a list of symbols, returns."
   ;;                                  (\"Music\" . \"Music\") (\"Pictures\" . \"Pictures\")
   ;;                                  (\"Videos\" . \"Movies\") (\"/tmp\" . \"tmp\")))))
   ;;    Or (delete waydroid-service-type): no Waydroid.
+  ;;    (pro1x-geoclue-service-type        ; (fxtec-pro1x services geoclue)
+  ;;     config => (pro1x-geoclue-configuration
+  ;;                (inherit config)
+  ;;                Where the Wi-Fi networks seen are sent for a position, only while
+  ;;                quick actions' \"Wi-Fi positioning\" is on (off by default).
+  ;;                (url \"https://api.beacondb.net/v1/geolocate\")))
   ;;    (pro1x-modem-service-type
   ;;     config => (pro1x-modem-configuration
   ;;                (inherit config)
@@ -369,3 +431,196 @@ file in place at activation."
                 "--type=method_call" "--dest=org.freedesktop.DBus"
                 "/" "org.freedesktop.DBus.ReloadConfig")
        (system* #$(file-append procps "/bin/pkill") "-x" "polkitd"))))
+
+;;; pstore: the kernel keeps the previous boot's console log, and the log of
+;;; an oops or panic, in a RAM area that a warm reset keeps (ramoops, in the
+;;; device tree since pro1x-hibernate-debug.patch: 1 MiB of console, 128 KiB
+;;; dump records, no pmsg).  Nothing mounted /sys/fs/pstore, so those
+;;; records were never read.  At boot, mount it, copy what it holds to
+;;; /var/log/pstore/<n>-<time>/ (gzipped, root only), then erase the
+;;; records: that frees the dump slots and stops the next boot copying them
+;;; again.  <n> counts up; <time> is the newest record's time, UTC, or the
+;;; copy's time, or clock-unset while the clock is still at 1970 (no
+;;; battery-backed clock).  The ten newest copies are kept, about
+;;; 100-200 KiB each.  A power cut or a long power press loses the RAM,
+;;; and with it the records ("ramoops: error in header" at boot).
+;;;
+;;; The kernel drops a crash record whose first line ("====<time>-C") has a
+;;; flipped bit, without a word, when the records are read: on 2026-12-07
+;;; the panic's record was in RAM, its "====" read "===\xbd", and pstore
+;;; showed only the console.  So before mounting, the dump zones that hold
+;;; a record (size in their header above 0) are copied raw from /dev/mem to
+;;; <copy>/raw-dmesg-zone-<i>.gz: no ECC correction, but readable with
+;;; `zcat ... | tr -c '[:print:]\n' .` since panic records are not
+;;; compressed (pstore.compress=none).  Copies holding a crash record or a
+;;; raw zone are never rotated out.
+;;; State: deployed in generation 377; raw copy tested by hand on the
+;;; phone (2026-12-07), not yet after a crash.
+
+(define pro1x-pstore-copy
+  (program-file
+   "pro1x-pstore"
+   (with-imported-modules '((guix build utils))
+     #~(begin
+         (use-modules (guix build utils) (ice-9 ftw) (ice-9 rdelim)
+                      (ice-9 binary-ports) (rnrs bytevectors)
+                      (system foreign) (srfi srfi-1))
+         (define pstore "/sys/fs/pstore")
+         (define logs "/var/log/pstore")
+         (define keep 10)
+
+         (define (ramoops-parameter name)
+           (let ((file (string-append "/sys/module/ramoops/parameters/"
+                                      name)))
+             (and (file-exists? file)
+                  (string->number
+                   (call-with-input-file file read-line)))))
+
+         ;; The dump zones, which come first in the ramoops area, read
+         ;; through /dev/mem (mmap; read() refuses memory outside the
+         ;; kernel's map).  Aligned 8-byte reads: the mapping is uncached.
+         ;; Returns a list of (zone-number . bytevector) for the zones whose
+         ;; header (signature, start, size) says they hold a record.
+         (define (pending-dump-zones)
+           (let* ((base (ramoops-parameter "mem_address"))
+                  (total (ramoops-parameter "mem_size"))
+                  (record (ramoops-parameter "record_size"))
+                  (others (apply + (filter-map ramoops-parameter
+                                               '("console_size"
+                                                 "ftrace_size"
+                                                 "pmsg_size")))))
+             (if (not (and base total record (> record 0)))
+                 '()
+                 (let* ((count (quotient (- total others) record))
+                        (size (* count record))
+                        (mmap (pointer->procedure
+                               '* (dynamic-func "mmap" (dynamic-link))
+                               (list '* size_t int int int long)))
+                        (fd (open-fdes "/dev/mem"
+                                       (logior O_RDONLY O_SYNC)))
+                        ;; PROT_READ, MAP_SHARED.
+                        (area (mmap %null-pointer size 1 1 fd base)))
+                   (close-fdes fd)
+                   (if (= (pointer-address area) (- (expt 2 64) 1))
+                       '()
+                       (let ((src (pointer->bytevector area size)))
+                         (filter-map
+                          (lambda (i)
+                            (let ((offset (* i record)))
+                              (and (> (bytevector-u32-ref
+                                       src (+ offset 8) (endianness little))
+                                      0)
+                                   (let ((zone (make-bytevector record)))
+                                     (do ((j 0 (+ j 8)))
+                                         ((= j record))
+                                       (bytevector-u64-native-set!
+                                        zone j
+                                        (bytevector-u64-native-ref
+                                         src (+ offset j))))
+                                     (cons i zone)))))
+                          (iota count))))))))
+
+         (define (mounted?)
+           (call-with-input-file "/proc/mounts"
+             (lambda (port)
+               (let loop ()
+                 (let ((line (read-line port)))
+                   (cond ((eof-object? line) #f)
+                         ((string-contains line " /sys/fs/pstore pstore ") #t)
+                         (else (loop))))))))
+
+         (define (entries dir)
+           (or (scandir dir (lambda (name) (not (member name '("." "..")))))
+               '()))
+
+         (define (number-of name)
+           (or (string->number (car (string-split name #\-))) 0))
+
+         ;; Read before the mount: the mount is what drops a record with a
+         ;; damaged first line.
+         (define raw-zones
+           (if (mounted?)
+               '()
+               (catch #t
+                 pending-dump-zones
+                 (lambda args
+                   (format #t "pro1x-pstore: raw copy failed: ~s~%" args)
+                   '()))))
+
+         (unless (mounted?)
+           (system* #$(file-append util-linux "/bin/mount") "-t" "pstore"
+                    "-o" "nosuid,nodev,noexec" "pstore" pstore))
+
+         (let ((records (entries pstore)))
+           (unless (and (null? records) (null? raw-zones))
+             (let* ((newest (apply max 0
+                                   (map (lambda (name)
+                                          (stat:mtime
+                                           (stat (string-append pstore "/"
+                                                                name))))
+                                        records)))
+                    ;; 2020-01-01: before it, the clock was not set.
+                    (time (find (lambda (t) (> t 1577836800))
+                                (list newest (current-time))))
+                    ;; A sequence number orders the copies even when the
+                    ;; clock was not set.
+                    (target (format #f "~a/~4,'0d-~a" logs
+                                    (+ 1 (apply max 0 (map number-of
+                                                           (entries logs))))
+                                    (if time
+                                        (strftime "%Y%m%d-%H%M%S"
+                                                  (gmtime time))
+                                        "clock-unset"))))
+               (mkdir-p logs)
+               (chmod logs #o700)
+               (mkdir target)
+               (for-each
+                (lambda (name)
+                  (let ((from (string-append pstore "/" name))
+                        (to (string-append target "/" name)))
+                    (copy-file from to)
+                    (when (zero? (system* #$(file-append gzip "/bin/gzip")
+                                          "-9" to))
+                      (delete-file from))))
+                records)
+               (for-each
+                (lambda (zone)
+                  (let ((to (format #f "~a/raw-dmesg-zone-~a" target
+                                    (car zone))))
+                    (call-with-output-file to
+                      (lambda (port) (put-bytevector port (cdr zone)))
+                      #:binary #t)
+                    (chmod to #o400)
+                    (system* #$(file-append gzip "/bin/gzip") "-9" to)))
+                raw-zones)
+               (format #t "pro1x-pstore: ~a record(s), ~a raw zone(s) \
+copied to ~a~%"
+                       (length records) (length raw-zones) target))))
+
+         ;; Copies from ten boots with only console records; the oldest go.
+         ;; Copies with a crash record or a raw zone stay.
+         (define (crash-copy? name)
+           (any (lambda (file)
+                  (or (string-prefix? "dmesg-" file)
+                      (string-prefix? "raw-" file)))
+                (entries (string-append logs "/" name))))
+         (let ((copies (sort (remove crash-copy? (entries logs))
+                             (lambda (a b) (< (number-of a) (number-of b))))))
+           (when (> (length copies) keep)
+             (for-each (lambda (name)
+                         (delete-file-recursively
+                          (string-append logs "/" name)))
+                       (take copies (- (length copies) keep)))))))))
+
+(define pro1x-pstore-service
+  (simple-service
+   'pro1x-pstore shepherd-root-service-type
+   (list (shepherd-service
+          (provision '(pro1x-pstore))
+          (requirement '(file-systems))
+          (one-shot? #t)
+          (documentation "Mount /sys/fs/pstore and keep the previous boot's
+pstore records in /var/log/pstore.")
+          (start #~(lambda _
+                     (system* #$pro1x-pstore-copy)
+                     #t))))))

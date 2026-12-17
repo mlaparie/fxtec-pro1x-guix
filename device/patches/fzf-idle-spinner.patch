@@ -1,0 +1,91 @@
+fzf: stop the spinner's ticker while nothing is being read
+
+The goroutine that keeps the spinner turning sleeps 100 ms in a loop for
+the whole life of fzf, and asks for no redraw once input is read.  An
+idle fzf therefore still wakes ten times a second, and the Go runtime
+adds a netpoller and a sysmon wakeup to each: about 54 thread wakeups a
+second for a resident menu hidden in Sway's scratchpad, on the F(x)tec
+Pro1x.  Wait on a channel while not reading; a reload or new input wakes
+it again.
+
+For the Pro1x Guix port (fxtec-pro1x-guix), not sent upstream.
+fzf is MIT-licensed; this patch is under the same terms.
+
+diff --git a/src/terminal.go b/src/terminal.go
+index e005423..8218957 100644
+--- a/src/terminal.go
++++ b/src/terminal.go
+@@ -415,6 +415,7 @@ type Terminal struct {
+ 	pendingReqList       bool
+ 	filterSelection      bool
+ 	reading              bool
++	spinnerWake          chan struct{}
+ 	running              *util.AtomicBool
+ 	failed               *string
+ 	jumping              jumpMode
+@@ -1138,6 +1139,7 @@ func NewTerminal(opts *Options, eventBox *util.EventBox, executor *util.Executor
+ 		hasLoadActions:     false,
+ 		triggerLoad:        false,
+ 		reading:            true,
++		spinnerWake:        make(chan struct{}, 1),
+ 		running:            util.NewAtomicBool(true),
+ 		failed:             nil,
+ 		jumping:            jumpDisabled,
+@@ -1944,6 +1946,14 @@ func (t *Terminal) ResumeRendering() {
+ 	t.mutex.Unlock()
+ }
+ 
++// wakeSpinner restarts the spinner's ticker, which stops when reading ends.
++func (t *Terminal) wakeSpinner() {
++	select {
++	case t.spinnerWake <- struct{}{}:
++	default:
++	}
++}
++
+ // UpdateCount updates the count information
+ func (t *Terminal) UpdateCount(cnt int, final bool, failedCommand *string) {
+ 	t.mutex.Lock()
+@@ -1952,6 +1962,9 @@ func (t *Terminal) UpdateCount(cnt int, final bool, failedCommand *string) {
+ 		t.triggerLoad = true
+ 	}
+ 	t.reading = !final
++	if !final {
++		t.wakeSpinner()
++	}
+ 	t.failed = failedCommand
+ 	suppressed := t.suppress
+ 	t.mutex.Unlock()
+@@ -6311,16 +6324,20 @@ func (t *Terminal) Loop() error {
+ 			}()
+ 		}
+ 
+-		// Keep the spinner spinning
++		// Keep the spinner spinning while input is read.  Otherwise wait
++		// for the next read: a ticker left running wakes an idle fzf ten
++		// times a second.
+ 		go func() {
+ 			for t.running.Get() {
+ 				t.mutex.Lock()
+ 				reading := t.reading
+ 				t.mutex.Unlock()
+-				time.Sleep(spinnerDuration)
+-				if reading {
+-					t.reqBox.Set(reqInfo, nil)
++				if !reading {
++					<-t.spinnerWake
++					continue
+ 				}
++				time.Sleep(spinnerDuration)
++				t.reqBox.Set(reqInfo, nil)
+ 			}
+ 		}()
+ 	}
+@@ -8286,6 +8303,7 @@ func (t *Terminal) Loop() error {
+ 					newCommand = &commandSpec{command, tempFiles}
+ 					reloadSync = a.t == actReloadSync
+ 					t.reading = true
++					t.wakeSpinner()
+ 
+ 					if len(t.idNth) > 0 {
+ 						t.trackSync = reloadSync

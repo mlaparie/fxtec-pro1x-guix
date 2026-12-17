@@ -12,6 +12,7 @@
 ;;; State: build-tested only.
 
 (define-module (fxtec-pro1x packages sensors)
+  #:use-module (fxtec-pro1x files)         ; repository-file
   #:use-module (fxtec-pro1x packages misc) ; libqmi-1.36
   #:use-module (gnu packages freedesktop)  ; iio-sensor-proxy
   #:use-module (gnu packages glib)
@@ -55,6 +56,22 @@
 which runs on a DSP and is reached over QMI, to Linux programs such as
 iio-sensor-proxy.")
     (license license:gpl3)))
+
+;;; libssc with batching: LIBSSC_BATCH_PERIOD_US set above 0 asks the SSC
+;;; to deliver a continuous stream's samples together once per period, not
+;;; one QMI message per sample.  Unset, it is libssc.  Only pro1x-shake-torch
+;;; uses it (the accelerometer at 13 Hz woke the phone 13 times a second);
+;;; iio-sensor-proxy keeps plain libssc, so it is not rebuilt.
+(define-public libssc/batching
+  (package
+    (inherit libssc)
+    (source
+     (origin
+       (inherit (package-source libssc))
+       (patches
+        (list (local-file
+               (repository-file "device/patches/libssc-batch-period.patch")
+               "libssc-batch-period.patch")))))))
 
 (define-public iio-sensor-proxy-ssc
   (package

@@ -52,10 +52,15 @@ apply_mode() {
 
 # What auto stands for now.  The panel's dpms is a cached kernel value
 # (reading it does not touch the DSI link).
+# Read with the shell's own read: the watch below asks every 10 s for the
+# whole uptime, and a cat per value was 0.8 % of a core (2026-12-05).
 auto_target() {
-    dpms=$(cat /sys/class/drm/card*-DSI-1/dpms 2>/dev/null | head -n 1)
-    cap=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo 100)
-    st=$(cat /sys/class/power_supply/battery/status 2>/dev/null)
+    dpms= cap=100 st=
+    for f in /sys/class/drm/card*-DSI-1/dpms; do
+        { read -r dpms < "$f"; } 2>/dev/null && break
+    done
+    { read -r cap < /sys/class/power_supply/battery/capacity; } 2>/dev/null
+    { read -r st < /sys/class/power_supply/battery/status; } 2>/dev/null
     if [ "$dpms" = Off ] ||
        { [ "$cap" -le 20 ] && [ "$st" != Charging ] && [ "$st" != Full ]; }; then
         echo battery
@@ -71,7 +76,11 @@ set_mode() {
     return 0
 }
 
-current() { cat "$state" 2>/dev/null || echo "$CPU_MODE"; }
+current() {
+    local m=
+    { read -r m < "$state"; } 2>/dev/null && [ -n "$m" ] || m=$CPU_MODE
+    echo "$m"
+}
 
 case "${1:-get}" in
     auto|battery|balanced|performance) set_mode "$1" override ;;

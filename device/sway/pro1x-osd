@@ -16,10 +16,17 @@
 # the backlight's brightness file (brightnessctl), never actual_brightness
 # (AGENTS.md: it wedges the panel).
 #
-# State: written 2026-10-31, not yet run on the phone.
+# The brightness set here or in quick actions is saved, and the daemon
+# puts it back at session start: the panel boots at 127 of 255.  Never 0,
+# so a dark level saved by mistake cannot come back.  The volume needs
+# nothing: WirePlumber keeps it per output in ~/.local/state/wireplumber.
+#
+# State: written 2026-10-31, not yet run on the phone.  Saved brightness:
+# 2026-12-14, not yet deployed.
 
 rt="${XDG_RUNTIME_DIR:-/tmp}"
 fifo="$rt/pro1x-wob"
+bright_saved="${XDG_STATE_HOME:-$HOME/.local/state}/pro1x/brightness"
 
 # In a menu, or about to lock: leave the volume alone.  A press already
 # seen in a menu (pro1x-volume-lock marks it) skips the lookup: Sway
@@ -91,6 +98,8 @@ show() {                        # show VALUE [STYLE]
 
 case "$1 ${2:-}" in
     "daemon ")
+        read -r b 2>/dev/null < "$bright_saved" &&
+            [ "$b" -ge 1 ] 2>/dev/null && brightnessctl -q set "$b"
         rm -f "$fifo"; mkfifo "$fifo"
         conf="$(dirname "$(readlink -f "$0")")/../share/pro1x-sway/wob.ini"
         # tail keeps the fifo open between writers.
@@ -122,5 +131,12 @@ case "$1" in
             awk '{ v = int($2 * 100 + 0.5); if (v > 100) v = 100
                    print v ($3 ? " muted" : "") }' | { read -r v s; show "$v" $s; } ;;
     bright)
-        show "$(brightnessctl -m | cut -d, -f4 | tr -d %)" bright ;;
+        IFS=, read -r _ _ cur pct _ <<EOF
+$(brightnessctl -m)
+EOF
+        show "${pct%\%}" bright
+        if [ "${cur:-0}" -ge 1 ]; then
+            mkdir -p "${bright_saved%/*}"
+            printf '%s\n' "$cur" > "$bright_saved"
+        fi ;;
 esac

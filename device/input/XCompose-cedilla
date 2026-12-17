@@ -1,0 +1,17 @@
+# Compose sequences of the F(x)tec Pro¹x port, installed as
+# /etc/pro1x/XCompose when cedilla? is #t in config.scm
+# (pro1x-keyboard-configuration).  The session links ~/.XCompose to it,
+# unless you have your own ~/.XCompose; yours can include this file.
+#
+# The locale's sequences, then ' and c give ç instead of ć, as on
+# Brazilian and Portuguese keyboards: the dead ' of us intl and the like,
+# and Compose ' c or Compose c '.  Compose ´ c still gives ć.
+
+include "%L"
+
+<dead_acute> <c>		: "ç"	ccedilla
+<dead_acute> <C>		: "Ç"	Ccedilla
+<Multi_key> <apostrophe> <c>	: "ç"	ccedilla
+<Multi_key> <apostrophe> <C>	: "Ç"	Ccedilla
+<Multi_key> <c> <apostrophe>	: "ç"	ccedilla
+<Multi_key> <C> <apostrophe>	: "Ç"	Ccedilla

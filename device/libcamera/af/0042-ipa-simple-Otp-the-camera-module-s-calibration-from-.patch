@@ -1,0 +1,301 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mlaparie <mlaparie@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 02:02:08 +0100
+Subject: [PATCH] ipa: simple: Otp, the camera module's calibration from its
+ EEPROM
+
+The IMX582 module of the Pro1X stores its factory calibration in an
+EEPROM (at24, CCI bus 2, 0x50): a 17x13 lens shading grid and the lens
+codes focused at infinity and at 10 cm, among others.  The Otp
+algorithm reads the sections the tuning file names, checks their flag
+and checksum, and leaves them in the context for Af (the scan range)
+and Lsc (the viewfinder's shading).  It must come first in the tuning
+file.  Not fatal when the file is missing or unreadable.
+
+On the author's unit: infinity 375, macro 841 (checksums valid).
+
+From nyymi609's NixOS port of the Pro1X (fxtec-pro1x-nixos,
+device/libcamera/libcamera-pro1x-ipa.patch, 9a0eabd, otp.cpp, which
+states LGPL-2.1-or-later); the white balance reference left out.
+LGPL-2.1-or-later like libcamera.
+---
+ src/ipa/simple/algorithms/meson.build |   1 +
+ src/ipa/simple/algorithms/otp.cpp     | 158 ++++++++++++++++++++++++++
+ src/ipa/simple/algorithms/otp.h       |  44 +++++++
+ src/ipa/simple/ipa_context.h          |  23 ++++
+ 4 files changed, 226 insertions(+)
+ create mode 100644 src/ipa/simple/algorithms/otp.cpp
+ create mode 100644 src/ipa/simple/algorithms/otp.h
+
+diff --git a/src/ipa/simple/algorithms/meson.build b/src/ipa/simple/algorithms/meson.build
+index 1cd58d5..ec38afe 100644
+--- a/src/ipa/simple/algorithms/meson.build
++++ b/src/ipa/simple/algorithms/meson.build
+@@ -7,4 +7,5 @@ soft_simple_ipa_algorithms = files([
+     'agc.cpp',
+     'blc.cpp',
+     'ccm.cpp',
++    'otp.cpp',
+ ])
+diff --git a/src/ipa/simple/algorithms/otp.cpp b/src/ipa/simple/algorithms/otp.cpp
+new file mode 100644
+index 0000000..747fbc9
+--- /dev/null
++++ b/src/ipa/simple/algorithms/otp.cpp
+@@ -0,0 +1,158 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Camera module calibration from its EEPROM
++ *
++ * From nyymi609's NixOS port of the F(x)tec Pro1X (fxtec-pro1x-nixos,
++ * device/libcamera/libcamera-pro1x-ipa.patch, 9a0eabd), LGPL-2.1-or-later as
++ * stated there; the white balance reference left out.
++ *
++ * Camera modules are calibrated at the factory and the results stored in an
++ * EEPROM on the module: the lens shading and the lens positions focused at
++ * infinity and at the macro distance, among others. This algorithm reads
++ * them for the others (Af, Lsc); it has no part in the processing of frames.
++ * It must come before them in the tuning file.
++ *
++ * The layout is the one of the module's maker, given in the tuning file:
++ *
++ *   - Otp:
++ *       path: /sys/bus/i2c/devices/2-0050/eeprom
++ *       # Each section: a flag byte (1 = valid), the data from start to
++ *       # end (excluded), and at checksum (sum of the data % 255) + 1.
++ *       shading: { flag: 0x20, start: 0x21, end: 0x709, checksum: 0x70f,
++ *                  width: 17, height: 13, max: 1023 }
++ *       focus: { flag: 0x710, start: 0x711, end: 0x715, checksum: 0x71f }
++ *
++ * The shading data is, per grid point (row by row), R, Gr, Gb and B relative
++ * to the brightest point (max), 16 bits each, big endian; the focus data the
++ * macro code then the infinity code, 16 bits each.
++ */
++
++#include "otp.h"
++
++#include <fstream>
++#include <iterator>
++#include <numeric>
++#include <string>
++
++#include <libcamera/base/log.h>
++
++namespace libcamera {
++
++LOG_DEFINE_CATEGORY(IPASoftOtp)
++
++namespace ipa::soft::algorithms {
++
++unsigned int Otp::be16(const std::vector<uint8_t> &data, unsigned int offset) const
++{
++	return data[offset] << 8 | data[offset + 1];
++}
++
++bool Otp::sectionValid(const std::vector<uint8_t> &data, const Section &section,
++		       const char *name) const
++{
++	if (section.end <= section.start || section.end > data.size() ||
++	    section.flag >= data.size() || section.checksum >= data.size()) {
++		LOG(IPASoftOtp, Warning) << name << ": outside of the EEPROM";
++		return false;
++	}
++
++	if (data[section.flag] != 1) {
++		LOG(IPASoftOtp, Info) << name << ": not calibrated";
++		return false;
++	}
++
++	unsigned int sum = std::accumulate(data.begin() + section.start,
++					   data.begin() + section.end, 0u);
++	if (sum % 255 + 1 != data[section.checksum]) {
++		LOG(IPASoftOtp, Warning) << name << ": bad checksum";
++		return false;
++	}
++
++	return true;
++}
++
++int Otp::init(IPAContext &context, const ValueNode &tuningData)
++{
++	const std::string path = tuningData["path"].get<std::string>("");
++	if (path.empty())
++		return 0;
++
++	std::ifstream file(path, std::ios::binary);
++	std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)),
++				  std::istreambuf_iterator<char>());
++	if (data.empty()) {
++		/* Not fatal: everything works without, only less well */
++		LOG(IPASoftOtp, Warning)
++			<< "Cannot read the module calibration from " << path
++			<< " (is it readable for this user?)";
++		return 0;
++	}
++
++	auto section = [&](const ValueNode &node) -> std::optional<Section> {
++		if (!node.isDictionary())
++			return std::nullopt;
++
++		return Section{
++			node["flag"].get<uint32_t>(0),
++			node["start"].get<uint32_t>(0),
++			node["end"].get<uint32_t>(0),
++			node["checksum"].get<uint32_t>(0),
++		};
++	};
++
++	ModuleCalibration &cal = context.calibration;
++
++	const ValueNode &shadingNode = tuningData["shading"];
++	if (auto sh = section(shadingNode);
++	    sh && sectionValid(data, *sh, "lens shading")) {
++		const unsigned int w = shadingNode["width"].get<uint32_t>(0);
++		const unsigned int h = shadingNode["height"].get<uint32_t>(0);
++		const float max = shadingNode["max"].get<float>(1023.0f);
++
++		if (w >= 2 && h >= 2 && sh->start + w * h * 8 <= sh->end) {
++			ModuleCalibration::Shading shading{ w, h, {} };
++			bool valid = true;
++
++			shading.gains.resize(w * h);
++			for (unsigned int i = 0; i < w * h && valid; i++) {
++				for (unsigned int c = 0; c < 4; c++) {
++					unsigned int v = be16(data, sh->start + i * 8 + c * 2);
++
++					/* A falloff to less than 1/16th is no lens */
++					if (v < max / 16 || v > max * 1.05f)
++						valid = false;
++					shading.gains[i][c] = v / max;
++				}
++			}
++
++			if (valid) {
++				cal.shading = std::move(shading);
++				LOG(IPASoftOtp, Info)
++					<< "Lens shading " << w << "x" << h << ", corner "
++					<< cal.shading->gains[0][1] << " of the brightest";
++			} else {
++				LOG(IPASoftOtp, Warning) << "Lens shading: values out of range";
++			}
++		}
++	}
++
++	if (auto af = section(tuningData["focus"]);
++	    af && sectionValid(data, *af, "focus")) {
++		int32_t macro = be16(data, af->start);
++		int32_t infinity = be16(data, af->start + 2);
++
++		if (macro > infinity) {
++			cal.focus = ModuleCalibration::Focus{ infinity, macro };
++			LOG(IPASoftOtp, Info)
++				<< "Lens at infinity " << infinity << ", macro " << macro;
++		}
++	}
++
++	return 0;
++}
++
++REGISTER_IPA_ALGORITHM(Otp, "Otp")
++
++} /* namespace ipa::soft::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/simple/algorithms/otp.h b/src/ipa/simple/algorithms/otp.h
+new file mode 100644
+index 0000000..58fd3c6
+--- /dev/null
++++ b/src/ipa/simple/algorithms/otp.h
+@@ -0,0 +1,44 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Camera module calibration from its EEPROM
++ *
++ * From nyymi609's NixOS port of the F(x)tec Pro1X (fxtec-pro1x-nixos,
++ * device/libcamera/libcamera-pro1x-ipa.patch, 9a0eabd), LGPL-2.1-or-later as
++ * stated there; the white balance reference left out.
++ */
++
++#pragma once
++
++#include <stdint.h>
++#include <vector>
++
++#include "algorithm.h"
++
++namespace libcamera {
++
++namespace ipa::soft::algorithms {
++
++class Otp : public Algorithm
++{
++public:
++	Otp() = default;
++	~Otp() = default;
++
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++
++private:
++	struct Section {
++		unsigned int flag;
++		unsigned int start;
++		unsigned int end;
++		unsigned int checksum;
++	};
++
++	bool sectionValid(const std::vector<uint8_t> &data, const Section &section,
++			  const char *name) const;
++	unsigned int be16(const std::vector<uint8_t> &data, unsigned int offset) const;
++};
++
++} /* namespace ipa::soft::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/simple/ipa_context.h b/src/ipa/simple/ipa_context.h
+index 27c7ff9..14b6c8b 100644
+--- a/src/ipa/simple/ipa_context.h
++++ b/src/ipa/simple/ipa_context.h
+@@ -10,6 +10,7 @@
+ #include <array>
+ #include <optional>
+ #include <stdint.h>
++#include <vector>
+ 
+ #include <libcamera/controls.h>
+ 
+@@ -25,6 +26,27 @@ namespace libcamera {
+ 
+ namespace ipa::soft {
+ 
++/*
++ * The camera module's factory calibration, read from its EEPROM by the Otp
++ * algorithm; each part is present only when found and checked.
++ */
++struct ModuleCalibration {
++	/* Lens shading: a grid over the whole pixel array, R Gr Gb B, 1.0 = brightest */
++	struct Shading {
++		unsigned int width;
++		unsigned int height;
++		std::vector<std::array<float, 4>> gains;
++	};
++	std::optional<Shading> shading;
++
++	/* Lens codes focused at infinity and at the macro distance */
++	struct Focus {
++		int32_t infinity;
++		int32_t macro;
++	};
++	std::optional<Focus> focus;
++};
++
+ struct IPASessionConfiguration {
+ 	struct {
+ 		/*
+@@ -119,6 +141,7 @@ struct IPAContext {
+ 	ControlInfoMap::Map ctrlMap;
+ 	bool ccmEnabled = false;
+ 	bool afEnabled = false;
++	ModuleCalibration calibration;
+ };
+ 
+ } /* namespace ipa::soft */

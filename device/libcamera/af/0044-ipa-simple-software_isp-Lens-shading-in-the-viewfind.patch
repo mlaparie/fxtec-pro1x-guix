@@ -1,0 +1,482 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mlaparie <mlaparie@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 02:05:22 +0100
+Subject: [PATCH] ipa: simple, software_isp: Lens shading in the viewfinder
+ from the module's calibration
+
+The viewfinder and videos had no lens shading correction: about two
+stops darker corners on the IMX582 (corner 211-287 of 1023 in the
+module's grid), with a colour cast that differs by channel.  Photos
+were corrected by pro1x-develop from the same EEPROM grid.
+
+Lsc maps the module's 17x13 grid (Otp) onto the sensor mode's field
+of view and passes it as gains in the debayer parameters; the GPU
+debayering uploads it as a 17x13 texture when it changes and multiplies
+the colour above the black level by it, after the near-saturation
+measure of 0026.  The luminance part of the correction drops with the
+total gain (luminanceStrength): full correction quadruples the corners'
+noise; colour shading is always corrected in full.  A crop that lies
+outside the active area (our imx582 driver gives the current mode's
+crop as the default one) is taken as the whole array.  The CPU
+debayering does not apply it.
+
+From nyymi609's NixOS port of the Pro1X (fxtec-pro1x-nixos,
+device/libcamera/libcamera-pro1x-ipa.patch and
+libcamera-pro1x-pipeline.patch, 9a0eabd, lsc.cpp states
+LGPL-2.1-or-later), without its statistics zones and its folded
+texture import; the texture is dropped with the GL context at stop.
+LGPL-2.1-or-later like libcamera.
+---
+ .../internal/software_isp/debayer_params.h    |  12 ++
+ src/ipa/simple/algorithms/lsc.cpp             | 189 ++++++++++++++++++
+ src/ipa/simple/algorithms/lsc.h               |  52 +++++
+ src/ipa/simple/algorithms/meson.build         |   1 +
+ src/libcamera/shaders/bayer_1x_packed.frag    |  14 ++
+ src/libcamera/software_isp/debayer_egl.cpp    |  58 ++++++
+ src/libcamera/software_isp/debayer_egl.h      |  10 +
+ 7 files changed, 336 insertions(+)
+ create mode 100644 src/ipa/simple/algorithms/lsc.cpp
+ create mode 100644 src/ipa/simple/algorithms/lsc.h
+
+diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
+index bb75578..183ab22 100644
+--- a/include/libcamera/internal/software_isp/debayer_params.h
++++ b/include/libcamera/internal/software_isp/debayer_params.h
+@@ -10,6 +10,7 @@
+ 
+ #pragma once
+ 
++#include <array>
+ #include <stdint.h>
+ 
+ #include "libcamera/internal/matrix.h"
+@@ -27,6 +28,17 @@ struct DebayerParams {
+ 	/* Vibrance: dull colours saturated more than vivid ones (0: none) */
+ 	float vibrance = 0.0;
+ 	RGB<float> gains = RGB<float>({ 1.0, 1.0, 1.0 });
++
++	/* Lens shading correction grid, nodes spread evenly over the input image */
++	static constexpr unsigned int kLscGridWidth = 17;
++	static constexpr unsigned int kLscGridHeight = 13;
++	/*
++	 * Gains of the Bayer channels R, Gr, Gb, B at each node (row by row),
++	 * 1024 = 1.0, applied above the black level. Only the GPU debayering
++	 * applies them.
++	 */
++	bool lscEnabled = false;
++	std::array<std::array<uint16_t, 4>, kLscGridWidth * kLscGridHeight> lscGains{};
+ };
+ 
+ } /* namespace libcamera */
+diff --git a/src/ipa/simple/algorithms/lsc.cpp b/src/ipa/simple/algorithms/lsc.cpp
+new file mode 100644
+index 0000000..c19bc49
+--- /dev/null
++++ b/src/ipa/simple/algorithms/lsc.cpp
+@@ -0,0 +1,189 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Lens shading correction for the software ISP
++ *
++ * From nyymi609's NixOS port of the F(x)tec Pro1X (fxtec-pro1x-nixos,
++ * device/libcamera/libcamera-pro1x-ipa.patch, 9a0eabd), LGPL-2.1-or-later as
++ * stated there; without its statistics zones, and the sensor geometry
++ * checked (see configure()).
++ *
++ * The lens lets less light reach the corners of the sensor than its centre,
++ * and not equally for all colours. The module's factory calibration (Otp)
++ * measures this on a grid over the pixel array; this algorithm maps that
++ * grid onto the sensor mode's field of view and has the GPU debayering
++ * multiply the values by its inverse (the CPU debayering does not).
++ *
++ * Correcting all of the brightness falloff multiplies the noise of the
++ * corners by as much (about 4x on the IMX582), which shows in low light: the
++ * luminance part is corrected by a strength that drops with the total gain
++ * (luminanceStrength), the colour part always in full.
++ *
++ *   - Lsc:
++ *       luminanceStrength: [ 1.0, 0.9, 4.0, 0.8, 12.0, 0.65, 32.0, 0.5 ]
++ *       maxGain: 4.0
++ */
++
++#include "lsc.h"
++
++#include <algorithm>
++#include <cmath>
++
++#include <libcamera/base/log.h>
++
++namespace libcamera {
++
++LOG_DEFINE_CATEGORY(IPASoftLsc)
++
++namespace ipa::soft::algorithms {
++
++int Lsc::init(IPAContext &context, const ValueNode &tuningData)
++{
++	luminanceStrength_ = tuningData["luminanceStrength"].get<Pwl>(
++		Pwl({ Pwl::Point({ 1.0, 0.85 }), Pwl::Point({ 2.0, 0.85 }) }));
++	maxGain_ = std::clamp(tuningData["maxGain"].get<double>(4.0), 1.0, 16.0);
++
++	enabled_ = context.calibration.shading.has_value();
++	if (!enabled_)
++		LOG(IPASoftLsc, Info) << "No lens shading calibration, not corrected";
++
++	return 0;
++}
++
++/* Bilinear sample of the calibration grid at u, v (0..1 over the pixel array) */
++std::array<float, 4> Lsc::sample(const ModuleCalibration::Shading &shading,
++				 double u, double v) const
++{
++	const double fx = std::clamp(u, 0.0, 1.0) * (shading.width - 1);
++	const double fy = std::clamp(v, 0.0, 1.0) * (shading.height - 1);
++	const unsigned int x = std::min<unsigned int>(fx, shading.width - 2);
++	const unsigned int y = std::min<unsigned int>(fy, shading.height - 2);
++	const double tx = fx - x, ty = fy - y;
++
++	auto at = [&](unsigned int i, unsigned int j) -> const std::array<float, 4> & {
++		return shading.gains[j * shading.width + i];
++	};
++
++	std::array<float, 4> result;
++	for (unsigned int c = 0; c < 4; c++)
++		result[c] = (at(x, y)[c] * (1 - tx) + at(x + 1, y)[c] * tx) * (1 - ty) +
++			    (at(x, y + 1)[c] * (1 - tx) + at(x + 1, y + 1)[c] * tx) * ty;
++
++	return result;
++}
++
++int Lsc::configure(IPAContext &context, [[maybe_unused]] const IPAConfigInfo &configInfo)
++{
++	mapped_ = false;
++	strength_ = -1.0;
++
++	if (!enabled_)
++		return 0;
++
++	const ModuleCalibration::Shading &shading = *context.calibration.shading;
++	const IPACameraSensorInfo &info = context.sensorInfo;
++
++	/*
++	 * The mode's image is the analogue crop of the pixel array, scaled
++	 * (binned) to the output size. Without the sizes, or with a crop
++	 * outside the array (some drivers give the current mode's crop as
++	 * the default one, which libcamera takes for the active area), take
++	 * the whole array.
++	 */
++	const Size array = info.activeAreaSize.isNull() ? info.outputSize : info.activeAreaSize;
++	Rectangle crop = info.analogCrop;
++	if (array.isNull() || info.outputSize.isNull()) {
++		LOG(IPASoftLsc, Warning) << "No sensor geometry, not corrected";
++		return 0;
++	}
++	if (crop.isNull() || crop.x < 0 || crop.y < 0 ||
++	    crop.x + crop.width > array.width || crop.y + crop.height > array.height)
++		crop = Rectangle(array);
++
++	/*
++	 * A crop of another shape than the output can't be scaled to it:
++	 * take the centre of that shape instead (modes are cropped about the
++	 * centre).
++	 */
++	const double cropAspect = static_cast<double>(crop.width) / crop.height;
++	const double outAspect = static_cast<double>(info.outputSize.width) /
++				 info.outputSize.height;
++	if (std::abs(cropAspect / outAspect - 1.0) > 0.02) {
++		Rectangle centred = crop;
++		if (cropAspect > outAspect)
++			centred.width = std::lround(crop.height * outAspect);
++		else
++			centred.height = std::lround(crop.width / outAspect);
++		centred.x = crop.x + (crop.width - centred.width) / 2;
++		centred.y = crop.y + (crop.height - centred.height) / 2;
++		crop = centred;
++	}
++
++	auto toArray = [&](double x, double y) -> std::pair<double, double> {
++		return { (crop.x + x * crop.width) / array.width,
++			 (crop.y + y * crop.height) / array.height };
++	};
++
++	constexpr unsigned int gw = DebayerParams::kLscGridWidth;
++	constexpr unsigned int gh = DebayerParams::kLscGridHeight;
++
++	falloff_.resize(gw * gh);
++	for (unsigned int j = 0; j < gh; j++) {
++		for (unsigned int i = 0; i < gw; i++) {
++			auto [u, v] = toArray(static_cast<double>(i) / (gw - 1),
++					      static_cast<double>(j) / (gh - 1));
++			falloff_[j * gw + i] = sample(shading, u, v);
++		}
++	}
++
++	mapped_ = true;
++
++	LOG(IPASoftLsc, Debug)
++		<< "Shading mapped to the crop " << crop << " of " << array
++		<< " (sensor crop " << info.analogCrop << ", output "
++		<< info.outputSize << "), corner falloff " << falloff_[0][1];
++
++	return 0;
++}
++
++/*
++ * The gains for a luminance strength: the green falloff corrected by its
++ * power strength, red and blue by as much as green plus their own difference
++ * to it in full.
++ */
++void Lsc::fillGrid(DebayerParams *params, double strength)
++{
++	for (unsigned int i = 0; i < falloff_.size(); i++) {
++		const std::array<float, 4> &f = falloff_[i];
++		const double green = (f[1] + f[2]) / 2;
++		const double luma = std::pow(1.0 / green, strength);
++
++		for (unsigned int c = 0; c < 4; c++)
++			params->lscGains[i][c] =
++				std::lround(std::clamp(luma * green / f[c], 0.25, maxGain_) * 1024);
++	}
++
++	strength_ = strength;
++}
++
++void Lsc::prepare(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++		  [[maybe_unused]] IPAFrameContext &frameContext,
++		  DebayerParams *params)
++{
++	params->lscEnabled = mapped_;
++	if (!mapped_)
++		return;
++
++	const double gain = std::max(context.activeState.agc.again, 1.0) *
++			    std::max<double>(context.activeState.agc.digitalGain, 1.0);
++	const double strength = std::clamp(luminanceStrength_.eval(gain), 0.0, 1.0);
++
++	/* The grid is recomputed only when the strength changed noticeably */
++	if (std::abs(strength - strength_) >= 0.02)
++		fillGrid(params, strength);
++}
++
++REGISTER_IPA_ALGORITHM(Lsc, "Lsc")
++
++} /* namespace ipa::soft::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/simple/algorithms/lsc.h b/src/ipa/simple/algorithms/lsc.h
+new file mode 100644
+index 0000000..0d8a58c
+--- /dev/null
++++ b/src/ipa/simple/algorithms/lsc.h
+@@ -0,0 +1,52 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Lens shading correction for the software ISP
++ *
++ * From nyymi609's NixOS port of the F(x)tec Pro1X (fxtec-pro1x-nixos,
++ * device/libcamera/libcamera-pro1x-ipa.patch, 9a0eabd), LGPL-2.1-or-later as
++ * stated there.
++ */
++
++#pragma once
++
++#include <array>
++#include <vector>
++
++#include <libipa/pwl.h>
++
++#include "algorithm.h"
++
++namespace libcamera {
++
++namespace ipa::soft::algorithms {
++
++class Lsc : public Algorithm
++{
++public:
++	Lsc() = default;
++	~Lsc() = default;
++
++	int init(IPAContext &context, const ValueNode &tuningData) override;
++	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
++	void prepare(IPAContext &context, const uint32_t frame,
++		     IPAFrameContext &frameContext,
++		     DebayerParams *params) override;
++
++private:
++	std::array<float, 4> sample(const ModuleCalibration::Shading &shading,
++				    double u, double v) const;
++	void fillGrid(DebayerParams *params, double strength);
++
++	Pwl luminanceStrength_;
++	double maxGain_ = 4.0;
++	bool enabled_ = false;
++	bool mapped_ = false;
++
++	/* Falloff (light relative to the brightest, R Gr Gb B) at each node */
++	std::vector<std::array<float, 4>> falloff_;
++	double strength_ = -1.0;
++};
++
++} /* namespace ipa::soft::algorithms */
++
++} /* namespace libcamera */
+diff --git a/src/ipa/simple/algorithms/meson.build b/src/ipa/simple/algorithms/meson.build
+index ec38afe..10a5487 100644
+--- a/src/ipa/simple/algorithms/meson.build
++++ b/src/ipa/simple/algorithms/meson.build
+@@ -7,5 +7,6 @@ soft_simple_ipa_algorithms = files([
+     'agc.cpp',
+     'blc.cpp',
+     'ccm.cpp',
++    'lsc.cpp',
+     'otp.cpp',
+ ])
+diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
+index 2bd45b3..b4e3765 100644
+--- a/src/libcamera/shaders/bayer_1x_packed.frag
++++ b/src/libcamera/shaders/bayer_1x_packed.frag
+@@ -72,6 +72,10 @@ uniform float gamma;
+ uniform float contrastExp;
+ uniform float vibrance;
+ 
++/* Lens shading gains (/4) over the input image, and whether to apply them */
++uniform sampler2D lsc;
++uniform float lsc_on;
++
+ float apply_contrast(float value)
+ {
+ 	// Apply simple S-curve
+@@ -240,6 +244,16 @@ void main(void)
+ 	 */
+ 	float clipping = smoothstep(0.9, 1.0, max(rgb.r, max(rgb.g, rgb.b)));
+ 
++	/*
++	 * Lens shading: the grid's nodes are at the corners of the image, the
++	 * texels' centres half a texel in.
++	 */
++	if (lsc_on > 0.5) {
++		vec2 uv = (center_pixel / max(tex_size - 1.0, vec2(1.0)) * vec2(16.0, 12.0) + 0.5) /
++			  vec2(17.0, 13.0);
++		rgb *= texture2D(lsc, uv).rgb * 4.0;
++	}
++
+ 	/* Apply AWB gains, and saturate each channel at sensor range */
+ 	rgb = clamp(rgb * awb, vec3(0.0), vec3(1.0));
+ 
+diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
+index ceefc56..feb6334 100644
+--- a/src/libcamera/software_isp/debayer_egl.cpp
++++ b/src/libcamera/software_isp/debayer_egl.cpp
+@@ -122,6 +122,8 @@ int DebayerEGL::getShaderVariableLocations(void)
+ 	gammaUniformDataIn_ = glGetUniformLocation(programId_, "gamma");
+ 	contrastExpUniformDataIn_ = glGetUniformLocation(programId_, "contrastExp");
+ 	vibranceUniformDataIn_ = glGetUniformLocation(programId_, "vibrance");
++	lscUniformTexture_ = glGetUniformLocation(programId_, "lsc");
++	lscUniformOn_ = glGetUniformLocation(programId_, "lsc_on");
+ 
+ 	textureUniformStep_ = glGetUniformLocation(programId_, "tex_step");
+ 	textureUniformSize_ = glGetUniformLocation(programId_, "tex_size");
+@@ -526,11 +528,61 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
+ 	 */
+ 	glUniform1f(contrastExpUniformDataIn_, params.contrastExp);
+ 	glUniform1f(vibranceUniformDataIn_, params.vibrance);
++
++	/* Lens shading, on texture unit 2 */
++	updateLsc(params);
++	if (lscUniformOn_ >= 0)
++		glUniform1f(lscUniformOn_, lscValid_ && params.lscEnabled ? 1.0f : 0.0f);
++	if (lscUniformTexture_ >= 0 && lscTexture_) {
++		glActiveTexture(GL_TEXTURE2);
++		glBindTexture(GL_TEXTURE_2D, lscTexture_);
++		glUniform1i(lscUniformTexture_, 2);
++	}
+ 	LOG(Debayer, Debug) << " contrastExpUniformDataIn_ " << contrastExpUniformDataIn_ << " data " << params.contrastExp;
+ 
+ 	return;
+ }
+ 
++/*
++ * The lens shading grid as a 17x13 RGBA texture (R, the mean of the greens,
++ * B), each gain / 4 in 8 bits; sampled with linear filtering, which gives
++ * the bilinear interpolation between the nodes.
++ */
++void DebayerEGL::updateLsc(const DebayerParams &params)
++{
++	constexpr unsigned int gw = DebayerParams::kLscGridWidth;
++	constexpr unsigned int gh = DebayerParams::kLscGridHeight;
++
++	if (!params.lscEnabled || (lscValid_ && params.lscGains == lscGains_))
++		return;
++
++	std::array<uint8_t, gw * gh * 4> texels;
++	for (unsigned int i = 0; i < gw * gh; i++) {
++		const auto &g = params.lscGains[i];
++		auto pack = [](unsigned int q10) {
++			return static_cast<uint8_t>(std::min(q10 * 255 / 4096, 255u));
++		};
++		texels[4 * i] = pack(g[0]);
++		texels[4 * i + 1] = pack((g[1] + g[2]) / 2);
++		texels[4 * i + 2] = pack(g[3]);
++		texels[4 * i + 3] = 255;
++	}
++
++	if (!lscTexture_)
++		glGenTextures(1, &lscTexture_);
++	glActiveTexture(GL_TEXTURE2);
++	glBindTexture(GL_TEXTURE_2D, lscTexture_);
++	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gw, gh, 0, GL_RGBA, GL_UNSIGNED_BYTE,
++		     texels.data());
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++
++	lscGains_ = params.lscGains;
++	lscValid_ = true;
++}
++
+ eGLImage *DebayerEGL::getCachedInputFrameBuffer(FrameBuffer *input, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer)
+ {
+ 	const SharedFD &fd = input->planes()[0].fd;
+@@ -718,6 +770,12 @@ void DebayerEGL::stop()
+ 
+ 	if (programId_)
+ 		glDeleteProgram(programId_);
++
++	/* The next start makes a new context: the texture goes with this one */
++	if (lscTexture_)
++		glDeleteTextures(1, &lscTexture_);
++	lscTexture_ = 0;
++	lscValid_ = false;
+ }
+ 
+ SizeRange DebayerEGL::sizes(PixelFormat inputFormat, const Size &inputSize)
+diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
+index f28665f..4a2686e 100644
+--- a/src/libcamera/software_isp/debayer_egl.h
++++ b/src/libcamera/software_isp/debayer_egl.h
+@@ -9,6 +9,7 @@
+ 
+ #pragma once
+ 
++#include <array>
+ #include <deque>
+ #include <memory>
+ #include <stdint.h>
+@@ -113,6 +114,15 @@ private:
+ 	GLint contrastExpUniformDataIn_;
+ 	GLint vibranceUniformDataIn_;
+ 
++	/* Lens shading: the grid as a small texture, linearly interpolated */
++	GLint lscUniformTexture_ = -1;
++	GLint lscUniformOn_ = -1;
++	GLuint lscTexture_ = 0;
++	bool lscValid_ = false;
++	std::array<std::array<uint16_t, 4>,
++		   DebayerParams::kLscGridWidth * DebayerParams::kLscGridHeight> lscGains_{};
++	void updateLsc(const DebayerParams &params);
++
+ 	Size nativeOutputSize_;
+ 	Rectangle window_;
+ 	std::unique_ptr<SwStatsCpu> stats_;

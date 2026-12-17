@@ -9,7 +9,9 @@
 # mode for one frame and back (moWerk's "small viewfinder, photo at full
 # resolution", jolla-camera on SailfishOS).  Tap: focus and exposure there
 # (af-windows, mapped to pixel array coordinates as moWerk's camerabin
-# patch does; spot metering).  Manual focus with a slider.  Shape and
+# patch does; spot metering).  Long press: a light metering spot there,
+# its size on a slider beside it, closed by its × or 5 s after the last
+# touch (the focus stays).  Manual focus with a slider.  Shape and
 # resolution of what is saved, for photos (16:9, 4:3, 1:1; the sensor's
 # own pixels, binned, or half) and for videos (16:9, 4:3; 1080p, 720p),
 # kept per camera and mode; the viewfinder shows the same part of the
@@ -36,7 +38,9 @@
 # balance lock (2026-11-16, need the new kernel and libcamera).  Photos from
 # the raw stream (2026-11-17): rear 12 MP tested in the app (frame 0.02 s
 # after the shutter, saved at 1.3 s), front only headless and in the dark;
-# Night and flash with it not yet run.
+# Night and flash with it not yet run.  The metering spot (2026-12-11):
+# run headless on the phone (synthetic presses, a dark scene): windows,
+# focus hold, reset and layout checked, not yet with a finger.
 
 import json
 import math
@@ -236,6 +240,17 @@ LENS_STEP = 0.1
 # every LENS_TICK_MS while the slider moves: the whole range in about 1.5 s.
 LENS_MAX_STEP = 0.25
 LENS_TICK_MS = 40
+# Light metering spot (author, 2026-12-11): a long press on the view puts a
+# circle there where the exposure is measured (only inside the circle,
+# libcamera 0046), its size set by a small slider beside it (a share of
+# the picture's short side, %), closed by its × or METER_SECONDS after the
+# last touch on it.  A press is long after
+# LONG_PRESS_MS without the finger moving more than PRESS_SLOP pixels.
+LONG_PRESS_MS = 500
+PRESS_SLOP = 24
+METER_SIZES = (5, 40)
+METER_SIZE = 15
+METER_SECONDS = 5
 
 
 def camera_standby():
@@ -280,20 +295,20 @@ VIDEOS = os.path.join(os.path.expanduser("~"), "Videos", "Camera")
 CSS = b"""
 window { background: black; }
 button { background: rgba(0,0,0,0.45); color: #ebdbb2; border: none;
-         border-radius: 18px; font-size: 15px; min-width: 0;
+         border-radius: 0; font-size: 15px; min-width: 0;
          min-height: 36px; padding: 2px 10px; box-shadow: none; }
 button.shutter { background: #ebdbb2; border-radius: 36px;
                  min-width: 72px; min-height: 72px; padding: 0; }
 button.shutter.video { background: #cc241d; }
-button.shutter.recording { background: #cc241d; border-radius: 12px; }
+button.shutter.recording { background: #cc241d; border-radius: 0; }
 button.shutter:disabled { background: #665c54; }
 button.on, button.on label { background: #d79921; color: #000000; }
 /* No theme shadow or outline on the text: black on yellow read as black
    with a white contour (author, 2026-11-20). */
 button, button label { text-shadow: none; -gtk-icon-shadow: none; outline: none; }
 label.status { color: #ebdbb2; background: rgba(0,0,0,0.45);
-               padding: 4px 10px; border-radius: 8px; font-size: 16px; }
-grid.panel { background: rgba(0,0,0,0.7); border-radius: 18px; padding: 16px; }
+               padding: 4px 10px; border-radius: 0; font-size: 16px; }
+grid.panel { background: rgba(0,0,0,0.7); border-radius: 0; padding: 16px; }
 button.mark { background: rgba(128,128,128,0.35); color: #ffffff; border-radius: 0;
               font-family: monospace; font-size: 12px; min-height: 24px;
               padding: 1px 6px; }
@@ -303,12 +318,26 @@ label.head.plain { border-bottom: 2px solid transparent; padding-bottom: 2px; }
 scrolledwindow.settings { background: rgba(0,0,0,0.55); }
 label.head { color: #ffffff; font-family: monospace; font-size: 12px;
              font-weight: bold; }
-popover.panel { background: rgba(0,0,0,0.7); border: none; }
+popover.panel { background: rgba(0,0,0,0.7); border: none; border-radius: 0; }
 grid.panel button { min-height: 44px; }
 scale { color: #ebdbb2; font-size: 15px; }
 scale slider { min-width: 28px; min-height: 28px; background: #ebdbb2;
-               border-radius: 14px; }
+               border-radius: 100%; }
 scale trough { min-width: 6px; background: rgba(235,219,178,0.4); }
+/* Square corners everywhere but the round shutter and slider handles,
+   also where the theme rounds them: troughs, the filled part of a slider,
+   scroll bars of the settings, focus rings. */
+scale trough, scale highlight, scale fill, scrollbar, scrollbar trough,
+scrollbar slider, flowboxchild { border-radius: 0; }
+* { -gtk-outline-radius: 0; }
+/* The metering spot's own slider, smaller than the others. */
+scale.meter slider { min-width: 20px; min-height: 20px; }
+scale.meter trough { min-width: 4px; }
+scale.meter highlight { background: #ebdbb2; }
+/* Its close button, easy to see and to hit: solid, larger. */
+button.mark.meterclose, button.mark.meterclose label {
+    background: #ebdbb2; color: #000000; font-size: 20px; font-weight: bold; }
+button.mark.meterclose { min-width: 40px; min-height: 40px; padding: 0; }
 """
 
 
@@ -389,17 +418,17 @@ def max_width(dev):
 
 
 def active_area(dev):
-    """The pixel array active area (x, y, w, h), or None."""
+    """The pixel array active area (x, y, w, h), or None.  Read from the
+    properties' text: PyGObject cannot convert their GstValueArray
+    (get_value raised TypeError, so this was always None and taps on the
+    rear camera were mapped onto a 3968x2976 array instead of its
+    8000x6000: windows at half the coordinates; 2026-12-11)."""
     props = dev.get_properties()
     if not props:
         return None
-    ok, value = False, None
-    try:
-        value = props.get_value("api.libcamera.PixelArrayActiveAreas")
-        ok = value is not None and len(value) >= 4
-    except TypeError:
-        ok = False
-    return tuple(int(v) for v in value[:4]) if ok else None
+    m = re.search(r"PixelArrayActiveAreas=\(int\)<\s*(\d+),\s*(\d+),"
+                  r"\s*(\d+),\s*(\d+)", props.to_string())
+    return tuple(int(v) for v in m.groups()) if m else None
 
 
 class Camera(Gtk.Application):
@@ -440,6 +469,14 @@ class Camera(Gtk.Application):
         self.portrait = True
         self.toggle = False
         self.last_photo = None
+        self.press = None               # a finger down on the view (dict)
+        self.press_timer = None         # its long press timer
+        self.meter = None               # the metering spot: x, y (picture
+                                        # fractions), side (%)
+        self.meter_size = METER_SIZE    # the last side chosen, %
+        self.meter_timer = None         # its reset METER_SECONDS later
+        self.tap_window = None          # the last tap's af-windows, or None
+        self.af_hold = None             # the lens held for a metering spot
 
     # ── the window ─────────────────────────────────────────────────────
     def claim_accelerometer(self):
@@ -569,8 +606,11 @@ class Camera(Gtk.Application):
                              Gdk.EventMask.TOUCH_MASK)
         self.view.connect("button-press-event", self.on_tap)
         self.view.connect("touch-event", self.on_touch)
+        # The release tells a tap from a long press (on_release).
+        self.view.add_events(Gdk.EventMask.BUTTON_RELEASE_MASK)
+        self.view.connect("button-release-event", self.on_release)
         self.overlay.add(self.view)
-        # Where the focus is measured (author): a square at the tap,
+        # Where the focus is measured (author): a circle at the tap,
         # yellow while scanning, green once focused, red if it failed.
         self.marker = Gtk.DrawingArea()
         self.marker.set_can_focus(False)
@@ -768,11 +808,13 @@ class Camera(Gtk.Application):
         # Diagnosis (2026-11-02): no tap reached the view; what does the
         # window itself get?
         self.win.add_events(Gdk.EventMask.BUTTON_PRESS_MASK |
+                            Gdk.EventMask.BUTTON_RELEASE_MASK |
                             Gdk.EventMask.TOUCH_MASK)
         # The window gets the taps the view does not (2026-11-02: presses
         # and touches logged on the window, none on the view, an overlay
         # layer in between); buttons take theirs before it.
         self.win.connect("button-press-event", self.on_win_press)
+        self.win.connect("button-release-event", self.on_release)
         self.win.connect("destroy", lambda *_: (self.stop(), self.led(False)))
         # The window manager's close (Super+Backspace) is a close too.
         self.win.connect("delete-event", lambda *_: (self.quit_now(), True)[1])
@@ -780,6 +822,27 @@ class Camera(Gtk.Application):
         # and opens again on return: it kept streaming hidden (2026-11-17).
         self.win.connect("notify::is-active", self.on_active)
         self.inactive_timer = None
+
+        # The metering spot's slider and ×, above everything, placed by
+        # place_meter(); the circle itself is drawn on the marker.  Not
+        # shown by wake()'s show_all.
+        self.meter_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.VERTICAL, METER_SIZES[0], METER_SIZES[1], 1)
+        self.meter_scale.set_inverted(True)         # larger at the top
+        self.meter_scale.set_draw_value(False)
+        self.meter_scale.set_size_request(-1, 140)
+        self.meter_scale.get_style_context().add_class("meter")
+        self.meter_scale.set_value(self.meter_size)
+        self.meter_scale.connect("value-changed", self.on_meter_size)
+        self.meter_scale.connect("button-press-event",
+                                 lambda *_: (self.arm_meter(), False)[1])
+        self.meter_close = self.tag("✕", lambda *_: self.reset_meter("close"))
+        self.meter_close.get_style_context().add_class("meterclose")
+        for w in (self.meter_scale, self.meter_close):
+            w.set_halign(Gtk.Align.START)
+            w.set_valign(Gtk.Align.START)
+            w.set_no_show_all(True)
+            self.overlay.add_overlay(w)
 
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1,
                              self.on_signal)
@@ -1080,6 +1143,10 @@ class Camera(Gtk.Application):
         return False
 
     def stop(self):
+        # A new start opens the camera afresh: no spot, no window, no hold.
+        self.drop_meter()
+        self.tap_window = None
+        self.af_hold = None
         if self.pipeline:
             self.pipeline.get_bus().remove_signal_watch()
             self.pipeline.set_state(Gst.State.NULL)
@@ -1121,6 +1188,11 @@ class Camera(Gtk.Application):
             self.src.set_property("af-mode", 0)
             self.src.set_property("lens-position", self.lens)
             self.lens_at = self.lens
+        elif self.af_hold is not None:
+            # A metering spot moved the measured area: the lens stays where
+            # the autofocus left it until the next tap (place_meter).
+            self.src.set_property("af-mode", 0)
+            self.src.set_property("lens-position", self.af_hold)
         else:
             self.src.set_property("af-mode", 1)
 
@@ -1175,6 +1247,8 @@ class Camera(Gtk.Application):
         if transform != getattr(self, "transform", None):
             self.transform = transform
             self.portrait = transform in ("normal", "180")
+            # The spot's place on the screen no longer shows the same part.
+            self.reset_meter("turn")
             self.orient()
         size = (rect.width, rect.height)
         if size != getattr(self, "laid_out", None):
@@ -1233,6 +1307,7 @@ class Camera(Gtk.Application):
                                          self.controls.get_allocated_height() + 24)
         for scale in (self.lens_scale, self.ev_scale):
             scale.set_size_request(-1, int(min(w, h) * 0.7))
+        self.place_meter()
         return False
 
     def marks_wanted(self):
@@ -1699,6 +1774,7 @@ class Camera(Gtk.Application):
         self.zoom = min(MAX_ZOOM, max(1.0, z))
         self.apply_zoom()
         self.show_zoom()
+        self.send_meter()
 
     def show_zoom(self):
         """The zoom on its menu's button; the preset that is on."""
@@ -1768,6 +1844,10 @@ class Camera(Gtk.Application):
             self.resize(self.view_size())
         else:
             self.apply_zoom()
+        # The picture's shape changed: the spot, the same on the screen,
+        # covers another part of the frame.
+        self.place_meter()
+        self.send_meter()
 
     def show_outputs(self):
         """4:3 and 12 MP, or 16:9 and 1080p: what will be saved."""
@@ -1801,6 +1881,7 @@ class Camera(Gtk.Application):
             self.lens = min(LENS_MAX, max(0.0, lens))
             self.lens_scale.set_value(self.lens)
         self.manual = not self.manual
+        self.af_hold = None
         self.b_focus.set_label("MF" if self.manual else "AF")
         self.lit(self.b_focus, self.manual)
         self.lens_row.set_visible(self.manual)
@@ -1839,6 +1920,22 @@ class Camera(Gtk.Application):
             self.touches.pop(seq, None)
         if t == Gdk.EventType.TOUCH_BEGIN:
             print("pinch: touch down, %d fingers" % len(self.touches), flush=True)
+        # A long press needs one finger kept still; the finger's end is a
+        # release (a tap), as for the pointer.
+        if self.press:
+            if len(self.touches) > 1:
+                self.cancel_press()
+            elif t == Gdk.EventType.TOUCH_UPDATE:
+                if self.press.get("root") is None:
+                    self.press["root"] = (x, y)
+                rx, ry = self.press["root"]
+                if math.hypot(x - rx, y - ry) > PRESS_SLOP:
+                    self.press["moved"] = True
+                    self.cancel_long()
+            elif t == Gdk.EventType.TOUCH_BEGIN and self.press.get("root") is None:
+                self.press["root"] = (x, y)
+            elif t in (Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL):
+                self.on_release()
         if len(self.touches) == 2:
             (x1, y1), (x2, y2) = self.touches.values()
             d = max(1.0, ((x1 - x2) ** 2 + (y1 - y2) ** 2) ** 0.5)
@@ -2027,10 +2124,52 @@ class Camera(Gtk.Application):
         y = (event.y - (alloc.height - dh) / 2) / dh
         if not (0 <= x <= 1 and 0 <= y <= 1):
             return False
-        # A first finger may be the start of a pinch: focus only if no
-        # second one came within 250 ms.
-        GLib.timeout_add(250, self.focus_at, event.x, event.y, x, y)
+        # The same press seen twice (as a touch and as a click).
+        if self.press and time.monotonic() - self.press["t"] < 0.1:
+            return True
+        # A tap focuses at its release; held LONG_PRESS_MS, the press puts
+        # the metering spot there instead.  A second finger (a pinch)
+        # cancels both.
+        self.cancel_press()
+        self.press = {"t": time.monotonic(), "px": event.x, "py": event.y,
+                      "x": x, "y": y, "root": None}
+        self.press_timer = GLib.timeout_add(LONG_PRESS_MS, self.on_long_press)
         return True
+
+    def cancel_long(self):
+        """The press can no longer be long (it moved): a tap at most."""
+        if self.press_timer:
+            GLib.source_remove(self.press_timer)
+            self.press_timer = None
+
+    def cancel_press(self):
+        self.cancel_long()
+        self.press = None
+
+    def on_release(self, *_):
+        """The finger up: before LONG_PRESS_MS, a tap (focus there)."""
+        press, long_pending = self.press, self.press_timer is not None
+        if not press:
+            return False
+        self.cancel_press()
+        if long_pending or press.get("moved"):
+            self.focus_at(press["px"], press["py"], press["x"], press["y"])
+        return False
+
+    def on_long_press(self):
+        self.press_timer = None
+        press = self.press
+        if not press:
+            return False
+        # Ended: the release is no tap.
+        self.press = None
+        if self.busy or self.pinch_from is not None or len(self.touches) > 1 \
+           or time.monotonic() - self.pinched < 0.4:
+            return False
+        print("meter: long press at %.2f %.2f" % (press["x"], press["y"]),
+              flush=True)
+        self.put_meter(press["x"], press["y"])
+        return False
 
     def focus_at(self, px, py, x, y):
         """Focus and expose for (x, y), a fraction of the picture, drawn at
@@ -2038,7 +2177,10 @@ class Camera(Gtk.Application):
         if self.busy or self.pinch_from is not None \
            or time.monotonic() - self.pinched < 0.4:
             return False
-        # The square first: a tap did nothing visible while the active
+        # A tap ends a metering spot: focus and exposure both go to the
+        # tap, which shares the spot's window (AfWindows).
+        self.reset_meter("tap", restore=False)
+        # The circle first: a tap did nothing visible while the active
         # area was unknown (author, 2026-11-02: no focus indicator).
         self.mark = (px, py, (1.0, 0.8, 0.0))
         self.marker.queue_draw()
@@ -2063,12 +2205,16 @@ class Camera(Gtk.Application):
         ww = 2 * half * vw * scale + (8 if self.toggle else 0)
         wh = 2 * half * vh * scale
         self.toggle = not self.toggle  # the same spot again restarts it
+        # Out of a metering spot's hold, the autofocus again.
+        if self.af_hold is not None:
+            self.af_hold = None
+            self.focus_controls()
         # A new window restarts the scan (moWerk's patch 0013), and the
         # exposure is measured there (patch 0021).
-        Gst.util_set_object_arg(
-            self.src, "af-windows",
-            "<<%d, %d, %d, %d>>" % (wx, wy, ww, wh))
+        self.tap_window = "<<%d, %d, %d, %d>>" % (wx, wy, ww, wh)
+        Gst.util_set_object_arg(self.src, "af-windows", self.tap_window)
         self.src.set_property("ae-metering-mode", 1)            # spot
+        self.meter_circle(False)
         if self.manual:
             GLib.timeout_add(800, self.clear_mark)
             return False
@@ -2100,6 +2246,204 @@ class Camera(Gtk.Application):
         self.marker.queue_draw()
         return False
 
+    # ── the metering spot ──────────────────────────────────────────────
+    # The exposure is measured in the autofocus window (libcamera patch
+    # 0021: AeMeteringMode spot, the statistics of AfWindows), so the spot
+    # moves that window.  In autofocus the lens is first held where it is
+    # (manual mode at its position, patch 0020): a new window would start
+    # a scan there.  It stays held until the next tap or AF/MF, as
+    # AfModeAuto holds a found focus anyway (patch 0015).  Focus first
+    # (a tap), then meter elsewhere (a long press).  At the reset the
+    # exposure is measured as before the spot: the last tap's window, or
+    # the whole frame.
+    def put_meter(self, x, y):
+        """The spot at (x, y), fractions of the picture."""
+        if not self.pipeline or self.busy:
+            return
+        ready = bool(self.meter and self.meter.get("ready"))
+        self.meter = {"x": x, "y": y, "size": self.meter_size, "ready": ready}
+        self.place_meter()
+        self.marker.queue_draw()
+        self.arm_meter()
+        self.meter_waits = 0
+        if self.hold_focus():
+            GLib.timeout_add(100, self.hold_focus)
+
+    def hold_focus(self):
+        """The lens held (after a scan still running, at most 2 s), then
+        the spot's window sent.  True while waiting for the scan."""
+        if not self.meter or not self.pipeline:
+            return False
+        if not self.manual and self.af_hold is None:
+            try:
+                state = int(self.src.get_property("af-state"))
+            except (TypeError, ValueError):
+                state = 0
+            if state == 1 and self.meter_waits < 20:       # scanning
+                self.meter_waits += 1
+                return True
+            try:
+                lens = float(self.src.get_property("lens-position"))
+            except (TypeError, ValueError):
+                lens = None
+            if lens is not None:
+                self.af_hold = min(LENS_MAX, max(0.0, lens))
+                self.focus_controls()
+        self.meter["ready"] = True
+        self.send_meter()
+        return False
+
+    def fit_meter(self):
+        """The spot kept inside the picture; its centre and side in the
+        overlay's pixels."""
+        m = self.meter
+        x0, y0, w, h = self.picture_rect(self.marker)
+        side = m["size"] / 100 * min(w, h)
+        hx, hy = side / 2 / max(w, 1), side / 2 / max(h, 1)
+        m["x"] = min(1 - hx, max(hx, m["x"]))
+        m["y"] = min(1 - hy, max(hy, m["y"]))
+        return x0 + m["x"] * w, y0 + m["y"] * h, side
+
+    def send_meter(self):
+        """The spot's window to libcamera, mapped as focus_at maps a tap,
+        and spot metering."""
+        m = self.meter
+        if not (m and m.get("ready") and self.pipeline) or self.busy:
+            return
+        _, _, w, h = self.picture_rect(self.marker)
+        side = m["size"] / 100 * min(w, h)
+        hx, hy = side / 2 / max(w, 1), side / 2 / max(h, 1)
+        u, v = TAP_BACK[self.method()](m["x"], m["y"])
+        if self.method() in ("clockwise", "counterclockwise"):
+            hx, hy = hy, hx
+        rw, rh = self.region()
+        vw, vh = self.size
+        u = 0.5 + (u - 0.5) * rw / self.zoom / vw
+        v = 0.5 + (v - 0.5) * rh / self.zoom / vh
+        hx, hy = hx * rw / self.zoom / vw, hy * rh / self.zoom / vh
+        ax, ay, aw, ah = self.area or (0, 0) + self.still()
+        fw = max(vw, vh * aw / ah)
+        fh = fw * ah / aw
+        scale = aw / fw
+        u0, v0 = max(0.0, u - hx), max(0.0, v - hy)
+        u1, v1 = min(1.0, u + hx), min(1.0, v + hy)
+        window = "<<%d, %d, %d, %d>>" % (
+            ax + ((fw - vw) / 2 + u0 * vw) * scale,
+            ay + ((fh - vh) / 2 + v0 * vh) * scale,
+            (u1 - u0) * vw * scale, (v1 - v0) * vh * scale)
+        Gst.util_set_object_arg(self.src, "af-windows", window)
+        self.src.set_property("ae-metering-mode", 1)            # spot
+        self.meter_circle(True)
+        print("meter: spot %.2f %.2f, side %d%%, window %s, lens held %s"
+              % (m["x"], m["y"], m["size"], window, self.af_hold), flush=True)
+        # The exposure it led to, in the log.
+        if not m.get("logging"):
+            m["logging"] = True
+            GLib.timeout_add(1500, self.log_meter)
+
+    def meter_circle(self, on):
+        """The spot measured on the circle inscribed in its window, as
+        drawn (libcamera 0046), or a tap's whole window."""
+        if self.src.find_property("draft-ae-metering-circle"):
+            self.src.set_property("draft-ae-metering-circle", on)
+
+    def log_meter(self):
+        if self.meter:
+            self.meter["logging"] = False
+            if self.pipeline:
+                self.current()
+        return False
+
+    def place_meter(self):
+        """The slider beside the spot, toward the middle of the screen, and
+        the × on its top-left corner."""
+        if not self.meter:
+            for w in (self.meter_scale, self.meter_close):
+                w.hide()
+            return
+        cx, cy, side = self.fit_meter()
+        ow = self.overlay.get_allocated_width()
+        oh = self.overlay.get_allocated_height()
+        for w in (self.meter_scale, self.meter_close):
+            w.show()                    # a hidden widget measures 0
+            # Its preferred size includes its margins: measured without.
+            w.set_margin_start(0)
+            w.set_margin_top(0)
+        sw = max(24, self.meter_scale.get_preferred_width()[1])
+        sh = max(140, self.meter_scale.get_preferred_height()[1])
+        # On the circle's right; on its left only where there is no room.
+        left = cx + side / 2 + 12
+        if left + sw > ow:
+            left = cx - side / 2 - 12 - sw
+        top = min(max(4, cy - sh / 2), oh - sh - 4)
+        self.meter_scale.set_margin_start(int(max(0, left)))
+        self.meter_scale.set_margin_top(int(max(0, top)))
+        bw = self.meter_close.get_preferred_width()[1]
+        bh = self.meter_close.get_preferred_height()[1]
+        self.meter_close.set_margin_start(
+            int(min(max(0, cx - side / 2 * math.sqrt(0.5) - bw / 2), ow - bw)))
+        self.meter_close.set_margin_top(
+            int(min(max(0, cy - side / 2 * math.sqrt(0.5) - bh / 2), oh - bh)))
+
+    def on_meter_size(self, scale):
+        if not self.meter:
+            return
+        self.meter_size = int(round(scale.get_value()))
+        if self.meter_size == self.meter["size"]:
+            return
+        self.meter["size"] = self.meter_size
+        self.place_meter()
+        self.marker.queue_draw()
+        self.send_meter()
+        self.arm_meter()
+
+    def arm_meter(self):
+        """The reset METER_SECONDS after the last touch on the spot."""
+        if self.meter_timer:
+            GLib.source_remove(self.meter_timer)
+        self.meter_timer = GLib.timeout_add(METER_SECONDS * 1000,
+                                            self.on_meter_timeout)
+
+    def on_meter_timeout(self):
+        self.meter_timer = None
+        # Not during a photo, a countdown, a bulb or a video: the exposure
+        # would jump in it.
+        if self.busy or self.countdown or self.recording or self.bulb:
+            self.meter_timer = GLib.timeout_add(1000, self.on_meter_timeout)
+            return False
+        self.reset_meter("timeout")
+        return False
+
+    def drop_meter(self):
+        """The spot gone from the screen, nothing sent."""
+        if self.meter_timer:
+            GLib.source_remove(self.meter_timer)
+            self.meter_timer = None
+        self.meter = None
+        self.place_meter()
+        self.marker.queue_draw()
+
+    def reset_meter(self, why, restore=True):
+        """The spot closed; with RESTORE, the exposure measured as before
+        it (the last tap's window, or the whole frame: an empty
+        AfWindows)."""
+        if not self.meter:
+            return
+        if restore and self.busy:
+            self.arm_meter()
+            return
+        sent = self.meter.get("ready")
+        self.drop_meter()
+        if restore and sent and self.pipeline:
+            Gst.util_set_object_arg(self.src, "af-windows",
+                                    self.tap_window or "<>")
+            self.src.set_property("ae-metering-mode",
+                                  1 if self.tap_window else 0)
+            self.meter_circle(False)
+        print("meter: closed (%s), window %s" % (
+            why, self.tap_window or "none") if restore else
+            "meter: closed (%s)" % why, flush=True)
+
     def shutter_blink(self):
         """The view dims and comes back in about 0.15 s when a photo's frame
         is kept, so the photo is seen to be taken: not black or white, which
@@ -2123,13 +2467,26 @@ class Camera(Gtk.Application):
             cr.set_source_rgba(0, 0, 0, 0.6 * (1 - self.blink / BLINK_FRAMES))
             cr.paint()
         self.draw_aids(area, cr)
+        if self.meter:
+            # The metering spot: a circle, a small cross at its centre.
+            cx, cy, side = self.fit_meter()
+            cr.set_source_rgba(0.92, 0.86, 0.70, 0.9)
+            cr.set_line_width(2)
+            cr.new_sub_path()
+            cr.arc(cx, cy, side / 2, 0, 2 * math.pi)
+            cr.move_to(cx - 6, cy)
+            cr.line_to(cx + 6, cy)
+            cr.move_to(cx, cy - 6)
+            cr.line_to(cx, cy + 6)
+            cr.stroke()
         if not self.mark:
             return False
         x, y, (r, g, b) = self.mark
         side = min(area.get_allocated_width(), area.get_allocated_height()) * 0.16
         cr.set_source_rgb(r, g, b)
         cr.set_line_width(3)
-        cr.rectangle(x - side / 2, y - side / 2, side, side)
+        cr.new_sub_path()
+        cr.arc(x, y, side / 2, 0, 2 * math.pi)
         cr.stroke()
         return False
 

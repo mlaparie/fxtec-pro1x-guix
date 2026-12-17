@@ -14,6 +14,10 @@ its upstream status: that repository's `kernel/HANDOVER.md`.  0001-0011 are
 the NixOS port's device patches (nyymi609/fxtec-pro1x-nixos) rebased by him;
 0029, 0032-0034, 0038 come from the Lenovo TB-J606L port (haltia-de).
 
+Rebased on stable v7.3.9 (2026-12-17): 0003 without its lpasscc-sm6115
+reset addresses, and 0054 without the vote handle, both in 7.3.9 already;
+0056 with the new milos line as context.
+
 Left out:
 - 0012 sfos-dt: SailfishOS-only (Fn as KEY_RIGHTALT, the slide switch
   inverted for mce), which our keyd and slider helpers do not expect; and

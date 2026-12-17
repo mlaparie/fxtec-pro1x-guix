@@ -1,0 +1,48 @@
+#!/bin/sh
+# pro1x-hint — the hints of quick actions and the tools in its window, laid
+# out the same way in every list (author, 2026-12-04, after Power use's).
+#
+#   CMD | pro1x-hint        in an fzf --preview: each sentence on its own
+#                           line, at most 44 characters (less when the pane
+#                           is narrower), split at spaces only
+#   pro1x-hint pane "TEXT"  in a focus transform: hide the pane when TEXT is
+#                           empty; else on the right in landscape, below
+#                           the list in portrait, as tall as the hint (at
+#                           most half the window)
+#
+# A list uses it as:
+#   --preview='CMD {1} | pro1x-hint' --preview-window=hidden,right,48,wrap-word,border-left
+#   --bind='focus:transform:pro1x-hint pane "$(CMD {1})"'
+# The hints themselves are one to three short lines, none where the line
+# says enough.
+#
+# State: tested in tmux at the windows' sizes (112x16 and 52x38) on the
+# phone, 2026-12-04.
+
+width() {                       # the text's width, for the pane
+    w=${FZF_PREVIEW_COLUMNS:-44}
+    [ "$w" -gt 44 ] && w=44; [ "$w" -lt 16 ] && w=16
+    echo "$w"
+}
+
+# Sentences on their own lines; a line too long split at a space (fmt -s
+# keeps short lines as they are and never cuts a word).
+layout() { sed 's/\([.!?]\)   */\1\n/g' | fmt -s -w "$1"; }
+
+case "${1:-}" in
+    pane)
+        [ -n "${2:-}" ] || { echo hide-preview; exit; }
+        c=${FZF_COLUMNS:-80} l=${FZF_LINES:-24}
+        if [ "$c" -gt $((l * 2)) ]; then
+            # 44 columns of text, a border and a space each side.
+            p=$((c * 45 / 100 + 3)); [ "$p" -gt 48 ] && p=48
+            echo "change-preview-window(right,$p,wrap-word,border-left)+show-preview"
+        else
+            w=$((c - 6)); [ "$w" -gt 44 ] && w=44
+            # As tall as the hint, at most half the window.
+            n=$(printf '%s\n' "$2" | layout "$w" | wc -l)
+            [ "$n" -gt $((l / 2)) ] && n=$((l / 2))
+            echo "change-preview-window(down,$((n + 1)),wrap-word,border-top)+show-preview"
+        fi ;;
+    *) layout "$(width)" ;;
+esac

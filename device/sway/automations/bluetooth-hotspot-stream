@@ -5,18 +5,27 @@
 # runs its hotspot and streams its screen there with wl-cast (interactive;
 # the stream settings' key, approval, networks and screen mode).  The stream stops when the
 # device leaves; the hotspot stays on until its own idle timer ends it.
-# Set device below to the name `bluetoothctl devices' shows.
+# Set device below to the device's name (as quick actions' Bluetooth list
+# shows it).  BlueZ is read by D-Bus: bluetoothctl loads every device BlueZ
+# knows first, and took 30 s with the 1600 Android's scans left (2026-12-03).
 
 device="My car"
 address=10.42.0.1               # NetworkManager's address on the hotspot
 
-mac_of() {
-    timeout 5 bluetoothctl devices | while read -r _ mac name; do
-        [ "$name" = "$device" ] && echo "$mac"
-    done
+# The device's D-Bus path, from its name.
+path_of() {
+    dbus-send --system --print-reply --dest=org.bluez / \
+        org.freedesktop.DBus.ObjectManager.GetManagedObjects 2>/dev/null |
+        awk -v name="$device" '
+            /object path "\/org\/bluez\/hci[0-9]+\/dev_[0-9A-F_]+"$/ { d = $3; gsub(/"/, "", d) }
+            /string "Name"$/ { getline; sub(/^[^"]*"/, ""); sub(/"[^"]*$/, "")
+                               if ($0 == name) { print d; exit } }'
 }
-# bluetoothctl can hang (once for 30 min, 2026-11-23): never more than 5 s.
-connected() { timeout 5 bluetoothctl info "$1" 2>/dev/null | grep -q 'Connected: yes'; }
+connected() {
+    dbus-send --system --print-reply=literal --dest=org.bluez "$1" \
+        org.freedesktop.DBus.Properties.Get string:org.bluez.Device1 string:Connected 2>/dev/null |
+        grep -q true
+}
 hotspot_on() { [ "$(nmcli -g GENERAL.STATE connection show pro1x-hotspot 2>/dev/null)" = activated ]; }
 
 start() {
@@ -37,9 +46,9 @@ stop() {
 trap '[ -n "$on" ] && stop; exit' TERM
 on=
 while sleep 5; do
-    mac=${mac:-$(mac_of)}
-    [ -n "$mac" ] || continue
-    if connected "$mac"; then
+    path=${path:-$(path_of)}
+    [ -n "$path" ] || continue
+    if connected "$path"; then
         [ -n "$on" ] || { start; on=1; }
     elif [ -n "$on" ]; then
         stop

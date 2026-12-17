@@ -49,14 +49,15 @@ The starting `config.scm` lists these, commented with their defaults.
 | field | default | |
 |---|---|---|
 | keyboard `backlight-timeout` | `60` | seconds without a key before the keyboard light goes off; `#f` never |
-| keyboard `xkb-layout`, `xkb-variant` | `"us"`, `"intl"` | session keyboard layout |
+| keyboard `xkb-layout`, `xkb-variant`, `xkb-options` | `"us"`, `"intl"`, `"compose:caps"` | the hardware keyboard's XKB layout, in Sway (`/etc/sway/config.d/pro1x-keyboard.conf`) and Phosh (the default of `org.gnome.desktop.input-sources`); quick actions' Keymap names it, and its figure is drawn for `us` and `us intl`.  Takes effect at the next login.  Quick actions' "On-screen keyboard layout" changes only the on-screen keyboard in Sway; in Phosh, phoc reads the same setting, so it changes the hardware keyboard too, until changed back |
+| keyboard `cedilla?` | `#f` | `'` then `c` types `ç` instead of `ć` (the dead `'` of `us intl` and similar layouts, and Compose `'` `c`); Compose `´` `c` still gives `ć`.  The session links `~/.XCompose` to `/etc/pro1x/XCompose` at login, unless you have your own `~/.XCompose` or `~/.config/XCompose` (it can `include "/etc/pro1x/XCompose"`); GTK, Qt, foot and other apps follow at the next login |
 | hardware `dim-after` | `150` | idle seconds before the panel dims; `#f` never |
 | hardware `dim-level` | `20` | dim level, % of maximum |
 | hardware `blank-after` | `180` | idle seconds before the panel turns off |
 | hardware `lock-after` | `120` | seconds after blanking before locking; `#f` never |
 | hardware `double-tap-wake?` | `#t` | double tap on the touchscreen wakes the panel |
 | hardware `keyboard-haptics?` | `#t` | a short vibration per on-screen key |
-| hardware `vibration-level` | `80` | the vibration motor's strength, 1-127 (stock 59); every vibration, the motor warms more when higher |
+| hardware `vibration-level` | `105` | the vibration motor's strength, 1-127 (stock 59); every vibration, the motor warms more when higher |
 | hardware `keyboard-languages` | `'()` | word completion dictionaries besides English: `'("fr")`, any of `"fr"` `"de"` `"it"`; quick actions chooses which to combine, or off |
 | hardware `keyboard-layouts` | `'("us")` | on-screen keyboard layouts, independent of the dictionaries; chosen in quick actions or with the keyboard's layout key |
 | hardware `browser-fit?` | `#t` | at each Sway login, fit Firefox-family browsers to portrait, with a mobile user agent there (see below) |
@@ -68,7 +69,7 @@ The starting `config.scm` lists these, commented with their defaults.
 | hardware `charging-awake?` | `#t` | stay awake while charging, so the limit is seen in time (Linux 7.3); `#f` lets it sleep |
 | hardware `auto-sleep` | `#f` | minutes locked before suspending (Sway); `#f` never.  Quick actions (Auto-sleep line) override it until the next reboot |
 | hardware `swap-size` | `"8G"` | a swap file of this size, `/swap/swapfile` (a btrfs subvolume of its own, outside the home snapshots), made at the next boot: room for idle memory; `#f` none (a file already made stays until removed by hand) |
-| hardware `sleep-led` | `'("#00FFFF" 6)` | the LED while suspended, steady: `(COLOUR LEVEL)`, level 0-255; `#f` none |
+| hardware `sleep-led` | `'("#00FFFF" 1)` | the LED while suspended, steady: `(COLOUR LEVEL)`, level 0-255; `#f` none |
 | hardware `torch-timeout` | `60` | seconds before a torch left on is switched off; `#f` never |
 | hardware `wake-on` | `'(calls sms)` | what may wake the phone from suspend besides its keys and alarms: `'calls`, `'sms` (Chatty's text messages); internet chats cannot (the network is not a wake source) |
 | hardware `usb-runtime-pm?` | `#t` | let the USB controller runtime-suspend when unplugged, so its supplies switch off in suspend (moWerk: 29-32 mA instead of 40-42); `#f` keeps it on |
@@ -118,6 +119,23 @@ Waydroid: `waydroid-configuration` in `(fxtec-pro1x services waydroid)`.
 a downloaded Android image stays in `/var/lib/waydroid` until removed by
 hand.  Its settings (one window per app, sleep when unused) are Android's,
 in the Waydroid menu of quick actions.
+
+Android profiles (the Waydroid menu's "Android profiles"): once the first
+profile is made, `/var/lib/waydroid` and the user's
+`~/.local/share/waydroid/data` are symlinks to the active profile's
+directories, `/var/lib/waydroid-profiles/ID/work` and
+`~/.local/share/waydroid/profiles/ID/data`.  Deleting a profile from the
+menu removes both.  A profile keeps its image's identity; one given
+another (`pro1x-waydroid-admin profile add lineage-18.1-gapps
+redfin11`) has it in its `work/overlay/system/build.prop`, `work/overlay/vendor/build.prop` and
+the `[properties]` of its `work/waydroid.cfg` (`pro1x-waydroid-admin`
+documents it).
+
+Wi-Fi positioning: `pro1x-geoclue-configuration` in `(fxtec-pro1x services geoclue)`.
+
+| field | default | |
+|---|---|---|
+| `url` | `"https://api.beacondb.net/v1/geolocate"` | where GeoClue sends the Wi-Fi networks seen for a position, only while quick actions' "Wi-Fi positioning" is on (off by default) and Android has no GPS fix.  GeoClue's other sources (modem GPS, cell towers) are off |
 
 Camera: `pro1x-camera-configuration` in `(fxtec-pro1x services camera)`.
 

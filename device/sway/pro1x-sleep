@@ -119,7 +119,7 @@ counts() {
 woke_by() { diff "$1" "$2" | sed -n 's/^> \([^ ]*\) .*/\1/p'; }
 
 WAKE_ON='calls sms'
-SLEEP_LED='0 255 255' SLEEP_LEVEL=6
+SLEEP_LED='0 255 255' SLEEP_LEVEL=1
 [ -r /etc/pro1x/sleep.conf ] && . /etc/pro1x/sleep.conf
 allowed() { case " $WAKE_ON " in *" $1 "*) return 0 ;; esac; return 1; }
 
@@ -193,6 +193,12 @@ suspend_loop() {
         [ -n "$ports" ] && echo "$ports" > "$p"
         logger -t pro1x-sleep "modem wake ports: ${ports:-any}"
     fi
+    # Kernel messages up to info on the consoles while it sleeps and
+    # wakes, so that the pstore console keeps a resume failure (the UFS
+    # crashes of 2026-12-05 and 12-07); back to none once awake, as
+    # tuigreet is a text console.
+    dmesg -n 7 2>/dev/null
+    trap 'dmesg -n 1 2>/dev/null' EXIT
     before=$(mktemp) after=$(mktemp)
     sms=$(sms_count)
     tries=0 woke=
@@ -235,8 +241,21 @@ suspend_loop() {
     rm -f "$before" "$after"
 }
 
+# The modem's GPS off while asleep: it kept the modem from ever powering
+# down (no vmin, 2026-12-14).  pro1x-waydroid-bt's watch leaves it off while
+# this file exists and turns it on again once it is gone.
+asleep=/run/pro1x-sleep.asleep
+gps_off() {
+    : > "$asleep"
+    mmcli -m any --location-status 2>/dev/null | grep -q 'enabled:.*gps-raw' &&
+        timeout 20 mmcli -m any --location-disable-gps-raw --location-disable-gps-nmea >/dev/null 2>&1 &&
+        logger -t pro1x-sleep "modem GPS off while asleep"
+}
+
 case "${1:-}" in
     suspend)
+        trap 'rm -f "$asleep"' EXIT
+        gps_off
         while :; do
             herd stop pro1x-shake-torch >/dev/null 2>&1
             panel off
@@ -266,6 +285,7 @@ case "${1:-}" in
                     logger -t pro1x-sleep "$woke, nothing touched: sleeping again" ;;
                 *) break ;;
             esac
-        done ;;
+        done
+        rm -f "$asleep" ;;
     *) echo "usage: pro1x-sleep suspend" >&2; exit 1 ;;
 esac

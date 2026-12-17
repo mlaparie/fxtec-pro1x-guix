@@ -22,6 +22,11 @@ case "${FZF_DEFAULT_OPTS:-}" in
     *--with-shell=*) ;;
     *) export FZF_DEFAULT_OPTS="${FZF_DEFAULT_OPTS:+$FZF_DEFAULT_OPTS }--with-shell='sh -c'" ;;
 esac
+# One list to the next without a blank frame between them (fzf/sync-screens,
+# see sway-quick-actions), each drawn once its lines are all read (--sync);
+# text printed outside fzf ends the update first.
+export FZF_SYNC_SCREENS=1
+case " $FZF_DEFAULT_OPTS " in *" --sync "*) ;; *) FZF_DEFAULT_OPTS="$FZF_DEFAULT_OPTS --sync" ;; esac
 
 # Run from SSH, without the session's environment: the phone's own Sway
 # session's, so that the portal, D-Bus and Sway are reached (a stream
@@ -225,6 +230,24 @@ info() {                        # info WHAT KEY
             if s=$(sudo -n /run/current-system/profile/bin/pro1x-bt-log status 2>/dev/null) && [ -n "$s" ]; then
                 echo "Logging now: $s"
             fi ;;
+        test:5)
+            echo "Suspends and wakes the phone 20 times, by its alarm clock, from 30 s to 10 min asleep: about an hour.  It stops by itself at the first storage error on waking, the crash this test looks for.  Best unplugged."
+            echo
+            echo "To stop it early: press the power key (it ends at that wake), or choose Test 5 again."
+            echo
+            echo "If it crashes, the phone reboots by itself into the passphrase prompt; the log is /var/log/pro1x-suspend-stress.log."
+            if s=$(sudo -n /run/current-system/profile/bin/pro1x-suspend-stress -q 2>/dev/null) && [ -n "$s" ]; then
+                echo
+                echo "Running now: $s"
+            fi ;;
+        test:6)
+            echo "As test 5 with long sleeps, for the night: 8 sleeps of 30 min to 2 h, about 9 hours.  The crashes so far came after long sleeps.  Plugged in or not, as at night.  Calls and texts do not wake the phone meanwhile: they show at its next wake."
+            echo
+            echo "To stop it: press the power key (it ends at that wake), or choose Test 5 or 6 again."
+            if s=$(sudo -n /run/current-system/profile/bin/pro1x-suspend-stress -q 2>/dev/null) && [ -n "$s" ]; then
+                echo
+                echo "Running now: $s"
+            fi ;;
         approve:off) echo "The access key alone lets a viewer in." ;;
         approve:tap) echo "A notification on the phone: a tap lets the viewer in." ;;
         approve:fingerprint)
@@ -321,8 +344,10 @@ run_hook() { [ -x "$hook" ] && setsid "$hook" "$@" >/dev/null 2>&1 </dev/null & 
 
 trap 'rm -f "$rt/pro1x-tool.done"' EXIT
 
-clear_screen() { printf '\033[H\033[2J\033[3J'; }
-pause() { printf '\nPress any key to go back.\n'; read -rsn1; }
+clear_screen() {                # the clear and the text after it, shown together
+    printf '\033[?2026h\033[H\033[2J\033[3J'; (sleep 0.05; printf '\033[?2026l') &
+}
+pause() { printf '\033[?2026l\nPress any key to go back.\n'; read -rsn1; }
 # A message in fzf over a back line: nothing printed outside fzf (author).
 notice() {                      # notice TEXT
     printf 'back\t← back\n' |
@@ -502,10 +527,11 @@ pick() {                        # pick PROMPT [FZF-OPTION...]
             --color=16,gutter:-1 --bind='load:pos(2)' --bind='left:abort' --bind='right:accept' "$@" |
         cut -f1 | sed '/^back$/d'
 }
-# A list whose preview explains the highlighted line (info WHAT KEY).
+# A list whose hint explains the highlighted line where it needs one (info
+# WHAT KEY; pro1x-hint lays it out).
 pick_info() {                   # pick_info PROMPT WHAT
-    pick "$1" --preview="$0 --info $2 {1}" --preview-window=right,50%,wrap,border-left \
-         --bind='start,resize:transform:echo "change-preview-window(right,$((FZF_COLUMNS / 2 + 3)),wrap,border-left)"'
+    pick "$1" --preview="$0 --info $2 {1} | pro1x-hint" --preview-window=hidden,right,48,wrap-word,border-left \
+         --bind="focus:bg-cancel+bg-transform:pro1x-hint pane \"\$($0 --info $2 {1})\""
 }
 
 # What can be sent: every window, with its Sway id and the area it covers.
@@ -820,9 +846,26 @@ bt_log_test() {
     fi
 }
 
+# Test 5: the suspend stress test (pro1x-suspend-stress, as root through
+# sudo): the same entry starts and stops it.
+stress_test() {                 # stress_test ARGS
+    stress="sudo -n /run/current-system/profile/bin/pro1x-suspend-stress"
+    if [ -n "$($stress -q 2>/dev/null)" ]; then
+        $stress -s
+        notice "Test $n: stopped.  The log is /var/log/pro1x-suspend-stress.log."
+    else
+        setsid $stress "$@" >/dev/null 2>&1 </dev/null &
+        echo "$(date '+%F %T') test $n: suspend stress test started" >> "$tests_log"
+        notice "Test $n: the screen goes off in a few seconds and the phone sleeps and wakes by itself.  The power key stops it."
+        leave_menu
+    fi
+}
+
 run_test() {                    # run_test N
     n=$1
     [ "$n" = 4 ] && { bt_log_test; return; }
+    [ "$n" = 5 ] && { stress_test -n 20; return; }
+    [ "$n" = 6 ] && { stress_test -n 8 -d "1800 3600 7200 3600 1800 7200 3600 5400"; return; }
     case "$n" in
         1) missing=$(funnel_missing)
            [ -z "$missing" ] || { notice "Test 1 needs Tailscale Funnel: $missing"; return; } ;;
@@ -863,7 +906,9 @@ tests_menu() {
         1 "Test 1  Funnel, VIDEO: page by Tailscale, video and touch by WebRTC" \
         2 "Test 2  Another hotspot, the phone's IPv6 address (own certificate)" \
         3 "Test 3  Another hotspot, IPv6 by the HTTPS name (trusted certificate)" \
-        4 "Test 4  Tesla phone key, Waydroid's Bluetooth: logs (start/stop)" |
+        4 "Test 4  Tesla phone key, Waydroid's Bluetooth: logs (start/stop)" \
+        5 "Test 5  Suspend and wake 20 times, about an hour (start/stop)" \
+        6 "Test 6  Suspend and wake 8 times, long sleeps, overnight (start/stop)" |
         pick_info "tests" test)
     [ -n "$choice" ] && run_test "$choice"
 }
@@ -1202,14 +1247,7 @@ network_displays() {
 }
 
 [ "${1:-}" = --qr ] && { qr_preview "${2:-}"; exit; }
-# Fixed help in a preview, reflowed narrower than the pane, so that it
-# reads as a column rather than wrapped at its edge (author, 2026-11-25).
-narrow() {
-    w=$(( ${FZF_PREVIEW_COLUMNS:-64} - 4 ))
-    [ "$w" -gt 60 ] && w=60; [ "$w" -lt 20 ] && w=20
-    fmt -w "$w"
-}
-[ "${1:-}" = --info ] && { info "${2:-}" "${3:-}" | narrow; exit; }
+[ "${1:-}" = --info ] && { info "${2:-}" "${3:-}"; exit; }
 # For scripts: start the interactive stream on ADDRESS without the menu, or stop.
 [ "${1:-}" = --interactive ] && { addr=${2:-} quiet=1 send_interactive; exit; }
 # The same with wl-cast, interactive, on the stream settings' networks.

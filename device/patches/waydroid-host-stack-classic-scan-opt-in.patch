@@ -1,0 +1,266 @@
+waydroid-host-stack: the guest's scans LE only, classic discovery on demand.
+
+A guest scan ran BlueZ's dual discovery (BR/EDR Inquiry and LE), which on
+a radio shared with Wi-Fi took most of its 2.4 GHz time: phone to PC,
+37.6 Mbit/s with Bluetooth idle, about 31 with an LE scan, about 14 with
+dual discovery (Pro1x, WCN3990, 3 runs each, 2026-12-02); a lower LE scan
+duty changed nothing.  Android needs classic discovery only now and then
+(pairing a classic headset from an app); its BLE apps (a car's phone key)
+need LE only.  So the guest's scans are LE only unless a file
+(--classic-scan-file, by default /run/waydroid-bt/classic-scan) holds a
+Unix time still in the future: until then they are dual, except while an
+LE connect or link is busy, as before.  The file is read every 2 s and a
+change restarts discovery.  A missing or unreadable file means LE only.
+
+---
+ host/src/bluez/mod.rs    | 10 ++++++-
+ host/src/classic_scan.rs | 63 ++++++++++++++++++++++++++++++++++++++++
+ host/src/discovery.rs    | 37 ++++++++++++++---------
+ host/src/main.rs         | 11 +++++++
+ host/src/policy/mod.rs   | 16 ++++++++++
+ 5 files changed, 123 insertions(+), 14 deletions(-)
+ create mode 100644 host/src/classic_scan.rs
+
+diff --git a/host/src/bluez/mod.rs b/host/src/bluez/mod.rs
+index c1c8abc..5fe8b07 100644
+--- a/host/src/bluez/mod.rs
++++ b/host/src/bluez/mod.rs
+@@ -1040,7 +1040,9 @@ pub async fn discovery_loop(
+ 
+         let mut le_busy = scan_policy.subscribe_le_busy();
+         let busy = *le_busy.borrow_and_update();
+-        let transport_name = guest_pair_discovery_transport(busy);
++        let mut classic = scan_policy.subscribe_classic_allowed();
++        let classic_allowed = *classic.borrow_and_update();
++        let transport_name = guest_pair_discovery_transport(busy, classic_allowed);
+         let stream = match bluez.open_discovery_stream(transport_name).await {
+             Ok(s) => s,
+             Err(e) => {
+@@ -1097,6 +1099,12 @@ pub async fn discovery_loop(
+                         break;
+                     }
+                 }
++                Ok(()) = classic.changed() => {
++                    if *classic.borrow_and_update() != classic_allowed {
++                        info!(classic_allowed = !classic_allowed, "classic discovery allowed changed: discovery restarts");
++                        break;
++                    }
++                }
+                 Ok(()) = le_busy.changed() => {
+                     if *le_busy.borrow_and_update() != busy {
+                         info!(le_busy = !busy, "LE use changed: discovery restarts");
+diff --git a/host/src/classic_scan.rs b/host/src/classic_scan.rs
+new file mode 100644
+index 0000000..7c3ab6a
+--- /dev/null
++++ b/host/src/classic_scan.rs
+@@ -0,0 +1,63 @@
++//! Whether the user allows classic (BR/EDR) discovery for the guest's scans:
++//! a file holding an expiry time in Unix seconds, written by the host's
++//! settings (e.g. pro1x-waydroid-admin classic-scan on).  Allowed until then;
++//! a missing or unreadable file means LE only.
++
++use std::path::PathBuf;
++use std::sync::Arc;
++use std::time::{Duration, SystemTime, UNIX_EPOCH};
++
++use tracing::info;
++
++use crate::policy::ScanPolicy;
++
++/// Whether CONTENT (the file's) allows classic discovery at NOW (Unix s).
++fn allowed(content: &str, now: u64) -> bool {
++    content
++        .trim()
++        .parse::<u64>()
++        .map(|expiry| now < expiry)
++        .unwrap_or(false)
++}
++
++fn now() -> u64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map(|d| d.as_secs())
++        .unwrap_or(0)
++}
++
++/// Report the file's verdict to the scan policy, checked every 2 s.
++pub async fn watch(file: PathBuf, scan: Arc<ScanPolicy>) {
++    let mut last = false;
++    loop {
++        let now_allowed = std::fs::read_to_string(&file)
++            .map(|c| allowed(&c, now()))
++            .unwrap_or(false);
++        if now_allowed != last {
++            info!(allowed = now_allowed, "classic discovery for the guest changed");
++            last = now_allowed;
++        }
++        scan.set_classic_allowed(now_allowed);
++        tokio::time::sleep(Duration::from_secs(2)).await;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn expiry_in_the_future_allows() {
++        assert!(allowed("1000\n", 999));
++        assert!(!allowed("1000", 1000));
++        assert!(!allowed("1000", 2000));
++    }
++
++    #[test]
++    fn garbage_does_not_allow() {
++        assert!(!allowed("", 0));
++        assert!(!allowed("on", 0));
++        assert!(!allowed("-5", 0));
++    }
++}
+diff --git a/host/src/discovery.rs b/host/src/discovery.rs
+index 2bb28dc..7245829 100644
+--- a/host/src/discovery.rs
++++ b/host/src/discovery.rs
+@@ -1,10 +1,13 @@
+ //! Pure helpers for host discovery transport selection.
+ //!
+ //! Guest Settings "Pair new device" issues classic HCI Inquiry as well as LE
+-//! scan. Host BlueZ must therefore use dual (auto) transport — not LE-only —
+-//! so BR/EDR devices (Xbox controllers, classic headsets, etc.) can appear;
+-//! except while the guest connects to or uses an LE device, when Inquiry
+-//! would starve its connection (see `ScanPolicy::le_busy`).
++//! scan, but dual (auto) discovery costs the host's Wi-Fi most of its 2.4 GHz
++//! time on a shared radio: phone to PC, 37.6 Mbit/s idle, about 31 with an LE
++//! scan, about 14 with dual discovery (Pro1x, WCN3990, 2026-12-02).  So the
++//! guest's scans are LE only, unless the user allows classic discovery for a
++//! while (`ScanPolicy::classic_allowed`), e.g. to pair a classic headset from
++//! Android; never while the guest connects to or uses an LE device, when
++//! Inquiry would starve its connection (see `ScanPolicy::le_busy`).
+ 
+ /// BlueZ `org.bluez.Adapter1.SetDiscoveryFilter` Transport values we support.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -42,13 +45,14 @@ impl DiscoveryTransportName {
+ 
+ /// Transport used when the guest starts discovery (StartLeScan / Inquiry bridge).
+ ///
+-/// Dual so Soft HCI Inquiry+EIR and LE Adv reports both get RF traffic; LE
+-/// only while an LE connect is in progress or an LE link is up.
+-pub fn guest_pair_discovery_transport(le_busy: bool) -> DiscoveryTransportName {
+-    if le_busy {
+-        DiscoveryTransportName::Le
+-    } else {
++/// LE only, unless classic discovery is allowed: then dual, so Soft HCI
++/// Inquiry+EIR and LE Adv reports both get RF traffic, except while an LE
++/// connect is in progress or an LE link is up.
++pub fn guest_pair_discovery_transport(le_busy: bool, classic_allowed: bool) -> DiscoveryTransportName {
++    if classic_allowed && !le_busy {
+         DiscoveryTransportName::Auto
++    } else {
++        DiscoveryTransportName::Le
+     }
+ }
+ 
+@@ -239,8 +243,15 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn guest_pair_uses_dual_not_le_only() {
+-        let t = guest_pair_discovery_transport(false);
++    fn guest_pair_is_le_only_by_default() {
++        let t = guest_pair_discovery_transport(false, false);
++        assert_eq!(t, DiscoveryTransportName::Le);
++        assert!(!t.includes_classic());
++    }
++
++    #[test]
++    fn guest_pair_uses_dual_when_classic_is_allowed() {
++        let t = guest_pair_discovery_transport(false, true);
+         assert_eq!(t, DiscoveryTransportName::Auto);
+         assert_eq!(t.as_bluez_str(), "auto");
+         assert!(t.includes_classic(), "classic path must not be LE-only");
+@@ -249,7 +260,7 @@ mod tests {
+ 
+     #[test]
+     fn le_only_while_an_le_link_is_busy() {
+-        let t = guest_pair_discovery_transport(true);
++        let t = guest_pair_discovery_transport(true, true);
+         assert_eq!(t, DiscoveryTransportName::Le);
+         assert!(!t.includes_classic());
+     }
+diff --git a/host/src/main.rs b/host/src/main.rs
+index 78fc671..af5e6d3 100644
+--- a/host/src/main.rs
++++ b/host/src/main.rs
+@@ -1,6 +1,7 @@
+ //! waydroid-bt-host — BlueZ-backed bridge for Waydroid Bluetooth (LE-first).
+ 
+ mod bluez;
++mod classic_scan;
+ mod discovery;
+ mod guest_freeze;
+ mod ipc;
+@@ -50,6 +51,15 @@ struct Args {
+         default_value = "/sys/fs/cgroup/lxc.payload.waydroid"
+     )]
+     guest_cgroup: PathBuf,
++
++    /// A file holding a Unix time: until then the guest's scans may include
++    /// classic (BR/EDR) discovery; LE only otherwise, or without the file.
++    #[arg(
++        long,
++        env = "WAYDROID_BT_CLASSIC_SCAN_FILE",
++        default_value = "/run/waydroid-bt/classic-scan"
++    )]
++    classic_scan_file: PathBuf,
+ }
+ 
+ #[tokio::main]
+@@ -91,6 +101,7 @@ async fn main() -> Result<()> {
+     ));
+ 
+     tokio::spawn(guest_freeze::watch(args.guest_cgroup.clone(), Arc::clone(&scan)));
++    tokio::spawn(classic_scan::watch(args.classic_scan_file.clone(), Arc::clone(&scan)));
+ 
+     // Discovery worker
+     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+diff --git a/host/src/policy/mod.rs b/host/src/policy/mod.rs
+index e3d1562..2d394ac 100644
+--- a/host/src/policy/mod.rs
++++ b/host/src/policy/mod.rs
+@@ -70,6 +70,9 @@ pub struct ScanPolicy {
+     /// radio from Wi-Fi (router ping 420 ms, downloads at 280 KiB/s; 70 ms
+     /// and 3.1 MB/s with discovery stopped; Pro1x, 2026-12-01).
+     guest_frozen: tokio::sync::watch::Sender<bool>,
++    /// The user allows classic (BR/EDR) discovery for the guest's scans, for
++    /// a while (classic_scan.rs); LE only otherwise.
++    classic_allowed: tokio::sync::watch::Sender<bool>,
+ }
+ 
+ impl Default for ScanPolicy {
+@@ -105,9 +108,22 @@ impl ScanPolicy {
+             le_links: AtomicU32::new(0),
+             le_busy: tokio::sync::watch::channel(false).0,
+             guest_frozen: tokio::sync::watch::channel(false).0,
++            classic_allowed: tokio::sync::watch::channel(false).0,
+         }
+     }
+ 
++    pub fn set_classic_allowed(&self, allowed: bool) {
++        self.classic_allowed.send_if_modified(|a| {
++            let changed = *a != allowed;
++            *a = allowed;
++            changed
++        });
++    }
++
++    pub fn subscribe_classic_allowed(&self) -> tokio::sync::watch::Receiver<bool> {
++        self.classic_allowed.subscribe()
++    }
++
+     pub fn set_guest_frozen(&self, frozen: bool) {
+         self.guest_frozen.send_if_modified(|f| {
+             let changed = *f != frozen;
+-- 
+2.54.0
+

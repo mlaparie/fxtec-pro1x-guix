@@ -47,6 +47,7 @@
              (gnu packages telephony)      ; libcallaudio (callaudiod)
              (gnu packages version-control)
              (gnu packages vim)
+             (gnu packages rsync)
              (gnu packages messaging)
              (gnu packages gnuzilla)
              (gnu packages terminals)
@@ -87,6 +88,7 @@
              (fxtec-pro1x services modem)
              (fxtec-pro1x services sensors)
              (fxtec-pro1x services fingerprint)
+             (fxtec-pro1x services geoclue)
              (fxtec-pro1x services waydroid)
              ;; Add (fxtec-pro1x services usb-video), (fxtec-pro1x services
              ;; fex) or (fxtec-pro1x services hangover) with its service
@@ -242,6 +244,8 @@
   (program-file "start-phosh-pro1x"
     #~(begin
         (setenv "WLR_BACKENDS" "drm,libinput")
+        ;; ~/.XCompose for cedilla? (pro1x-keyboard-configuration).
+        #$%pro1x-xcompose-link
         (setenv "MOZ_ENABLE_WAYLAND" "1")
         ;; Upstream's session file has DesktopNames=Phosh;GNOME; which
         ;; greetd does not turn into XDG_CURRENT_DESKTOP.  Without it GNOME
@@ -300,6 +304,8 @@
   (program-file "start-sxmo"
     #~(begin
         (setenv "WLR_BACKENDS" "drm,libinput")
+        ;; ~/.XCompose for cedilla? (pro1x-keyboard-configuration).
+        #$%pro1x-xcompose-link
         (let ((d (getenv "XDG_DATA_DIRS")))
           (setenv "XDG_DATA_DIRS"
                   (string-append "/run/current-system/profile/share"
@@ -490,6 +496,8 @@ screen-keyboard-enabled=true
     #~(begin
         (setenv "PRO1X_SWAY" #$flavour)
         (setenv "WLR_BACKENDS" "drm,libinput")
+        ;; ~/.XCompose for cedilla? (pro1x-keyboard-configuration).
+        #$%pro1x-xcompose-link
         (setenv "MOZ_ENABLE_WAYLAND" "1")
         ;; XWayland sets DISPLAY.  These toolkits could then pick X11, so
         ;; they try Wayland first and keep X11 for apps without it.
@@ -518,11 +526,15 @@ screen-keyboard-enabled=true
         ;; missing: Snapshot could not save ("Could not find
         ;; XDG_PICTURES_DIR").  Desktop sessions run this at login.
         (system* #$(file-append xdg-user-dirs "/bin/xdg-user-dirs-update"))
-        ;; Keep the session's output (greetd discards it): /tmp/sway-UID.log.
-        (let ((log (open-file (string-append "/tmp/sway-"
-                                             (number->string (getuid))
-                                             ".log")
-                              "w")))
+        ;; Keep the session's output (greetd discards it): /tmp/sway-UID.log,
+        ;; the previous session's in sway-UID.log.old (a session that died
+        ;; was lost at the next login, 2026-12-15).
+        (let* ((name (string-append "/tmp/sway-" (number->string (getuid))
+                                    ".log"))
+               (log (begin
+                      (false-if-exception
+                       (rename-file name (string-append name ".old")))
+                      (open-file name "w"))))
           (dup2 (fileno log) 1)
           (dup2 (fileno log) 2))
         ;; A session bus for mako and other clients, as for Phosh.  The
@@ -539,9 +551,9 @@ screen-keyboard-enabled=true
 
 (define* (pro1x-mobile-operating-system #:key (root-ssh-keys '()))
   "Return the Pro¹x mobile operating system; ROOT-SSH-KEYS are public key
-files root may log in with.  It boots on both layouts
-of scripts/flash.sh, plain or encrypted: it finds out which from the disk
-(services/fde.scm)."
+files root may log in with.  It boots the encrypted layout of
+scripts/flash.sh, and a plain one flashed before: it finds out which from
+the disk (services/fde.scm)."
 (operating-system
   (host-name "pro1x")
   (timezone "UTC")
@@ -549,26 +561,11 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
 
   ;; ── Kernel ────────────────────────────────────────────────────────────────
   (kernel linux-pro1x)
+  ;; Shared with the recovery system (system common).
   (kernel-arguments
-   (append
-    (list
-     ;; No console=ttyMSM0: this phone has no UART device (/dev/ttyMSM0 is
-     ;; absent), and Guix's serial getty (term-console) on that console
-     ;; failed and was respawned every 10 s (2026-10-30).
-     "console=tty1"
-     ;; Text console (tuigreet) in landscape, like sway (keyboard out).
-     "fbcon=rotate:1"
-     ;; 16x32 console font from the start (kernel CONFIG_FONT_TER16x32);
-     ;; before, early boot used 8x16 until setfont ran.
-     "fbcon=font:TER16x32"
-     "loglevel=4"
-     "g_cdc.host_addr=02:50:31:e8:00:01"
-     "g_cdc.dev_addr=02:50:31:e8:00:02")
-    %default-kernel-arguments))
-
-  (initrd-modules
-   '("goodix_ts" "hid-multitouch"))
-  (initrd (pro1x-fde-initrd %pro1x-fde-mapped-devices))
+   (append %pro1x-kernel-arguments %default-kernel-arguments))
+  (initrd-modules %pro1x-initrd-modules)
+  (initrd %pro1x-initrd)
 
   ;; ── Firmware ──────────────────────────────────────────────────────────────
   ;; firmware-fxtec-qx1050-mafp: the fingerprint trusted app (proprietary).
@@ -647,6 +644,8 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
                               "/run/current-system/profile/sbin/halt, "
                               "/run/current-system/profile/sbin/reboot, "
                               "/run/current-system/profile/bin/pro1x-sleep, "
+                              ;; Quick actions' Tests: the suspend stress test.
+                              "/run/current-system/profile/bin/pro1x-suspend-stress, "
                               ;; Quick actions' hotspot: expel, ban.
                               "/run/current-system/profile/bin/pro1x-hotspot-admin, "
                               ;; Wi-Fi power saving: quick actions, streams.
@@ -672,7 +671,9 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
                               ;; Its CPU mode line.
                               "/run/current-system/profile/bin/pro1x-cpu-mode, "
                               ;; Quick actions' charge limit.
-                              "/run/current-system/profile/bin/pro1x-charge-limit\n")))
+                              "/run/current-system/profile/bin/pro1x-charge-limit, "
+                              ;; Quick actions' Power use: the system bus's traffic.
+                              "/run/current-system/profile/bin/pro1x-power-admin\n")))
 
   ;; ── Services ──────────────────────────────────────────────────────────────
   (services
@@ -715,6 +716,9 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
      ;; `sudo waydroid init' (add `-s GAPPS' for Google's apps); D-Bus starts
      ;; the container.
      (service waydroid-service-type)
+     ;; Wi-Fi positioning for Android while it has no GPS fix, when quick
+     ;; actions' "Wi-Fi positioning" is on (off by default).
+     (service pro1x-geoclue-service-type)
      (service pro1x-rootfs-resize-service-type)
      ;; Snapshots of /home with btrbk, on a btrfs root.
      (service pro1x-snapshots-service-type)
@@ -762,6 +766,12 @@ of scripts/flash.sh, plain or encrypted: it finds out which from the disk
      ;; do (author, 2026-10-31).
      (simple-service 'pro1x-inputrc etc-service-type
        (list `("inputrc" ,(plain-file "inputrc" "set bell-style none\n"))))
+
+     ;; tmux: mouse mode, so that touches (foot passes them on as pointer
+     ;; events) pick panes and windows, drag borders and scroll.  Read
+     ;; before ~/.tmux.conf, which can turn it off.
+     (simple-service 'pro1x-tmux-conf etc-service-type
+       (list `("tmux.conf" ,(plain-file "tmux.conf" "set -g mouse on\n"))))
 
      ;; Device settings shared by the Sway and Sxmo sessions; the port's
      ;; Sway desktop (keys, menus, bar, rules) in its own directory, which
@@ -844,8 +854,8 @@ force_mod_linear=1\n"))))
               (provision '(pro1x-console-font))
               (requirement '(virtual-terminal))
               (one-shot? #t)
-              (documentation "Console for tuigreet: 28x56 font on tty1,
-Dracula palette, no kernel messages over the greeter.")
+              (documentation "Console on tty1: 28x56 font, Dracula palette,
+kernel messages up to info (kept by pstore).")
               (start #~(lambda _
                          (system* #$(file-append kbd "/bin/setfont")
                                   "-C" "/dev/tty1" "-d"
@@ -863,8 +873,11 @@ Dracula palette, no kernel messages over the greeter.")
 42,85,250,250,147,121,233,248,114,110,255,255,172,146,255,255
 54,85,123,140,249,198,253,242,164,110,148,165,255,223,255,255
 "))
-                         ;; Late driver errors and warnings went over
-                         ;; tuigreet; they stay in dmesg.
+                         ;; No kernel messages on the consoles: tuigreet is a
+                         ;; text console, and late driver messages drew over
+                         ;; it.  pro1x-sleep raises the level around each
+                         ;; suspend, so that the pstore console keeps a
+                         ;; resume crash; they stay in dmesg otherwise.
                          (system* #$(file-append util-linux "/bin/dmesg")
                                   "-n" "1")
                          #t)))))
@@ -959,6 +972,23 @@ Dracula palette, no kernel messages over the greeter.")
                (max-connection-interval 12)
                (scan-interval-auto-connect #x0800)
                (scan-window-auto-connect #x0030)))
+     ;; Keeping every device heard made 1636 in BlueZ (2026-12-04), and
+     ;; bluetoothctl took 30 s per call: those only heard are forgotten,
+     ;; hourly once there are more than 200 (pro1x-bt-cleanup).
+     (simple-service 'pro1x-bt-cleanup shepherd-root-service-type
+       (list (shepherd-service
+              (provision '(pro1x-bt-cleanup))
+              (requirement '(bluetooth))
+              (documentation "Forget the Bluetooth devices BlueZ only heard.")
+              (modules '((shepherd service timer)))
+              (start #~(make-timer-constructor
+                        (cron-string->calendar-event "17 * * * *")
+                        (command
+                         (list #$(file-append pro1x-sway-config
+                                              "/bin/pro1x-bt-cleanup")))
+                        #:log-file "/var/log/pro1x-bt-cleanup.log"))
+              (stop #~(make-timer-destructor))
+              (actions (list shepherd-trigger-action)))))
 
      ;; mDNS: GNOME Network Displays finds Chromecasts and Miracast
      ;; receivers on the network through it ("Failed to create avahi
@@ -1006,8 +1036,10 @@ Dracula palette, no kernel messages over the greeter.")
                (permit-root-login 'prohibit-password)
                (authorized-keys (pro1x-root-authorized-keys root-ssh-keys))))
 
-     ;; /etc/guix/config.scm: the owner's starting configuration.
      pro1x-reload-bus-service
+     ;; The previous boot's kernel log and crash dumps, to /var/log/pstore.
+     pro1x-pstore-service
+     ;; /etc/guix/config.scm: the owner's starting configuration.
      (pro1x-user-config-service '(fxtec-pro1x system mobile)
                                 'pro1x-mobile-operating-system))
 
@@ -1039,7 +1071,7 @@ Dracula palette, no kernel messages over the greeter.")
      ;; On-screen bar for volume and brightness (pro1x-osd).
      wob
      gtklock gtklock-virtkb-module
-     sway-launcher-desktop pro1x-sway-config fzf jq
+     sway-launcher-desktop pro1x-sway-config fzf/sync-screens jq
      ;; On-screen keyboard in Sway (Phosh starts it by store path).
      stevia
      ;; Event sounds for feedbackd (ringtone, messages): only alsa and gnome
@@ -1136,11 +1168,15 @@ Dracula palette, no kernel messages over the greeter.")
      ;; service was not found and nothing vibrated.  fbcli to test.
      ;; feedbackd-0.8: the version Phosh and Calls are built with here.
      feedbackd-0.8
+     ;; A vibration pattern by hand, without feedbackd (tools/haptics-demo.sh).
+     pro1x-vibrate
      ;; bluetoothctl, btmgmt: the BlueZ tools were missing, so Bluetooth
      ;; could not be tested from a shell (the daemon came from the service).
      bluez
      libqmi libqrtr-glib
      iw ntp usbutils vim git font-terminus
+     ;; rsync: copies to and from the phone (scp comes with openssh).
+     rsync
      ;; iperf3: the hotspot's speed tests (scripts/hotspot-ab-test.sh).
      iperf
      gsettings-desktop-schemas pro1x-gsettings-defaults

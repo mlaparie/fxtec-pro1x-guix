@@ -1,0 +1,94 @@
+fzf: keep the synchronized update open across a screen switch
+
+fzf ends every frame with ?2026l, including the one that disables its
+modes just before it leaves the alternate screen for execute().  The
+terminal then shows the normal screen (blank in a menu window) until the
+command run by execute() draws: a blank frame of 30 to 150 ms between a
+menu and its sub-menu, on the F(x)tec Pro1x with foot.  With
+FZF_SYNC_SCREENS set, the switches (start, execute, return, exit) open an
+update and leave it open, and the next frame closes it; the erase of a
+full redraw goes out with that frame instead of as a blank one.
+
+For the Pro1x Guix port (fxtec-pro1x-guix), not sent upstream.
+fzf is MIT-licensed; this patch is under the same terms.
+
+--- a/src/tui/light.go
++++ b/src/tui/light.go
+@@ -976,14 +976,31 @@
+ 	return Event{Mouse, 0, &MouseEvent{y, x, 0, left, down, double, ctrl, alt, shift}}
+ }
+ 
+-func (r *LightRenderer) smcup() {
++// With FZF_SYNC_SCREENS set, a switch between the normal and the alternate
++// screen opens a synchronized update and leaves it open: the next frame
++// closes it (its flush ends with ?2026l), so the terminal goes from the old
++// picture straight to the new one, without showing the other screen or an
++// erased one in between.  Meant for fzf started from fzf's execute, as menus
++// and their sub-menus; a terminal ends an update left open after a timeout
++// (foot: 1 s) if no frame comes.
++var syncScreens = os.Getenv("FZF_SYNC_SCREENS") != ""
++
++func (r *LightRenderer) switchScreen(mode string) {
++	if syncScreens {
++		r.flushRaw("\x1b[?2026h" + r.queued.String() + mode)
++		r.queued.Reset()
++		return
++	}
+ 	r.flush()
+-	r.flushRaw("\x1b[?1049h")
++	r.flushRaw(mode)
++}
++
++func (r *LightRenderer) smcup() {
++	r.switchScreen("\x1b[?1049h")
+ }
+ 
+ func (r *LightRenderer) rmcup() {
+-	r.flush()
+-	r.flushRaw("\x1b[?1049l")
++	r.switchScreen("\x1b[?1049l")
+ }
+ 
+ func (r *LightRenderer) Pause(clear bool) {
+@@ -1034,7 +1051,9 @@
+ 			r.rmcup()
+ 		}
+ 		r.enableModes()
+-		r.flush()
++		if !syncScreens || !r.fullscreen {
++			r.flush()
++		}
+ 	} else if sigcont && !r.fullscreen && r.mouse {
+ 		// NOTE: SIGCONT (Coming back from CTRL-Z):
+ 		// It's highly likely that the offset we obtained at the beginning is
+@@ -1050,7 +1069,11 @@
+ 	}
+ 	r.origin()
+ 	r.csi("J")
+-	r.flush()
++	// The erase goes out with the frame drawn after it, not as a frame of
++	// its own (a blank one, after execute()).
++	if !syncScreens {
++		r.flush()
++	}
+ }
+ 
+ func (r *LightRenderer) NeedScrollbarRedraw() bool {
+@@ -1070,6 +1093,17 @@
+ }
+ 
+ func (r *LightRenderer) Close() {
++	if syncScreens && r.clearOnExit && r.fullscreen {
++		// The modes first, then the switch, and no frame after it.
++		if !r.showCursor {
++			r.csi("?25h")
++		}
++		r.disableModes()
++		r.rmcup()
++		r.restoreTerminal()
++		r.closePlatform()
++		return
++	}
+ 	if r.clearOnExit {
+ 		if r.fullscreen {
+ 			r.rmcup()

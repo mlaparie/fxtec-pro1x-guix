@@ -159,6 +159,7 @@ clear_query() {
 
 hide_menu() {
     rm -f "$rt/pro1x-menu-shown"
+    [ "$1" = quickactions ] && rm -f "$rt/pro1x-qa-adjust"
     close_sub "$1"
     clear_query "$1"
     swaymsg "[app_id=\"^$1\$\"] move scratchpad" >/dev/null 2>&1
@@ -240,6 +241,14 @@ case "$cmd" in
                         right|hold-up|repeat-up) id=up ;;
                     esac
                     focused=list
+                # Brightness or Volume being adjusted (Enter or a short
+                # power press on it, sway-quick-actions): the volume keys
+                # step it, short, held or repeating, instead of moving.
+                elif [ -e "$rt/pro1x-qa-adjust" ]; then
+                    case "$id" in
+                        up|hold-up|repeat-up) id=adjust action="trigger(f3)" ;;
+                        down|hold-down|repeat-down) id=adjust action="trigger(f4)" ;;
+                    esac
                 fi ;;
             launcher)
                 sock="$rt/pro1x-launcher.sock"
@@ -264,6 +273,7 @@ case "$cmd" in
                 [ -S "$sock" ] || exit 1 ;;
         esac
         case "$id" in
+            adjust) ;;                          # action set above
             up|down) action=$id ;;
             left|right)
                 # Steps exist in quick actions only; elsewhere, move.
