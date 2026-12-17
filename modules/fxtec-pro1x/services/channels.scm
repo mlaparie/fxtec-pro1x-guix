@@ -25,8 +25,8 @@
             %pro1x-channels
             pro1x-channels-file))
 
-(define %pro1x-guix-commit "8b96d76752be5bfe4ce87e32a53afa919d365fd0")
-(define %pro1x-nonguix-commit "c241d19ff840dc75556f722b231760d119b6adea")
+(define %pro1x-guix-commit "e4e90c36a35db1b97e4fdf9b8558d769ad0166e8")
+(define %pro1x-nonguix-commit "3e901b2ec7407ec88bd2b5f19e1a7be5623b2715")
 
 (define %nonguix-channel
   (channel
