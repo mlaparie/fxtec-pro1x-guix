@@ -531,28 +531,6 @@ index 3520802d1..5cb3ece7a 100644
  		remoteproc_adsp: remoteproc@a400000 {
  			compatible = "qcom,sm6115-adsp-pas";
  			reg = <0x0 0x0a400000 0x0 0x4040>;
-diff --git a/drivers/clk/qcom/lpasscc-sm6115.c b/drivers/clk/qcom/lpasscc-sm6115.c
-index 226dc02fc..fcc1512d4 100644
---- a/drivers/clk/qcom/lpasscc-sm6115.c
-+++ b/drivers/clk/qcom/lpasscc-sm6115.c
-@@ -34,7 +34,7 @@ static const struct qcom_cc_desc lpass_audiocc_sm6115_reset_desc = {
- };
- 
- static const struct qcom_reset_map lpasscc_sm6115_resets[] = {
--	[LPASS_SWR_TX_CONFIG_CGCR] = { .reg = 0x100, .bit = 1, .udelay = 500 },
-+	[LPASS_SWR_TX_CONFIG_CGCR] = { .reg = 0xc100, .bit = 1, .udelay = 500 },
- };
- 
- static struct regmap_config lpasscc_sm6115_regmap_config = {
-@@ -42,7 +42,7 @@ static struct regmap_config lpasscc_sm6115_regmap_config = {
- 	.reg_stride = 4,
- 	.val_bits = 32,
- 	.name = "lpass-tcsr",
--	.max_register = 0x1000,
-+	.max_register = 0x12000,
- };
- 
- static const struct qcom_cc_desc lpasscc_sm6115_reset_desc = {
 diff --git a/sound/soc/codecs/Kconfig b/sound/soc/codecs/Kconfig
 index 8e251e1d8..3f1526710 100644
 --- a/sound/soc/codecs/Kconfig

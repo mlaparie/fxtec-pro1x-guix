@@ -25,11 +25,6 @@ CONFIG_EXPERT=y
 CONFIG_CFG80211_CERTIFICATION_ONUS=y
 CONFIG_ATH_REG_DYNAMIC_USER_REG_HINTS=y
 CONFIG_ATH_REG_DYNAMIC_USER_CERT_TESTING=y
-# Deep sleep debugging: per-device runtime PM counters in sysfs
-# (power/runtime_usage, runtime_active_kids, runtime_active_time), to name
-# what keeps a device, and its power domain, from suspending.  moWerk's
-# dwc3 runtime-PM hunt needed it (notes/sleep.md, 2026-11-02).
-CONFIG_PM_ADVANCED_DEBUG=y
 # Hibernation debugging (pro1x-hibernate-debug): the console log and crash
 # dumps of the previous boot in /sys/fs/pstore, from the ramoops area in the
 # device tree; built in, to record from the start.

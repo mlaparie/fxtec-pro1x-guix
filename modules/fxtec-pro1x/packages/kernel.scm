@@ -91,12 +91,6 @@
         ;; L18A 1.232 V, the UFS reference clock pad).  Linux starts the UFS
         ;; PHY from unpowered rails only at a resume from spm_lvl 5; at boot
         ;; the bootloader's votes are still applied.  Not yet run.
-        ;; Deep sleep debugging (smd-rpm-sleep-set): the RPM sleep set as the
-        ;; kernel last wrote it, in debugfs qcom_smd_rpm/{active,sleep}_set,
-        ;; and printed at each suspend with qcom_smd_rpm.log_sleep_set=1; a
-        ;; vote left there keeps the SoC out of vlow/vmin (2026-12-14: vmin
-        ;; never counted; the modem is the master that never sleeps).  Debug
-        ;; only, no behaviour change; not yet built.
         '("panelgap" "dpugap" "qrtr-modem-wake" "charger-awake-switch"
           "kbd-backlight-on" "qseecom-tee" "tzmem-bridge-errno"
           "qseecom-listener-rounds" "qseecom-inout" "imx582-4x3" "imx582-48mp"
@@ -104,21 +98,20 @@
           "hibernate-debug" "adreno-zap-hibernate"
           "bt-le-conn-nodup" "ath-country-ie-no-ir"
           "nfc" "nfc-init" "nfc-replay" "nfc-data" "nfc-robust"
-          "qmp-ufs-pcs-wait" "ufs-phy-supplies" "ufs-refclk-supply"
-          "smd-rpm-sleep-set"))))
+          "qmp-ufs-pcs-wait" "ufs-phy-supplies" "ufs-refclk-supply"))))
 
 (define-public linux-pro1x
   (package
     (inherit linux)                           ; nonguix `linux`, no deblob
     (name "linux-pro1x")
-    (version "7.3.0")
+    (version "7.3.9")
     (source
      (origin
        (method url-fetch)
-       ;; Mainline v7.3, as moWerk's series expects.
-       (uri "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.tar.xz")
+       ;; Stable v7.3.9: moWerk's 7.3 series, rebased (patches-7.3/README.md).
+       (uri "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.9.tar.xz")
        (sha256
-        (base32 "0ls902gz6h1ydcnwx2zzdcglg52f14hmaxk2ncg341hfy4j3qdl7"))
+        (base32 "1bilrifim72hz5ilsydi8xfvy3q6c0bmwmz4zs2zxp38zapkckhb"))
        (patches %pro1x-patches)))
     (supported-systems '("aarch64-linux"))
     (arguments
