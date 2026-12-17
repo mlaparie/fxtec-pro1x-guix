@@ -9,7 +9,8 @@
              (guix gexp)
              (gnu packages game-development) ; love
              (fxtec-pro1x home)           ; pro1x-home, foreign-package
-             (fxtec-pro1x packages steam)); steam-pro1x(-launcher)
+             (fxtec-pro1x packages steam) ; steam-pro1x(-launcher)
+             (fxtec-pro1x packages steam-arm)); steam-arm
 
 ;; Extra profiles (~/.guix-extra-profiles/NAME/NAME), as on the PC's
 ;; ~/.bash_profile: loaded from ~/.profile, which the login bash of the Sway
@@ -35,12 +36,14 @@ done
 ;;                       world, about 6 with wined3d (2026-12-01)
 ;;   --box64-fast        Box64's faster translation; it can hang the game
 ;;                       while it loads.  Releases before it ignore it.
+;;   --scale 0.65        the launcher window fits the screen.
+;; The same command is the fish alias blackthorn.
 (define blackthorn-desktop
   (plain-file "blackthorn.desktop" "\
 [Desktop Entry]
 Name=Blackthorn Launcher
 Comment=Launcher for the Blackthorn Dark Age of Camelot server
-Exec=/run/current-system/profile/bin/flatpak run --branch=master --arch=aarch64 --env=TU_DEBUG=noconform --command=blackthorn-launcher com.blackthorn.daoc.Launcher --box64-fast
+Exec=/run/current-system/profile/bin/flatpak run --branch=master --arch=aarch64 --env=TU_DEBUG=noconform --command=blackthorn-launcher com.blackthorn.daoc.Launcher --box64-fast --scale 0.65
 Icon=com.blackthorn.daoc.Launcher
 Type=Application
 Categories=Game;
@@ -92,6 +95,30 @@ Type=Application
 Categories=Game;
 "))
 
+;; Valve's ARM64 Steam client (steam-arm), beside the x86 Steam above: its
+;; own data in ~/.local/share/guix-sandbox-home-arm64, LSE atomics emulated
+;; (LSE-Emu), x86 Linux games through Valve's FEX, Windows games through
+;; Proton (ARM64) or Hangover.  It starts in the session directly.
+;; Options (in the Exec line below, or for the alias):
+;;   steam-arm --nested           in a Sway window of its own, so that a
+;;                                client crash cannot end the session
+;;                                (STEAM_ARM_NESTED=1 does the same)
+;;   STEAM_ARM_CEF_SANDBOX=1      keep CEF's sandbox (default: off, since
+;;                                LSE-Emu cannot patch inside it: slower)
+;;   LSE_EMU_STATS=1 LSE_EMU_LOG=/home/user/lse_emu.log
+;;                                LSE-Emu's trap counts (log in the
+;;                                sandbox home)
+(define steam-arm-desktop
+  (mixed-text-file "steam-arm.desktop" "\
+[Desktop Entry]
+Name=Steam (ARM)
+Comment=Valve's ARM64 Steam client
+Exec=" steam-arm "/bin/steam-arm %U
+Icon=steam
+Type=Application
+Categories=Game;
+"))
+
 ;; Guix Home for user: fish (config.fish is Guix Home's; your own settings
 ;; are in ~/.config/fish/config.local.fish, which it sources, and conf.d/,
 ;; functions/ as usual), and the extra profiles above.
@@ -116,10 +143,15 @@ Categories=Game;
 test -f ~/.config/fish/config.local.fish
 and source ~/.config/fish/config.local.fish
 ")
+                          (plain-file "blackthorn.fish"
+                                      "alias blackthorn '/run/current-system/profile/bin/flatpak run --branch=master --arch=aarch64 --env=TU_DEBUG=noconform --command=blackthorn-launcher com.blackthorn.daoc.Launcher --box64-fast --scale 0.65'\n")
                           (mixed-text-file "balatro.fish"
                                            "alias balatro '" balatro "'\n")
                           (mixed-text-file "steam.fish"
-                                           "alias steam '" steam "'\n")))))
+                                           "alias steam '" steam "'\n")
+                          (mixed-text-file "steam-arm.fish"
+                                           "alias steam-arm '" steam-arm
+                                           "/bin/steam-arm'\n")))))
          ;; The author's scripts (passfzf, remint).
          (simple-service 'scripts-path home-environment-variables-service-type
                          '(("PATH" . "$HOME/.local/bin/scripts:$PATH")))
@@ -127,6 +159,7 @@ and source ~/.config/fish/config.local.fish
                          `(("applications/com.blackthorn.daoc.Launcher.desktop"
                             ,blackthorn-desktop)
                            ("applications/steam.desktop" ,steam-desktop)
+                           ("applications/steam-arm.desktop" ,steam-arm-desktop)
                            ("applications/balatro.desktop" ,balatro-desktop)))
          (simple-service 'extra-profiles home-shell-profile-service-type
                          (list extra-profiles)))))
