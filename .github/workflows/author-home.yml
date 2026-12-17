@@ -210,7 +210,11 @@ jobs:
       - name: Build the system
         run: |
           TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
-          $TM system build -L modules author-home/config.scm
+          # Keep going past a failed derivation: the deploy builds what is
+          # missing on the PC, so the rest is still worth having here.  The
+          # runner's builds of Go vendored sources cannot resolve
+          # proxy.golang.org (tailscale, 2026-12-17); the PC has them.
+          $TM system build -k -L modules author-home/config.scm
 
       # Packages of other architectures (foreign-package in the port's home
       # module, e.g. x86 Steam) need a PC: this ARM runner cannot build them.
