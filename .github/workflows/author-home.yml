@@ -207,6 +207,19 @@ jobs:
           done
           exit 1
 
+      # webkitgtk had no aarch64 substitute for Guix e4e90c3 (2026-12-17;
+      # bordeaux's last was from 2026-11-15), and with four jobs and no swap
+      # cc1plus was killed for memory (run 50184290827).  Three jobs and
+      # 16 GB of swap; once built it stays in this workflow's cache.
+      - name: Build webkitgtk with swap
+        run: |
+          sudo fallocate -l 16G /swapfile && sudo chmod 600 /swapfile
+          sudo mkswap /swapfile && sudo swapon /swapfile
+          free -h; df -h /
+          TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
+          $TM build --cores=3 webkitgtk
+          sudo swapoff /swapfile && sudo rm -f /swapfile
+
       - name: Build the system
         run: |
           TM="guix time-machine --disable-authentication -C author-home/channels.scm --"
