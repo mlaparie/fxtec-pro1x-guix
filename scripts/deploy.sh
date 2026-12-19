@@ -285,8 +285,15 @@ import_from_ci() {
         echo "warning: commit ${sha:0:7} not found here; modules/ not compared" >&2
     fi
 
+    # The download of a whole system outlasts sudo's 5 min credential cache
+    # (2026-12-19), so it is refreshed until the key is authorized; the
+    # loop stops by itself if the script dies first.
+    local keep
+    while sleep 60 && kill -0 $$ 2>/dev/null; do sudo -n -v || break; done &
+    keep=$!
     "${gh[@]}" run download "$ci_run" -R "$repo" -n author-home-built -D "$tmp/ci"
     sudo guix archive --authorize < "$tmp/ci/signing-key.pub"
+    kill "$keep"
     if command -v zstd >/dev/null; then
         zstd -dc "$tmp/ci/items.nar.zst"
     else
