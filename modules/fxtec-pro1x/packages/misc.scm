@@ -1354,6 +1354,26 @@ input device that can rumble, without a feedback daemon.")
     (license license:agpl3+)))
 
 ;;; ---------------------------------------------------------------------------
+;;; gtklock-4 — gtklock 4.0.0, the lock screen (pro1x-lock)
+;;; Guix moved to gtklock 5.0.1 (2026-12), which refuses modules of major
+;;; version 4: virtkb, keep-typed and fingerprint.  Kept until they are
+;;; ported to 5.
+;;; ---------------------------------------------------------------------------
+(define-public gtklock-4
+  (package
+    (inherit gtklock)
+    (version "4.0.0")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/jovanlanik/gtklock")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name "gtklock" version))
+       (sha256
+        (base32 "1i6gjzk5ybvl006dvn30kzczbxr37fv4jqdyhk88pj00shk53wkv"))))))
+
+;;; ---------------------------------------------------------------------------
 ;;; gtklock-virtkb-module — an on-screen keyboard inside gtklock
 ;;; Sway's lock screen hides every other surface, stevia included, so the
 ;;; phone could not be unlocked with the keyboard closed (author).  This

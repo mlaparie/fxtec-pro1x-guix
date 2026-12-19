@@ -907,7 +907,7 @@ kernel messages up to info (kept by pstore).")
      (service screen-locker-service-type
               (screen-locker-configuration
                (name "gtklock")
-               (program (file-append gtklock "/bin/gtklock"))
+               (program (file-append gtklock-4 "/bin/gtklock"))
                (using-pam? #t)
                (using-setuid? #f)))
 
@@ -1070,7 +1070,7 @@ kernel messages up to info (kept by pstore).")
      foot swayfx/pro1x wdisplays swayidle swaylock-effects mako
      ;; On-screen bar for volume and brightness (pro1x-osd).
      wob
-     gtklock gtklock-virtkb-module
+     gtklock-4 gtklock-virtkb-module
      sway-launcher-desktop pro1x-sway-config fzf/sync-screens jq
      ;; On-screen keyboard in Sway (Phosh starts it by store path).
      stevia
